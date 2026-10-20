@@ -1,0 +1,16 @@
+# Dirtree: Stateful directory trees in the CLI for humans and LLMs. https://github.com/pmarreck/dirtree
+ver=1.2
+annotate=[
+	INTENT.md = Provisional project purpose and open questions
+	PLAN.md = Checkbox execution plan
+	build = Build script (ReleaseFast default, --debug, --test)
+	build.zig = Zig build: core module, static C-ABI lib, C CLI, unit tests
+	cli/main.c = C CLI dogfooding the FFI: --help, --about, debug banner
+	flake.nix = Nix flake: package, ReleaseSafe test check, dev shell with tesseract
+	include/ocrz.h = Public C header for the FFI (pointer+length buffers)
+	src/ffi.zig = C ABI exports (version, character/word score) with status mapping
+	src/lib.zig = Core root (pure, no I/O): version, metrics
+	src/metrics.zig = CER/WER: Levenshtein edit distance over scalars/words; exhaustive oracle tests
+	test = Complete test entry point
+	tests/cli/cli_test = Bash CLI contract tests
+]

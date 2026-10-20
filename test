@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Complete test entry point: Zig unit tests (ReleaseSafe) plus CLI contract tests.
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT" || exit 1
+
+failed=()
+run() { # label command...
+	local label="$1"; shift
+	if "$@"; then printf '\033[32m✓\033[0m %s\n' "$label"; else printf '\033[31m✗\033[0m %s\n' "$label"; failed+=("$label"); fi
+}
+
+in_nix() { if [[ -n "${IN_NIX_SHELL:-}" ]]; then "$@"; else nix develop -c "$@"; fi; }
+
+run "zig unit tests (ReleaseSafe)" in_nix zig build test -Doptimize=ReleaseSafe
+run "build CLI (ReleaseSafe)" in_nix zig build -Doptimize=ReleaseSafe
+run "build CLI (Debug)" in_nix zig build -Doptimize=Debug --prefix zig-out/debug
+run "CLI contract" "$ROOT/tests/cli/cli_test"
+
+if [[ ${#failed[@]} -gt 0 ]]; then
+	printf '%d suite(s) failed: %s\n' "${#failed[@]}" "${failed[*]}"
+	exit 1
+fi
+echo "all suites passed"

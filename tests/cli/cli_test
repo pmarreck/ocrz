@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# CLI contract tests for ocrz. Drives the built binary and asserts on
+# captured stdout, stderr and exit status.
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+OCRZ="${OCRZ_BIN:-$ROOT/zig-out/bin/ocrz}"
+CAPTURE_BASH="${CAPTURE_BASH:-$HOME/dotfiles/bin/src/capture.bash}"
+if [[ ! -f "$CAPTURE_BASH" ]]; then
+	echo "cli_test: capture helper not found at $CAPTURE_BASH" >&2
+	exit 1
+fi
+source "$CAPTURE_BASH"
+
+passes=0
+failures=0
+pass() { passes=$((passes + 1)); }
+fail() { failures=$((failures + 1)); printf 'FAIL: %s\n' "$1" >&2; }
+
+expect_eq() { # name expected actual
+	if [[ "$2" == "$3" ]]; then pass; else fail "$1: expected [$2] got [$3]"; fi
+}
+expect_match() { # name regex actual
+	if [[ "$3" =~ $2 ]]; then pass; else fail "$1: [$3] does not match /$2/"; fi
+}
+
+if [[ ! -x "$OCRZ" ]]; then
+	fail "binary missing at $OCRZ"
+	exit 1
+fi
+
+export MUTE_DEBUG_STATUS=1
+out="" err="" rc=""
+
+capture "$OCRZ" --about
+expect_eq "--about exit" 0 "$rc"
+expect_match "--about is one line naming version, os and arch" '^ocrz [0-9]+\.[0-9]+\.[0-9]+ .*\((linux|macos|windows)[ -](x86_64|aarch64)\)$' "$out"
+expect_eq "--about stderr" "" "$err"
+
+for flag in -h --help; do
+	capture "$OCRZ" "$flag"
+	expect_eq "$flag exit" 0 "$rc"
+	expect_match "$flag shows usage" '^Usage: ocrz' "$out"
+	expect_match "$flag mentions --about" '--about' "$out"
+	expect_eq "$flag stderr" "" "$err"
+done
+
+capture "$OCRZ" --definitely-not-a-flag
+expect_eq "unknown flag exit" 2 "$rc"
+expect_eq "unknown flag stdout" "" "$out"
+expect_match "unknown flag names the flag" '--definitely-not-a-flag' "$err"
+
+capture "$OCRZ"
+expect_eq "no args exit" 2 "$rc"
+expect_match "no args prints usage to stderr" 'Usage: ocrz' "$err"
+
+OCRZ_DEBUG="${OCRZ_DEBUG_BIN:-$ROOT/zig-out/debug/bin/ocrz}"
+if [[ -x "$OCRZ_DEBUG" ]]; then
+	unset MUTE_DEBUG_STATUS
+	capture "$OCRZ_DEBUG" --about
+	expect_match "debug build announces itself on stderr" "DEBUG BUILD!" "$err"
+	expect_match "debug build still answers on stdout" "^ocrz " "$out"
+	capture env MUTE_DEBUG_STATUS=1 "$OCRZ_DEBUG" --about
+	expect_eq "MUTE_DEBUG_STATUS silences the banner" "" "$err"
+	export MUTE_DEBUG_STATUS=1
+else
+	fail "debug binary missing at $OCRZ_DEBUG"
+fi
+capture env -u MUTE_DEBUG_STATUS "$OCRZ" --about
+expect_eq "release build prints no banner" "" "$err"
+
+printf 'cli: %d passed, %d failed\n' "$passes" "$failures"
+[[ $failures -eq 0 ]]
