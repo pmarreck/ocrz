@@ -43,18 +43,25 @@ pub fn architectureFor(id: u16) ?[]const model.Layer {
 
 pub const ReadError = Allocator.Error || error{InvalidModel};
 
-/// Read one text line: add paper-colored margins, resize to the model height,
-/// convert to ink, run the
-/// network, best-path CTC decode, and return UTF-8 text (caller owns).
-/// Lines too narrow to yield a CTC frame read as empty.
-pub fn readLine(allocator: Allocator, architecture: []const model.Layer, params: []const f32, line: Gray) ReadError![]u8 {
+pub const Logits = struct {
+	/// frames x classes, row-major (caller owns); empty for lines too narrow.
+	scores: []f32,
+	frames: usize,
+	classes: usize,
+};
+
+/// The recognizer's per-frame class scores for one line, after the same
+/// framing, resizing and ink conversion readLine uses (for other decoders).
+pub fn lineLogits(allocator: Allocator, architecture: []const model.Layer, params: []const f32, line: Gray) ReadError!Logits {
 	if (params.len != model.parameterCount(architecture)) return error.InvalidModel;
 	const framed = try frameLine(allocator, line);
 	defer framed.deinit(allocator);
 	const resized = try image_mod.resizeToHeight(allocator, framed, line_height);
 	defer resized.deinit(allocator);
-	const shape = model.outputShape(architecture, .{ .channels = 1, .height = line_height, .width = resized.width }) catch return allocator.alloc(u8, 0);
-	if (shape.width == 0) return allocator.alloc(u8, 0);
+	const empty: Logits = .{ .scores = try allocator.alloc(f32, 0), .frames = 0, .classes = charset.class_count };
+	const shape = model.outputShape(architecture, .{ .channels = 1, .height = line_height, .width = resized.width }) catch return empty;
+	if (shape.width == 0) return empty;
+	allocator.free(empty.scores);
 	const ink = try allocator.alloc(f32, resized.pixels.len);
 	defer allocator.free(ink);
 	inkFromGray(f32, resized, ink);
@@ -63,9 +70,17 @@ pub fn readLine(allocator: Allocator, architecture: []const model.Layer, params:
 		error.InvalidShape => return error.InvalidModel,
 	};
 	defer trace.deinit();
-	const scores = try model.logits(f32, allocator, &trace);
-	defer allocator.free(scores);
-	const decoded = try ctc.greedyDecode(allocator, f32, scores, shape.width, shape.channels);
+	return .{ .scores = try model.logits(f32, allocator, &trace), .frames = shape.width, .classes = shape.channels };
+}
+
+/// Read one text line: add paper-colored margins, resize to the model height,
+/// convert to ink, run the
+/// network, best-path CTC decode, and return UTF-8 text (caller owns).
+/// Lines too narrow to yield a CTC frame read as empty.
+pub fn readLine(allocator: Allocator, architecture: []const model.Layer, params: []const f32, line: Gray) ReadError![]u8 {
+	const lg = try lineLogits(allocator, architecture, params, line);
+	defer allocator.free(lg.scores);
+	const decoded = try ctc.greedyDecode(allocator, f32, lg.scores, lg.frames, lg.classes);
 	defer allocator.free(decoded);
 	return charset.decode(allocator, decoded) catch |err| switch (err) {
 		error.OutOfMemory => return error.OutOfMemory,

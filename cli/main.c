@@ -147,6 +147,15 @@ static void print_score_human(const char *name, const ocrz_score *s) {
 	}
 }
 
+/* A text file's final line terminator (LF or CRLF) ends the text and is not
+ * part of it, so "abc" and "abc\n" score as equal. */
+static void drop_final_line_end(buffer *b) {
+	if (b->length > 0 && b->data[b->length - 1] == '\n') {
+		b->length--;
+		if (b->length > 0 && b->data[b->length - 1] == '\r') b->length--;
+	}
+}
+
 static int command_score(const char *reference_path, const char *hypothesis_path, int json) {
 	if (is_stdin_path(reference_path) && is_stdin_path(hypothesis_path)) {
 		fprintf(stderr, "ocrz: score: only one of REFERENCE and HYPOTHESIS can be stdin\n");
@@ -156,6 +165,8 @@ static int command_score(const char *reference_path, const char *hypothesis_path
 	int exit_code = EXIT_RUNTIME;
 	if (read_input(reference_path, &reference) != 0) goto done;
 	if (read_input(hypothesis_path, &hypothesis) != 0) goto done;
+	drop_final_line_end(&reference);
+	drop_final_line_end(&hypothesis);
 
 	ocrz_score characters, words;
 	ocrz_status status = ocrz_character_score(reference.data, reference.length, hypothesis.data, hypothesis.length, &characters);

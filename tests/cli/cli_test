@@ -85,6 +85,17 @@ expect_match "score both stdin explains" 'stdin' "$err"
 capture "$OCRZ" score --json "$work/hyp.txt" "$work/hyp.txt" --no-json
 expect_eq "later --no-json overrides --json" $'characters: 0/14 edits (0.00%)\nwords: 0/3 edits (0.00%)' "$out"
 
+# A final line terminator ends a text file; it is not part of the text.
+printf 'the quick café\n' > "$work/ref-lf.txt"
+printf 'the quick café\r\n' > "$work/hyp-crlf.txt"
+capture "$OCRZ" score --json "$work/dir with spaces/ref file.txt" "$work/ref-lf.txt"
+expect_eq "trailing newline is not an edit" '{"characters":{"edits":0,"reference_length":14,"rate":0},"words":{"edits":0,"reference_length":3,"rate":0}}' "$out"
+capture "$OCRZ" score --json "$work/ref-lf.txt" "$work/hyp-crlf.txt"
+expect_eq "trailing CRLF and LF both end the text" '{"characters":{"edits":0,"reference_length":14,"rate":0},"words":{"edits":0,"reference_length":3,"rate":0}}' "$out"
+printf 'the quick café\n\n' > "$work/two-lf.txt"
+capture "$OCRZ" score --json "$work/dir with spaces/ref file.txt" "$work/two-lf.txt"
+expect_eq "only one final terminator is dropped" '{"characters":{"edits":1,"reference_length":14,"rate":0.0714286},"words":{"edits":0,"reference_length":3,"rate":0}}' "$out"
+
 printf '' > "$work/empty.txt"
 capture "$OCRZ" score --json "$work/empty.txt" "$work/empty.txt"
 expect_eq "empty reference rate is null" '{"characters":{"edits":0,"reference_length":0,"rate":null},"words":{"edits":0,"reference_length":0,"rate":null}}' "$out"

@@ -1,0 +1,250 @@
+//! Experimental decoding with a character language model: CTC prefix beam
+//! search whose prefixes are scored by an interpolated absolute-discounting
+//! character n-gram model (a simplified Kneser-Ney without continuation
+//! counts) over recognizer classes. Prototype for measuring the gain before
+//! deciding whether a language model belongs in the shipped engine.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+pub const max_order = 8;
+const discount = 0.75;
+
+/// Character n-gram counts over class ids (blank, class 0, never occurs).
+pub const NGram = struct {
+	order: usize,
+	classes: usize,
+	/// Per context length k (0..order-1): context hash -> totals.
+	contexts: [max_order]std.AutoHashMapUnmanaged(u64, Totals),
+	/// Per context length k: hash(context, next class) -> count.
+	events: [max_order]std.AutoHashMapUnmanaged(u64, u32),
+
+	const Totals = struct { total: u32 = 0, distinct: u32 = 0 };
+
+	pub fn init(order: usize, classes: usize) NGram {
+		std.debug.assert(order >= 1 and order <= max_order);
+		return .{ .order = order, .classes = classes, .contexts = @splat(.empty), .events = @splat(.empty) };
+	}
+
+	pub fn deinit(self: *NGram, allocator: Allocator) void {
+		for (&self.contexts) |*m| m.deinit(allocator);
+		for (&self.events) |*m| m.deinit(allocator);
+	}
+
+	fn contextHash(context: []const u32) u64 {
+		return std.hash.Wyhash.hash(context.len, std.mem.sliceAsBytes(context));
+	}
+
+	fn eventHash(context_hash: u64, class: u32) u64 {
+		return std.hash.Wyhash.hash(context_hash, std.mem.asBytes(&class));
+	}
+
+	/// Adds every n-gram (up to `order`) of one class sequence.
+	pub fn train(self: *NGram, allocator: Allocator, sequence: []const u32) Allocator.Error!void {
+		for (sequence, 0..) |class, i| {
+			for (0..self.order) |k| {
+				if (k > i) break;
+				const ch = contextHash(sequence[i - k .. i]);
+				const event = try self.events[k].getOrPut(allocator, eventHash(ch, class));
+				if (!event.found_existing) event.value_ptr.* = 0;
+				event.value_ptr.* += 1;
+				const totals = try self.contexts[k].getOrPut(allocator, ch);
+				if (!totals.found_existing) totals.value_ptr.* = .{};
+				totals.value_ptr.total += 1;
+				if (!event.found_existing) totals.value_ptr.distinct += 1;
+			}
+		}
+	}
+
+	/// P(class | context), using at most order-1 trailing context classes.
+	pub fn probability(self: *const NGram, context: []const u32, class: u32) f64 {
+		const usable = context[context.len - @min(context.len, self.order - 1) ..];
+		var p: f64 = 1 / @as(f64, @floatFromInt(self.classes - 1));
+		var k: usize = 0;
+		while (k <= usable.len) : (k += 1) {
+			const ctx = usable[usable.len - k ..];
+			const ch = contextHash(ctx);
+			const totals = self.contexts[k].get(ch) orelse break;
+			const count: f64 = @floatFromInt(self.events[k].get(eventHash(ch, class)) orelse 0);
+			const total: f64 = @floatFromInt(totals.total);
+			const distinct: f64 = @floatFromInt(totals.distinct);
+			p = @max(count - discount, 0) / total + discount * distinct / total * p;
+		}
+		return p;
+	}
+};
+
+pub const BeamOptions = struct {
+	width: usize = 16,
+	/// Language-model weight and per-character bonus.
+	lm_weight: f32 = 0.5,
+	insertion_bonus: f32 = 0,
+	/// Classes below this frame probability are not extended (speed).
+	prune: f32 = 1e-3,
+};
+
+const Beam = struct {
+	labels: std.ArrayList(u32),
+	/// Log probabilities of the prefix ending in blank / in its last label.
+	blank: f64,
+	label: f64,
+	lm: f64,
+
+	fn ctc(self: Beam) f64 {
+		return logAdd(self.blank, self.label);
+	}
+};
+
+fn logAdd(a: f64, b: f64) f64 {
+	if (a == -std.math.inf(f64)) return b;
+	if (b == -std.math.inf(f64)) return a;
+	const hi = @max(a, b);
+	return hi + @log(1 + @exp(@min(a, b) - hi));
+}
+
+fn labelsHash(labels: []const u32) u64 {
+	return std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(labels));
+}
+
+/// Most probable labeling under CTC (frames x classes logits, blank = 0),
+/// combined with `lm` (if given) as score = log P_ctc + w log P_lm + bonus * len.
+pub fn beamSearch(allocator: Allocator, logits: []const f32, frames: usize, classes: usize, lm: ?*const NGram, options: BeamOptions) Allocator.Error![]u32 {
+	var arena_state = std.heap.ArenaAllocator.init(allocator);
+	defer arena_state.deinit();
+	const arena = arena_state.allocator();
+	const neg_inf = -std.math.inf(f64);
+	var beams: std.ArrayList(Beam) = .empty;
+	try beams.append(arena, .{ .labels = .empty, .blank = 0, .label = neg_inf, .lm = 0 });
+	const log_probs = try arena.alloc(f64, classes);
+	for (0..frames) |t| {
+		const row = logits[t * classes ..][0..classes];
+		var max: f64 = -std.math.inf(f64);
+		for (row) |v| max = @max(max, v);
+		var sum: f64 = 0;
+		for (row) |v| sum += @exp(@as(f64, v) - max);
+		for (log_probs, row) |*lp, v| lp.* = @as(f64, v) - max - @log(sum);
+
+		var next: std.AutoHashMapUnmanaged(u64, Beam) = .empty;
+		for (beams.items) |beam| {
+			const total = beam.ctc();
+			// Stay: blank, or repeat the last label (collapses).
+			try merge(arena, &next, beam, beam.labels.items, total + log_probs[0], neg_inf);
+			if (beam.labels.items.len > 0) {
+				const last = beam.labels.items[beam.labels.items.len - 1];
+				try merge(arena, &next, beam, beam.labels.items, neg_inf, beam.label + log_probs[last]);
+			}
+			// Extend with a new label.
+			for (1..classes) |c| {
+				if (log_probs[c] < @log(options.prune)) continue;
+				const class: u32 = @intCast(c);
+				var labels = try std.ArrayList(u32).initCapacity(arena, beam.labels.items.len + 1);
+				labels.appendSliceAssumeCapacity(beam.labels.items);
+				labels.appendAssumeCapacity(class);
+				const repeat = beam.labels.items.len > 0 and beam.labels.items[beam.labels.items.len - 1] == class;
+				// A repeated label needs a blank in between.
+				const from = if (repeat) beam.blank else total;
+				var extended = beam;
+				extended.labels = labels;
+				if (lm) |model| extended.lm = beam.lm + @log(model.probability(beam.labels.items, class));
+				try merge(arena, &next, extended, labels.items, neg_inf, from + log_probs[c]);
+			}
+		}
+		beams.clearRetainingCapacity();
+		var it = next.valueIterator();
+		while (it.next()) |b| try beams.append(arena, b.*);
+		const Ctx = struct {
+			options: BeamOptions,
+			fn better(ctx: @This(), a: Beam, b: Beam) bool {
+				return score(a, ctx.options) > score(b, ctx.options);
+			}
+		};
+		std.mem.sort(Beam, beams.items, Ctx{ .options = options }, Ctx.better);
+		if (beams.items.len > options.width) beams.shrinkRetainingCapacity(options.width);
+	}
+	var best = beams.items[0];
+	for (beams.items[1..]) |b| if (score(b, options) > score(best, options)) {
+		best = b;
+	};
+	return allocator.dupe(u32, best.labels.items);
+}
+
+fn score(beam: Beam, options: BeamOptions) f64 {
+	return beam.ctc() + options.lm_weight * beam.lm + options.insertion_bonus * @as(f64, @floatFromInt(beam.labels.items.len));
+}
+
+/// Adds probability mass to the beam for `labels`, creating it if new.
+fn merge(arena: Allocator, next: *std.AutoHashMapUnmanaged(u64, Beam), template: Beam, labels: []const u32, blank: f64, label: f64) Allocator.Error!void {
+	const entry = try next.getOrPut(arena, labelsHash(labels));
+	if (!entry.found_existing) {
+		entry.value_ptr.* = template;
+		entry.value_ptr.labels = .empty;
+		try entry.value_ptr.labels.appendSlice(arena, labels);
+		entry.value_ptr.blank = blank;
+		entry.value_ptr.label = label;
+		return;
+	}
+	entry.value_ptr.blank = logAdd(entry.value_ptr.blank, blank);
+	entry.value_ptr.label = logAdd(entry.value_ptr.label, label);
+}
+
+const testing = std.testing;
+
+fn logitsFrom(probs: []const f32, out: []f32) void {
+	for (probs, out) |p, *o| o.* = @log(p);
+}
+
+test "beam search finds the most probable labeling where best-path decoding does not" {
+	// Two frames, P(blank) = 0.6 and P(a) = 0.4 each: the best path is blank
+	// blank (""), but "a" has probability 0.24 + 0.24 + 0.16 = 0.64.
+	var logits: [4]f32 = undefined;
+	logitsFrom(&.{ 0.6, 0.4, 0.6, 0.4 }, &logits);
+	const labels = try beamSearch(testing.allocator, &logits, 2, 2, null, .{ .lm_weight = 0 });
+	defer testing.allocator.free(labels);
+	try testing.expectEqualSlices(u32, &.{1}, labels);
+}
+
+test "repeated labels need a blank between them" {
+	// a a (collapses to "a") versus a blank a ("aa").
+	var logits: [9]f32 = undefined;
+	logitsFrom(&.{ 0.05, 0.9, 0.05, 0.9, 0.05, 0.05, 0.05, 0.9, 0.05 }, &logits);
+	const labels = try beamSearch(testing.allocator, &logits, 3, 3, null, .{ .lm_weight = 0 });
+	defer testing.allocator.free(labels);
+	try testing.expectEqualSlices(u32, &.{ 1, 1 }, labels);
+}
+
+test "n-gram probabilities sum to one over classes in seen and unseen contexts" {
+	var lm = NGram.init(3, 5);
+	defer lm.deinit(testing.allocator);
+	try lm.train(testing.allocator, &.{ 1, 2, 3, 1, 2, 4, 1, 2, 3, 4 });
+	for ([_][]const u32{ &.{}, &.{1}, &.{ 1, 2 }, &.{ 4, 4 }, &.{ 3, 3, 3 } }) |ctx| {
+		var sum: f64 = 0;
+		for (1..5) |c| sum += lm.probability(ctx, @intCast(c));
+		try testing.expectApproxEqAbs(@as(f64, 1), sum, 1e-9);
+	}
+	// After "1 2", 3 (seen twice) beats 4 (seen once).
+	try testing.expect(lm.probability(&.{ 1, 2 }, 3) > lm.probability(&.{ 1, 2 }, 4));
+}
+
+test "the language model breaks visual ties toward likely text" {
+	var lm = NGram.init(3, 4);
+	defer lm.deinit(testing.allocator);
+	// Class 1 is always followed by 2 in training text, never by 3.
+	for (0..20) |_| try lm.train(testing.allocator, &.{ 1, 2, 1, 2, 3, 3 });
+	// Frame 0 is clearly 1; frame 1 is 2 or 3 (3 slightly ahead visually).
+	var logits: [8]f32 = undefined;
+	logitsFrom(&.{ 0.01, 0.97, 0.01, 0.01, 0.02, 0.01, 0.47, 0.50 }, &logits);
+	const plain = try beamSearch(testing.allocator, &logits, 2, 4, null, .{ .lm_weight = 0 });
+	defer testing.allocator.free(plain);
+	try testing.expectEqualSlices(u32, &.{ 1, 3 }, plain);
+	const guided = try beamSearch(testing.allocator, &logits, 2, 4, &lm, .{ .lm_weight = 1 });
+	defer testing.allocator.free(guided);
+	try testing.expectEqualSlices(u32, &.{ 1, 2 }, guided);
+}
+
+test "consecutive frames of one label collapse to a single label" {
+	// Three frames that all read "a" clearly: one "a", not "aa" or "aaa".
+	var logits: [9]f32 = undefined;
+	logitsFrom(&.{ 0.05, 0.9, 0.05, 0.05, 0.9, 0.05, 0.05, 0.9, 0.05 }, &logits);
+	const labels = try beamSearch(testing.allocator, &logits, 3, 3, null, .{ .lm_weight = 0 });
+	defer testing.allocator.free(labels);
+	try testing.expectEqualSlices(u32, &.{1}, labels);
+}
