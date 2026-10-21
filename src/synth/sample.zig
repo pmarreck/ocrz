@@ -38,6 +38,13 @@ pub const Options = struct {
 	/// Frame lines with paper margins as inference does (recognize.frameLine);
 	/// off only for ablations.
 	frame: bool = true,
+	/// Share of book lines whose ASCII quotes become typographic (‘ ’ “ ”),
+	/// as printed pages and their transcriptions have them.
+	smart_quotes: f32 = 0.6,
+	/// Share of book lines that try to end in a hyphenated part of the next
+	/// word, as justified print breaks words across lines (words under four
+	/// letters are not split).
+	hyphenated_end: f32 = 0.15,
 };
 
 pub const Sample = struct {
@@ -63,7 +70,16 @@ pub const Error = Allocator.Error || error{ NoFonts, NoUsableLine };
 fn chooseText(allocator: Allocator, random: Random, source: Source, options: Options) Allocator.Error![]u8 {
 	if (source.books.len > 0 and random.float(f32) < options.book_fraction) {
 		const body = source.books[random.uintLessThan(usize, source.books.len)];
-		const span = try allocator.dupe(u8, text.sampleSpan(random, body, 3, 70));
+		const slice = text.sampleSpan(random, body, 3, 70);
+		var span = if (random.float(f32) < options.hyphenated_end) try text.withHyphenatedTail(allocator, random, body, slice) else try allocator.dupe(u8, slice);
+		if (random.float(f32) < options.smart_quotes) {
+			const curly = text.smartQuotes(allocator, span) catch |err| {
+				allocator.free(span);
+				return err;
+			};
+			allocator.free(span);
+			span = curly;
+		}
 		if (random.float(f32) < options.upper_fraction) _ = std.ascii.upperString(span, span);
 		return span;
 	}
@@ -319,7 +335,6 @@ test "framing can be switched off: framed lines keep paper above and below the t
 	const source = try testSource(&fonts);
 	const h = ocrz.recognize.line_height;
 	const edge_rows = 4;
-	var bare_edge_ink: usize = 0;
 	for (0..10) |seed| {
 		var a = Random.DefaultPrng.init(seed);
 		var b = Random.DefaultPrng.init(seed);
@@ -336,11 +351,41 @@ test "framing can be switched off: framed lines keep paper above and below the t
 		const top = framed.pixels[0 .. edge_rows * framed.width];
 		const bottom = framed.pixels[(h - edge_rows) * framed.width ..];
 		try testing.expect(std.mem.max(f32, top) < 0.05 and std.mem.max(f32, bottom) < 0.05);
-		const bare_top = bare.pixels[0 .. edge_rows * bare.width];
-		const bare_bottom = bare.pixels[(h - edge_rows) * bare.width ..];
-		if (@max(std.mem.max(f32, bare_top), std.mem.max(f32, bare_bottom)) > 0.5) bare_edge_ink += 1;
+		// The same text unframed fills more of the model height.
+		try testing.expect(inkRows(bare.pixels, bare.width) > inkRows(framed.pixels, framed.width));
 	}
-	// Unframed tight crops put descenders (or ascenders) in the edge rows of
-	// many lines; 4 of these 10 seeds do with the test font.
-	try testing.expect(bare_edge_ink >= 3);
+}
+
+test "book lines get typographic quotes and hyphenated ends at the configured rates" {
+	var fonts: [1]render.Font = undefined;
+	const plain = try testSource(&fonts);
+	const quoting = "\"Don't,\" she said, 'it's late, and the lamps are out.' He didn't answer; the clock's hands were still.";
+	const source: Source = .{ .fonts = plain.fonts, .books = &.{quoting} };
+	var curly: usize = 0;
+	for (0..20) |seed| {
+		var prng = Random.DefaultPrng.init(seed);
+		const s = try make(testing.allocator, prng.random(), source, .{ .book_fraction = 1, .upper_fraction = 0, .smart_quotes = 1, .hyphenated_end = 0 });
+		defer s.deinit(testing.allocator);
+		try testing.expect(std.mem.indexOfAny(u8, s.text, "'\"") == null);
+		if (std.mem.indexOf(u8, s.text, "’") != null) curly += 1;
+	}
+	try testing.expect(curly >= 10);
+	var hyphenated: usize = 0;
+	for (0..20) |seed| {
+		var prng = Random.DefaultPrng.init(seed);
+		const s = try make(testing.allocator, prng.random(), plain, .{ .book_fraction = 1, .upper_fraction = 0, .hyphenated_end = 1 });
+		defer s.deinit(testing.allocator);
+		if (std.mem.endsWith(u8, s.text, "-")) hyphenated += 1;
+	}
+	// Short next words ("of", "it") are never split, so fewer than the rate.
+	try testing.expect(hyphenated >= 6);
+}
+
+fn inkRows(pixels: []const f32, width: u32) usize {
+	var rows: usize = 0;
+	var y: usize = 0;
+	while (y * width < pixels.len) : (y += 1) {
+		if (std.mem.max(f32, pixels[y * width ..][0..width]) > 0.5) rows += 1;
+	}
+	return rows;
 }

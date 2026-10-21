@@ -54,6 +54,46 @@ pub fn sampleSpan(random: Random, body: []const u8, min_chars: usize, max_chars:
 	return std.mem.trim(u8, body[start..end], " ");
 }
 
+/// Typographic quotes as printers set them: ASCII ' and " become ‘ “ at a
+/// word start (after a space, an opening bracket or the line start) and ’ ”
+/// elsewhere, so apostrophes come out as ’. Plain-text corpora use ASCII
+/// quotes, while printed pages (and most transcriptions of them) do not.
+pub fn smartQuotes(allocator: Allocator, line: []const u8) Allocator.Error![]u8 {
+	var out: std.ArrayList(u8) = .empty;
+	errdefer out.deinit(allocator);
+	for (line, 0..) |c, i| {
+		const opening = i == 0 or switch (line[i - 1]) {
+			' ', '(', '[', '{' => true,
+			else => false,
+		};
+		switch (c) {
+			'\'' => try out.appendSlice(allocator, if (opening) "‘" else "’"),
+			'"' => try out.appendSlice(allocator, if (opening) "“" else "”"),
+			else => try out.append(allocator, c),
+		}
+	}
+	return out.toOwnedSlice(allocator);
+}
+
+/// Shortest word part kept on either side of a line-end hyphen.
+const min_hyphen_part = 2;
+
+/// `span` (a slice of `body`) followed by a hyphenated prefix of the next word,
+/// like a printed line broken mid-word ("... de-"); a plain copy of `span`
+/// when no following word is long enough to split.
+pub fn withHyphenatedTail(allocator: Allocator, random: Random, body: []const u8, span: []const u8) Allocator.Error![]u8 {
+	const end = @intFromPtr(span.ptr) - @intFromPtr(body.ptr) + span.len;
+	const start = if (end < body.len and body[end] == ' ') end + 1 else return allocator.dupe(u8, span);
+	const word_end = std.mem.indexOfScalarPos(u8, body, start, ' ') orelse body.len;
+	// Only the leading letters split ("times," breaks as "ti-").
+	var letters = start;
+	while (letters < word_end and std.ascii.isAlphabetic(body[letters])) letters += 1;
+	const word = body[start..letters];
+	if (word.len < 2 * min_hyphen_part) return allocator.dupe(u8, span);
+	const cut = random.intRangeAtMost(usize, min_hyphen_part, word.len - min_hyphen_part);
+	return std.mem.concat(allocator, u8, &.{ span, " ", word[0..cut], "-" });
+}
+
 const months = [_][]const u8{ "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
 const reporters = [_][]const u8{ "U.S.", "S. Ct.", "F.2d", "F.3d", "F. Supp.", "N.Y.2d", "Cal. App.", "L. Ed." };
 
@@ -161,4 +201,36 @@ test "generated lines are mostly ASCII, so rare symbols keep a realistic prior" 
 		}
 	}
 	try testing.expect(@as(f64, @floatFromInt(ascii)) / @as(f64, @floatFromInt(total)) > 0.97);
+}
+
+test "smart quotes: opening forms at word starts, closing forms and apostrophes elsewhere" {
+	const out = try smartQuotes(testing.allocator, "it's \"fine\" 'here' (\"x\") l'eau");
+	defer testing.allocator.free(out);
+	try testing.expectEqualStrings("it’s “fine” ‘here’ (“x”) l’eau", out);
+}
+
+test "a hyphenated tail is a proper prefix of the following word" {
+	const body = "alpha beta gamma, delta";
+	const span = body[0..10]; // "alpha beta"
+	var seen_short = false;
+	var seen_long = false;
+	for (0..40) |seed| {
+		var prng = Random.DefaultPrng.init(seed);
+		const out = try withHyphenatedTail(testing.allocator, prng.random(), body, span);
+		defer testing.allocator.free(out);
+		// "gamma" splits after 2 or 3 letters, keeping two on each side.
+		if (std.mem.eql(u8, out, "alpha beta ga-")) seen_short = true else if (std.mem.eql(u8, out, "alpha beta gam-")) seen_long = true else return error.TestUnexpectedResult;
+	}
+	try testing.expect(seen_short and seen_long);
+}
+
+test "no hyphenated tail when nothing follows or the next word is too short" {
+	var prng = Random.DefaultPrng.init(1);
+	const body = "one to three";
+	const at_end = try withHyphenatedTail(testing.allocator, prng.random(), body, body[7..]);
+	defer testing.allocator.free(at_end);
+	try testing.expectEqualStrings("three", at_end);
+	const short_next = try withHyphenatedTail(testing.allocator, prng.random(), body, body[0..3]);
+	defer testing.allocator.free(short_next);
+	try testing.expectEqualStrings("one", short_next);
 }
