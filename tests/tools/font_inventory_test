@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# ocrz-font-inventory: manifest rows from a font's own tables, and the render
+# probe that rejects malformed fonts with a reason instead of crashing.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+INV="${OCRZ_FONT_INVENTORY:-$ROOT/zig-out/bin/ocrz-font-inventory}"
+FONT="${OCRZ_TEST_FONT_DIR:?run inside nix develop}/LiberationSerif-Regular.ttf"
+work="$(mktemp -d "${TMPDIR:-/tmp}/font-inventory-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+
+mkdir -p "$work/with space"
+cp "$FONT" "$work/with space/Liberation Serif.ttf"
+head -c 4096 "$FONT" > "$work/truncated.ttf"
+printf 'not a font' > "$work/text.ttf"
+printf 'test-source\t%s\ntest-source\t%s\ntest-source\t%s\n' "$work/with space/Liberation Serif.ttf" "$work/truncated.ttf" "$work/missing.ttf" > "$work/sources.tsv"
+
+"$INV" scan --hits "$work/hits.tsv" --instances "$work/inst.tsv" < "$work/sources.tsv" > "$work/manifest.tsv" 2> "$work/err"
+expect "scan exit status" "$?" "0"
+expect "quiet stderr" "$(cat "$work/err")" ""
+expect "header plus one row per input" "$(wc -l < "$work/manifest.tsv")" "4"
+col() { awk -F'\t' -v r="$1" -v name="$2" 'NR == 1 { for (i = 1; i <= NF; i++) c[$i] = i } NR == r { print $c[name] }' "$work/manifest.tsv"; }
+expect "sha256 of the file" "$(col 2 sha256)" "$(sha256sum "$FONT" | cut -d' ' -f1)"
+expect "path with spaces kept" "$(col 2 path)" "$work/with space/Liberation Serif.ttf"
+expect "family from the name table" "$(col 2 family)" "Liberation Serif"
+expect "license class" "$(col 2 license_class)" "open"
+expect "glyf outlines, static" "$(col 2 outline) $(col 2 variable)" "glyf 0"
+expect "basic Latin covered" "$(col 2 basic_latin)" "1"
+expect "every charset letter covered" "$(col 2 charset_letters)" "242/242"
+expect "no error" "$(col 2 error)" ""
+expect "truncated font is an error row" "$(col 3 error)" "BadTable"
+expect "missing file is an error row" "$(col 4 error)" "read:FileNotFound"
+expect "no license hits" "$(wc -l < "$work/hits.tsv")" "1"
+expect "no named instances" "$(wc -l < "$work/inst.tsv")" "1"
+
+"$INV" probe "$work/with space/Liberation Serif.ttf" 0 > "$work/out" 2> "$work/err"
+expect "probe accepts a good font" "$?" "0"
+expect "probe is quiet" "$(cat "$work/out" "$work/err")" ""
+"$INV" probe "$work/truncated.ttf" 0 2> "$work/err"
+expect "probe rejects a truncated font" "$?" "1"
+expect "and says why" "$(cat "$work/err")" "reject: BadTable"
+"$INV" probe "$work/text.ttf" 0 2> "$work/err"
+expect "probe rejects a non-font" "$? $(cat "$work/err")" "1 reject: NotAFont"
+"$INV" probe "$FONT" 5 2> "$work/err"
+expect "probe rejects a missing face" "$? $(cat "$work/err")" "1 reject: FaceOutOfRange"
+"$INV" --help > /dev/null 2> "$work/err"
+expect "help" "$(grep -c 'usage: ocrz-font-inventory' "$work/err")" "1"
+[[ $failures -eq 0 ]]

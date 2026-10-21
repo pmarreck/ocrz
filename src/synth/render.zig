@@ -11,8 +11,18 @@ pub const Font = struct {
 
 	/// Parse the first face in a TrueType/OpenType font. `bytes` must outlive the Font.
 	pub fn init(bytes: []const u8) error{InvalidFont}!Font {
+		return initFace(bytes, 0);
+	}
+
+	/// Parse face `index` of a font or TrueType/OpenType collection (.ttc/.otc).
+	/// stb_truetype does not bounds-check, so callers loading fonts from the
+	/// wild validate the table directory first (tools/font_info.zig).
+	pub fn initFace(bytes: []const u8, index: u32) error{InvalidFont}!Font {
 		var font: Font = .{ .info = undefined };
-		const offset = c.stbtt_GetFontOffsetForIndex(bytes.ptr, 0);
+		if (bytes.len < 12) return error.InvalidFont;
+		const faces = c.stbtt_GetNumberOfFonts(bytes.ptr);
+		if (faces <= 0 or index >= faces) return error.InvalidFont;
+		const offset = c.stbtt_GetFontOffsetForIndex(bytes.ptr, @intCast(index));
 		if (offset < 0) return error.InvalidFont;
 		if (c.stbtt_InitFont(&font.info, bytes.ptr, offset) == 0) return error.InvalidFont;
 		return font;
@@ -132,6 +142,12 @@ fn columnIsWhite(img: Gray, x: u32) bool {
 
 test "rejects bytes that are not a font" {
 	try testing.expectError(error.InvalidFont, Font.init("not a font at all"));
+}
+
+test "faces are chosen by index; a single font has only face 0" {
+	const font = try Font.initFace(serif_bytes, 0);
+	try testing.expect(font.hasGlyph('A'));
+	try testing.expectError(error.InvalidFont, Font.initFace(serif_bytes, 1));
 }
 
 test "renders dark ink on white with the requested height and padding" {

@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Developer tool: choose training fonts from an ocrz-font-inventory manifest.
+#
+#   tools/select-fonts MANIFEST.tsv OUT_DIR [GOOGLE_FONTS_SOURCE]
+#
+# Keeps one row per distinct face (sha256 + face index) that covers the basic
+# Latin letters, digits and punctuation, has outlines stb_truetype renders
+# (glyf or CFF), and is not color, bitmap-only, symbol-encoded, unicase,
+# small-caps, initials, icon/symbol/emoji or redaction faces, or a font whose
+# license forbids training. Each kept face gets a category (text, blackletter,
+# monospace, display, handwriting): from the Google Fonts METADATA.pb files
+# when GOOGLE_FONTS_SOURCE (the google/fonts repository) is given, otherwise
+# from OS/2 class bytes and family-name patterns.
+#
+# Writes OUT_DIR/selection.tsv (sha256, face, category, family, path: the
+# trainer's --font-list format), OUT_DIR/excluded.tsv (reason per face) and
+# OUT_DIR/variable.tsv (selected faces with fvar axes, for instancing).
+set -u
+manifest="${1:?manifest}"
+out="${2:?output directory}"
+gf="${3:-}"
+mkdir -p "$out"
+
+categories="$out/google-categories.tsv"
+: > "$categories"
+if [[ -n "$gf" ]]; then
+	find "$gf" -name METADATA.pb -print0 | xargs -0 awk '
+		FNR == 1 { cat = "" }
+		/^category:/ && cat == "" { cat = $2; gsub(/"/, "", cat) }
+		/^ *filename:/ { f = $2; gsub(/"/, "", f); files[FILENAME, f] = 1; order[++n] = FILENAME SUBSEP f }
+		ENDFILE { for (i = 1; i <= n; i++) { split(order[i], p, SUBSEP); print p[2] "\t" cat } n = 0 }
+	' > "$categories"
+fi
+
+awk -F'\t' -v OFS='\t' -v sel="$out/selection.tsv" -v exc="$out/excluded.tsv" -v var="$out/variable.tsv" '
+	# Google category by file name, and by bracket-free stem for instances (PARENT@coords.ttf).
+	FNR == NR { gcat[$1] = $2; s = $1; sub(/\.[^.]*$/, "", s); gsub(/[\[\]]/, "", s); gstem[s] = $2; next }
+	FNR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
+	{
+		key = $col["sha256"] SUBSEP $col["face"]
+		if (key in seen || $col["sha256"] ~ /^-/) next
+		seen[key] = 1
+		family = $col["family"]; sub_ = $col["subfamily"]; path = $col["path"]
+		n = split(path, parts, "/"); base = parts[n]
+		label = family " " sub_ " " base
+		reason = ""
+		if ($col["error"] != "") reason = "error:" $col["error"]
+		else if ($col["license_class"] == "forbids_training") reason = "license-forbids-training"
+		else if ($col["outline"] != "glyf" && $col["outline"] != "cff") reason = "outline:" $col["outline"]
+		else if ($col["bitmap_only"] == 1) reason = "bitmap-only"
+		else if ($col["color"] == 1) reason = "color"
+		else if ($col["symbol_cmap"] == 1) reason = "symbol-cmap"
+		else if ($col["basic_latin"] != 1) reason = "no-basic-latin"
+		else if ($col["lower_as_upper"] + 0 >= 20) reason = "unicase"
+		else if (label ~ /(^|[ ._-])SC([ ._-]|$)|[Ss]mall ?[Cc]aps|[Uu]nicase|[Ii]nitials|All ?SC/) reason = "caps-or-initials"
+		else if (tolower(label) ~ /(^|[^a-z])icons?([^a-z]|$)|emoji|symbols?([^a-z]|$)|dingbat|webdings|wingdings|awesome|braille|lastresort|last resort|fallback|barcode|redacted|blokk|linefont|wavefont|signwriting|keyboard|flow (block|circular|rounded)|adobe blank|material/) reason = "icon-or-symbol"
+		# Capitals-only faces whose lowercase is small capitals: labels would not match the image.
+		else if (tolower(label) ~ /copperplate|herculanum|trajan|engravers|castellar|felix titling|algerian|bank gothic|desdemona|academy engraved/) reason = "caps-or-initials"
+		if (reason != "") { print $col["sha256"], $col["face"], reason, family, path > exc; next }
+
+		lf = tolower(family " " base)
+		cat = ""
+		parent = base; sub(/@.*/, "", parent)
+		if (base in gcat || (index(base, "@") > 0 && parent in gstem)) {
+			g = base in gcat ? gcat[base] : gstem[parent]
+			cat = g == "HANDWRITING" ? "handwriting" : g == "DISPLAY" ? "display" : g == "MONOSPACE" ? "monospace" : "text"
+		}
+		if (lf ~ /fraktur|blackletter|textura|schwabacher|old english|gothic ?text|unifraktur|grenze gotisch|pirata one|jacquard/) cat = "blackletter"
+		if (cat == "") {
+			fc = $col["family_class"] + 0; pf = $col["panose_family"] + 0
+			if (fc == 10 || pf == 3 || lf ~ /script|hand|brush|chancery|zapfino|marker|noteworthy|chalk|comic|snell|bradley|savoye|apple chancery|party let|segoe print|signpainter|kristen|pen ?ink/) cat = "handwriting"
+			else if (fc == 9 || pf == 4) cat = "display"
+			else if (lf ~ /mono|courier|consol|menlo|monaco|typewriter|code|terminal|fixed|hack|inconsolata/) cat = "monospace"
+			else cat = "text"
+		}
+		print $col["sha256"], $col["face"], cat, family, path > sel
+		if ($col["variable"] == 1) print $col["sha256"], $col["face"], cat, family, $col["axes"], path > var
+	}
+' "$categories" "$manifest"
+printf 'selected %d faces, excluded %d\n' "$(wc -l < "$out/selection.tsv")" "$(wc -l < "$out/excluded.tsv")" >&2

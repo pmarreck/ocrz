@@ -1,6 +1,7 @@
 //! Developer tool (not shipped): train the line recognizer on synthetic lines.
 //!
-//! Usage: ocrz-train --fonts DIR [--fonts DIR ...] --corpus DIR --out MODEL
+//! Usage: ocrz-train --fonts DIR [--fonts DIR ...] [--font-list FILE ...] --corpus DIR --out MODEL
+//!                   [--font-weight CATEGORY=N ...]
 //!                   [--threads N] [--batch N] [--steps N] [--lr X] [--seed N]
 //!                   [--eval-every N] [--eval-size N] [--resume MODEL]
 //!                   [--device cpu|gpu] [--gpu-columns N] [--set OPTION=VALUE ...]
@@ -32,6 +33,10 @@ var architecture_id: u16 = ocrz.recognize.default_architecture_id;
 
 const Config = struct {
 	font_dirs: std.ArrayList([]const u8) = .empty,
+	/// Font lists from tools/select-fonts (sha256, face, category, family, path).
+	font_lists: std.ArrayList([]const u8) = .empty,
+	/// `--font-weight CATEGORY=N`: copies of each listed font of that category.
+	font_weights: corpus_split.Weights = .{},
 	/// Directories of real scanned lines (NNNNN.pgm with NNNNN.txt), drawn by
 	/// the real_fraction sample option.
 	real_dirs: std.ArrayList([]const u8) = .empty,
@@ -63,6 +68,8 @@ fn usage() noreturn {
 		\\                  [--architecture 1|2] [--device cpu|gpu] [--gpu-columns N]
 		\\                  [--set OPTION=VALUE ...]   (sample options, e.g. profile.bilevel=0)
 		\\                  [--real DIR ...]   (scanned lines; share set by --set real_fraction=F)
+		\\                  [--font-list FILE ...]   (tools/select-fonts selection; with or instead of --fonts)
+		\\                  [--font-weight CATEGORY=N ...]   (copies of each listed font of a category; default 1)
 		\\                  [--gpu-profile true]   (time every GPU kernel; slow)
 		\\
 	, .{});
@@ -80,6 +87,10 @@ fn parseArgs(arena: Allocator, args: []const [:0]const u8) !Config {
 		i += 1;
 		if (std.mem.eql(u8, flag, "--fonts")) {
 			try config.font_dirs.append(arena, value);
+		} else if (std.mem.eql(u8, flag, "--font-list")) {
+			try config.font_lists.append(arena, value);
+		} else if (std.mem.eql(u8, flag, "--font-weight")) {
+			corpus_split.parseWeight(&config.font_weights, value) catch usage();
 		} else if (std.mem.eql(u8, flag, "--real")) {
 			try config.real_dirs.append(arena, value);
 		} else if (std.mem.eql(u8, flag, "--corpus")) {
@@ -116,7 +127,7 @@ fn parseArgs(arena: Allocator, args: []const [:0]const u8) !Config {
 			config.gpu_columns = try std.fmt.parseInt(u32, value, 10);
 		} else usage();
 	}
-	if (config.font_dirs.items.len == 0 or config.corpus_dir == null or config.out == null) usage();
+	if (config.font_dirs.items.len + config.font_lists.items.len == 0 or config.corpus_dir == null or config.out == null) usage();
 	if (config.threads == 0 or config.batch == 0) usage();
 	return config;
 }
@@ -308,6 +319,17 @@ fn writeModel(gpa: Allocator, io: std.Io, path: []const u8, params: []const f32,
 	try std.Io.Dir.rename(std.Io.Dir.cwd(), tmp, std.Io.Dir.cwd(), path, io);
 }
 
+/// Writes MODEL.fonts.tsv: the sha256, face, split, category and weight of
+/// every font this run samples from (it covers MODEL and MODEL.best).
+fn writeFontProvenance(gpa: Allocator, io: std.Io, out: []const u8, fonts: *const corpus_split.FontSet) !void {
+	const path = try std.fmt.allocPrint(gpa, "{s}.fonts.tsv", .{out});
+	defer gpa.free(path);
+	var aw: std.Io.Writer.Allocating = .init(gpa);
+	defer aw.deinit();
+	try corpus_split.writeProvenance(&aw.writer, fonts);
+	try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = aw.written() });
+}
+
 fn evaluate(config: Config, params: []const f32, source: sample.Source, options: sample.Options) !struct { cer: f64, text: ?[]u8, read: ?[]u8 } {
 	const gpa = std.heap.smp_allocator;
 	const evaluators = try gpa.alloc(Evaluator, config.threads);
@@ -362,7 +384,12 @@ pub fn main(init: std.process.Init) !void {
 	architecture = ocrz.recognize.architectureFor(config.architecture) orelse return error.UnknownArchitecture;
 	architecture_id = config.architecture;
 
-	const fonts = try corpus_split.loadFonts(arena, io, config.font_dirs.items);
+	var fonts = try corpus_split.loadFonts(arena, io, config.font_dirs.items);
+	if (config.font_lists.items.len > 0) {
+		const listed = try corpus_split.loadFontLists(arena, io, &fonts, config.font_lists.items, config.font_weights);
+		std.debug.print("font lists: {d} faces added, {d} rejected\n", .{ listed.added, listed.rejected });
+	}
+	try writeFontProvenance(gpa, io, config.out.?, &fonts);
 	const corpus = try corpus_split.loadCorpus(arena, io, config.corpus_dir.?);
 	std.debug.print("fonts: {d} train, {d} held out; books: {d} train, {d} held out; classes {d}; parameters {d}\n", .{
 		fonts.train.items.len, fonts.held_out.items.len, corpus.train.items.len, corpus.held_out.items.len, classes, model.parameterCount(architecture),

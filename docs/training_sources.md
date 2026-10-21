@@ -20,6 +20,7 @@ unsettled; the ledger exists so that what any model saw can be answered later.
 | Project Gutenberg, 72 books added 2026-10-21 (12 each German, French, Dutch, Spanish, Italian, Portuguese; commit 042bcf6) | As above, multilingual | US public domain | As above | Models started after commit 042bcf6 (2026-10-21 09:33) |
 | BnL ground truth newspapers before 1878, antiqua lines outside the test and validation residues (17,252 lines; `tools/prepare-bnl-eval SPLIT=train`) | Real scanned training lines | CC0-1.0 | None | Run 6b and later |
 | Generated reader marks on transparent backgrounds (224 so far, 2026-10-21); generator, terms and cost in the untracked docs/private/ notes | Highlighter, pen and pencil marks and short handwritten notes laid over synthetic pages | See the private notes | Generated images are not committed; each batch is vetted by BDFN before use; handwritten text in a mark is a label only after vetting | None yet |
+| Every font on the two development machines (Linux: fontconfig's fonts, mostly nixpkgs `google-fonts` and `noto-fonts`; macOS: system, supplemental, downloaded and user-installed fonts), inventoried 2026-10-21; see "Font inventory" below | Glyph shapes for synthetic lines | Each font's own terms, recorded per face; 5,722 faces open, 881 unclear, none forbidding training | Per BDFN's font decision (INTENT.md): fonts are used for training only, never committed or shipped; an explicit no-training term would exclude a font | Models trained with `--font-list` (ft-expanded on) |
 
 ## Models
 
@@ -28,8 +29,82 @@ unsettled; the ledger exists so that what any model saw can be answered later.
 | run1 to run5, ablations, architecture comparisons, polarity fine-tunes | Fonts (Fraktur fonts from run 4 on), the 45 Gutenberg books |
 | run6a | Fonts with Fraktur, the 45 Gutenberg books (corpus loaded before the multilingual books arrived) |
 | run6b | As run6a, plus BnL antiqua training lines |
+| ft-current (2,000-step fine-tune of run6b, 2026-10-21) | As run6b (the 45 books, `training-fonts`, BnL antiqua lines); fonts in `ft-current.ocrz.fonts.tsv` |
+| ft-expanded (same fine-tune, expanded fonts) | As ft-current plus the font inventory selection (`--font-list`, 7,029 faces); fonts in `ft-expanded.ocrz.fonts.tsv` |
 | 7-gram character language model (experimental) | The 45 Gutenberg books |
 | Multilingual character language model and lexicon, and its compact files (tools/lm_file.zig; candidate to ship with the reader) | The 117 Gutenberg books (45 plus the 72 multilingual ones); training books only, per tools/corpus_split.zig |
+
+Font provenance per model: from 2026-10-21 the trainer writes `MODEL.fonts.tsv`
+next to each model it saves (it covers MODEL and MODEL.best): one row per
+distinct face it sampled from, with the file's sha256, face index, split
+(train or held-out), category, copies (sampling weight) and family. A model's
+row above names that file instead of listing fonts; the per-file details
+(source, name-table fields, license class) are in the inventory manifest,
+joined by sha256.
+
+## Font inventory (2026-10-21)
+
+`ocrz-font-inventory scan` reads each font's own tables (bounds-checked; no
+font is trusted): sha256, every face of a collection, the `name` table
+copyright (ID 0), manufacturer (8), designer (9), license (13) and license
+URL (14), outline kind, variable/color/bitmap-only flags and charset
+coverage. `tools/font_info.zig` classifies the license text: open (OFL,
+Apache, UFL, GPL with font exception, GUST, MIT, Bitstream Vera, CC0/CC-BY,
+public domain; dual licenses count as their permissive option), share-alike,
+unclear (terms that do not address training: used), or forbids training (a
+training or machine-learning term in the same sentence as a prohibition:
+excluded and logged). The manifest itself lists file paths, so it stays in the
+gitignored cache (`corpus/cache/fonts/manifest.tsv`); these are its counts.
+
+Distinct faces (sha256 plus face index; 6,119 distinct files, 6,604 faces),
+by the first source a file was found under:
+
+| Source | Faces | Open | Unclear |
+|---|---|---|---|
+| nixpkgs `google-fonts` (Linux) | 3,839 | 3,777 | 62 |
+| other nixpkgs font packages installed on Linux (Noto, corefonts, Powerline, Nerd Fonts, TeX Gyre, ...) | 723 | 547 | 176 |
+| `training-fonts` flake package fonts not installed system-wide | 1,202 | 1,201 | 0 (1 unreadable) |
+| Linux user fonts | 1 | 1 | 0 |
+| macOS `/System/Library/Fonts` | 307 | 58 | 249 |
+| macOS `/System/Library/Fonts/Supplemental` | 476 | 130 | 346 |
+| macOS downloaded font assets (`AssetsV2`) | 24 | 0 | 24 |
+| macOS user-installed fonts | 32 | 8 | 24 |
+
+No face forbids training. The only training-term hit in any name table is the
+font name "Train One". Full license documents shipped beside the fonts were
+searched as well (2,020 license files in the google/fonts source, 23 in other
+package directories): the SIL OFL FAQ (1.25, 1.26) says a font produced by an
+AI system trained on OFL fonts is a derivative font and must stay under the
+OFL, and that using OFL fonts in AI tools whose output is not a font is normal
+use; neither forbids training a recognizer. The macOS software license grants
+use of its fonts "to display and print content while running the Apple
+Software" and does not mention training, so macOS fonts are "unclear" and used
+per BDFN's decision. Microsoft's core fonts carry Monotype copyright lines and
+no training terms.
+
+Selection (`tools/select-fonts`, then `tools/instance-fonts`, then a render
+probe of every face in its own process): faces that cover basic Latin letters,
+digits and punctuation with glyf or CFF outlines, excluding color (40),
+symbol-encoded (5), unicase (7), small-caps and initials (209), icon, symbol,
+barcode and redaction (21), no basic Latin (644) and unreadable or
+unrenderable (33). stb_truetype has no `fvar`/`gvar`/`CFF2` support and draws
+only a variable font's default instance, so `hb-subset --instance` pins the
+named instances nearest weights 300 and 700 of each selected variable face as
+static fonts (1,386 instances). The render probe rejected none; the trainer's
+load-time check (sha256, table directory, stb parse, basic Latin, a rendered
+test string) rejected 2 more.
+
+| | Faces | Families (typographic family name) |
+|---|---|---|
+| `training-fonts` (run6b: 1,109 train + 161 held out) | 1,270 | 87 |
+| Selection, including the 1,386 weight instances | 7,029 | 2,145 (2,060 new, 85 already in `training-fonts`) |
+
+Selected faces by category (Google Fonts METADATA.pb category where known,
+else OS/2 class bytes and family-name patterns): text 5,232, display 672,
+handwriting 508, monospace 605, blackletter 12. Two families in
+`training-fonts` would fail the selection (EB Garamond SC, small capitals;
+Linux Biolinum Keyboard O, key-cap symbols), so run6b and earlier trained on
+them.
 
 ## Evaluation only (never trained on)
 

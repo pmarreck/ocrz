@@ -644,3 +644,30 @@ gain are all within noise; the compact file is no worse than in memory
 beyond +0.04 points. Caveat: lines from one page may have correlated
 errors, which would make these intervals too narrow; a bootstrap over pages
 needs page ids, and the validation line ids (00000, 00001, ...) carry none.
+
+## Fonts: expanded selection, matched fine-tunes (2026-10-21)
+
+Two 2,000-step fine-tunes of run6b (steps 16,500 to 18,500, same seed 31,
+batch 800, schedule, polarity 0.5, real_fraction 0.1 BnL antiqua lines and
+the 45 books run6b saw), differing only in fonts: ft-current uses
+`training-fonts` (1,109 train faces), ft-expanded adds the font inventory
+selection (docs/training_sources.md; 6,184 distinct training faces, 10,042
+draw slots: new text and blackletter faces twice, monospace, display and
+handwriting once, the `training-fonts` faces once). Best path, no LM, one
+build (2a9af0e); NOD and validation read the same way as run6b, whose
+numbers this procedure reproduces exactly (2.15%, 3.22%/3.12%).
+
+| | BnL validation | NOD strict | NOD quotes folded |
+|---|---|---|---|
+| run6b | 2.149% | 3.223% | 3.123% |
+| ft-current | 2.185% | 3.183% | 3.083% |
+| ft-expanded | 2.154% | 2.945% | 2.849% |
+
+ocrz-paired (10,000 resamples, seed 1), ft-expanded minus ft-current:
+validation lines -0.03 points (95% CI -0.11 to +0.05, p = 0.47, within
+noise); NOD pages (page-level bootstrap, 322 pages) -0.24 points strict
+(CI -0.40 to -0.11, p < 1e-4) and -0.23 folded (CI -0.40 to -0.11,
+p < 1e-4). The fine-tune alone (ft-current minus run6b) is within noise on
+both (validation +0.04, p = 0.29; NOD folded -0.04, p = 0.55), so the NOD
+gain comes from the fonts. One seed and one pair of runs: the variance
+between training runs is not measured, and the weights were not tuned.

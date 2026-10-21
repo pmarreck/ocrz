@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Developer tool: static instances of selected variable fonts.
+#
+#   tools/instance-fonts VARIABLE.tsv INSTANCES.tsv OUT_DIR > SOURCES.tsv
+#
+# stb_truetype (src/synth/render.zig) ignores fvar/gvar and draws only a
+# variable font's default instance. For each selected variable face
+# (VARIABLE.tsv from tools/select-fonts) this pins the named instances
+# closest to weights 300 and 700 (INSTANCES.tsv from ocrz-font-inventory
+# scan --instances), every axis at that instance's coordinates, with
+# hb-subset --instance, keeping all glyphs, names and layout tables. Output
+# files are named PARENT@AXIS=V,....ttf so tools/select-fonts can find the
+# parent's Google Fonts category; SOURCES.tsv rows are
+# `instance:PARENT_SHA256 <TAB> path`, ready for ocrz-font-inventory scan.
+# Existing outputs are reused, so a rerun is a no-op.
+set -u
+variable="${1:?VARIABLE.tsv}"
+instances="${2:?INSTANCES.tsv}"
+out="${3:?output directory}"
+mkdir -p "$out"
+command -v hb-subset > /dev/null || { echo "instance-fonts: hb-subset not found (nix develop)" >&2; exit 1; }
+
+awk -F'\t' -v OFS='\t' '
+	FNR == NR { want[$1 SUBSEP $2] = 1; next }
+	FNR == 1 { next }
+	($1 SUBSEP $2) in want {
+		key = $1 SUBSEP $2
+		w = ""
+		n = split($5, kv, ",")
+		for (i = 1; i <= n; i++) { split(kv[i], p, "="); if (p[1] == "wght") w = p[2] + 0 }
+		if (w == "" || w == 400) next
+		for (t = 1; t <= 2; t++) {
+			target = t == 1 ? 300 : 700
+			d = (w - target) < 0 ? target - w : w - target
+			if (!((key SUBSEP t) in best) || d < bestd[key SUBSEP t]) { best[key SUBSEP t] = $0; bestd[key SUBSEP t] = d }
+		}
+	}
+	END { for (k in best) print best[k] }
+' "$variable" "$instances" | sort -u | while IFS=$'\t' read -r sha face family name coords path; do
+	base="$(basename "$path")"
+	stem="${base%.*}"
+	stem="${stem//[\[\]]/}"
+	dest="$out/${stem}@${coords}.ttf"
+	if [[ ! -s "$dest" ]]; then
+		if ! err="$(hb-subset --face-index="$face" --instance="$coords" --unicodes='*' --name-IDs='*' --name-languages='*' --layout-features='*' --glyph-names --notdef-outline --output-file="$dest.tmp" "$path" 2>&1)"; then
+			echo "instance-fonts: $family $name failed: ${err:0:300}" >&2
+			continue
+		fi
+		mv "$dest.tmp" "$dest"
+	fi
+	printf 'instance:%s\t%s\n' "$sha" "$dest"
+done
