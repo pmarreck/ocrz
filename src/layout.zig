@@ -191,7 +191,23 @@ const Analyzer = struct {
 		try self.emitLines(r);
 	}
 
-	/// Line bands: maximal runs of text rows; bands too short to be text are dropped.
+	/// Pictures are not text: a halftone or photo makes one band as tall as the
+	/// picture, and solid areas cover far more of their box than print does.
+	/// Headlines up to `max_line_multiple` body lines tall still qualify.
+	fn looksLikeText(self: *const Analyzer, band: Region) bool {
+		const height = band.y1 - band.y0;
+		if (height > max_line_multiple * self.line_height) return false;
+		var ink: u64 = 0;
+		for (band.y0..band.y1) |y| ink += self.rowCount(band, @intCast(y));
+		const area: u64 = @as(u64, height) * (band.x1 - band.x0);
+		return @as(f64, @floatFromInt(ink)) <= max_text_density * @as(f64, @floatFromInt(area));
+	}
+
+	const max_line_multiple = 4;
+	const max_text_density = 0.55;
+
+	/// Line bands: maximal runs of text rows; bands too short to be text, and
+	/// picture-like bands, are dropped.
 	fn emitLines(self: *Analyzer, r: Region) Allocator.Error!void {
 		const min_band = @max(3, self.line_height * 3 / 10);
 		var y = r.y0;
@@ -201,6 +217,7 @@ const Analyzer = struct {
 			while (y < r.y1 and self.rowCount(r, y) >= minCount(r.x1 - r.x0)) y += 1;
 			if (y - start < min_band) continue;
 			const band = self.trim(.{ .x0 = r.x0, .y0 = start, .x1 = r.x1, .y1 = y }) orelse continue;
+			if (!self.looksLikeText(band)) continue;
 			try self.lines.append(self.allocator, .{ .x = band.x0, .y = band.y0, .width = band.x1 - band.x0, .height = band.y1 - band.y0 });
 		}
 	}
@@ -337,4 +354,44 @@ test "a dark stain across part of the page is paper, not ink" {
 	defer testing.allocator.free(lines);
 	try testing.expectEqual(truth.len, lines.len);
 	for (truth, lines) |t, l| try expectNear(t, l, 6);
+}
+
+test "halftone pictures and solid blocks are not read as text lines" {
+	const page = try blankPage(testing.allocator, 700, 500);
+	defer page.deinit(testing.allocator);
+	const text = [_]Box{
+		.{ .x = 20, .y = 20, .width = 600, .height = 22 },
+		.{ .x = 20, .y = 60, .width = 640, .height = 22 },
+		.{ .x = 20, .y = 400, .width = 610, .height = 22 },
+	};
+	for (text) |b| drawLine(page, b);
+	// A photo printed as a halftone: a dot screen whose dots grow toward the
+	// dark side of the picture until they merge.
+	for (130..360) |y| for (40..400) |x| {
+		const tone = @as(f32, @floatFromInt(x - 40)) / 360; // 0 light .. 1 dark
+		const dx = @as(f32, @floatFromInt(x % 4)) - 1.5;
+		const dy = @as(f32, @floatFromInt(y % 4)) - 1.5;
+		if (dx * dx + dy * dy < 1 + tone * 4) page.pixels[y * page.width + x] = 20;
+	};
+	// A solid black box (a rule block or a dark photo) beside it.
+	for (150..300) |y| for (460..640) |x| {
+		page.pixels[y * page.width + x] = 15;
+	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(text.len, lines.len);
+	for (text, lines) |t, l| try expectNear(t, l, 6);
+}
+
+test "a solid bar one line tall (redaction, thick rule) is not a text line" {
+	const page = try blankPage(testing.allocator, 600, 200);
+	defer page.deinit(testing.allocator);
+	drawLine(page, .{ .x = 20, .y = 20, .width = 500, .height = 22 });
+	drawLine(page, .{ .x = 20, .y = 120, .width = 500, .height = 22 });
+	for (70..90) |y| for (20..420) |x| {
+		page.pixels[y * page.width + x] = 10;
+	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 2), lines.len);
 }
