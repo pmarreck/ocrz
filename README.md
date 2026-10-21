@@ -69,6 +69,13 @@ four times faster than 64 CPU threads on an RTX 3080 Ti (see `docs/gpu.md`).
 `--set OPTION=VALUE` overrides any training-data option for experiments, for
 example `--set profile.bilevel=0`.
 
+To train on every font installed on a machine: `ocrz-font-inventory scan`
+records each font's hash, name-table license fields and coverage,
+`tools/select-fonts` and `tools/instance-fonts` choose the faces and pin
+variable-font weights, and `ocrz-train --font-list FILE --font-weight
+CATEGORY=N` samples them, writing `MODEL.fonts.tsv` (the sha256 of every face
+it sampled from). See `docs/training_sources.md`.
+
 Synthetic text gives rare characters far more weight than real text does.
 `ocrz-prior-correct --corpus DIR --model IN --out OUT --alpha 1.5` folds a
 label-prior correction into a trained model's output bias; on real newspaper

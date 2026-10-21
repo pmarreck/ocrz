@@ -103,10 +103,20 @@ pub fn build(b: *std.Build) void {
 		}),
 	});
 	tools_step.dependOn(&b.addInstallArtifact(synth_sample, .{}).step);
+	const font_info_mod = synth.module("tools/font_info.zig", &.{});
 	const split_mod = synth.module("tools/corpus_split.zig", &.{
 		.{ .name = "render", .module = render_mod },
 		.{ .name = "text", .module = text_mod },
+		.{ .name = "font_info", .module = font_info_mod },
 	});
+	const font_inventory = b.addExecutable(.{
+		.name = "ocrz-font-inventory",
+		.root_module = synth.module("tools/font_inventory.zig", &.{
+			.{ .name = "render", .module = render_mod },
+			.{ .name = "font_info", .module = font_info_mod },
+		}),
+	});
+	tools_step.dependOn(&b.addInstallArtifact(font_inventory, .{}).step);
 	const random_model = b.addExecutable(.{ .name = "ocrz-random-model", .root_module = synth.module("tools/random_model.zig", &.{}) });
 	tools_step.dependOn(&b.addInstallArtifact(random_model, .{}).step);
 	const export_eval = b.addExecutable(.{
@@ -125,6 +135,7 @@ pub fn build(b: *std.Build) void {
 			.{ .name = "sample", .module = sample_mod },
 			.{ .name = "text", .module = text_mod },
 			.{ .name = "corpus_split", .module = split_mod },
+			.{ .name = "font_info", .module = font_info_mod },
 			.{ .name = "overrides", .module = b.createModule(.{ .root_source_file = b.path("tools/overrides.zig"), .target = target, .optimize = optimize }) },
 		}),
 	});
@@ -228,7 +239,7 @@ pub fn build(b: *std.Build) void {
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = lm_mod })).step);
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = prior_mod })).step);
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = overrides_mod })).step);
-	for ([_]*std.Build.Module{ render_mod, degrade_mod, policy_mod, text_mod, sample_mod, split_mod, train.root_module, lm_eval.root_module, wordfix_mod, lattice_mod, lm_file_mod, paired_mod }) |m| {
+	for ([_]*std.Build.Module{ render_mod, degrade_mod, policy_mod, text_mod, sample_mod, split_mod, train.root_module, lm_eval.root_module, wordfix_mod, lattice_mod, lm_file_mod, paired_mod, font_info_mod, font_inventory.root_module }) |m| {
 		test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m })).step);
 	}
 }
