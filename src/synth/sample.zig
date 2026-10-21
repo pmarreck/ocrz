@@ -25,6 +25,9 @@ pub const Options = struct {
 	book_fraction: f32 = 0.75,
 	/// Share of book lines shown in capitals (headings, legal captions).
 	upper_fraction: f32 = 0.06,
+	/// Also return the degraded image at its rendered resolution (for exporting
+	/// evaluation sets that other engines read).
+	keep_degraded: bool = false,
 };
 
 pub const Sample = struct {
@@ -34,8 +37,11 @@ pub const Sample = struct {
 	labels: []u32,
 	text: []u8,
 	font_index: usize,
+	/// Present when Options.keep_degraded is set.
+	degraded: ?ocrz.image.Gray = null,
 
 	pub fn deinit(self: Sample, allocator: Allocator) void {
+		if (self.degraded) |d| d.deinit(allocator);
 		allocator.free(self.pixels);
 		allocator.free(self.labels);
 		allocator.free(self.text);
@@ -107,7 +113,8 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 			error.OutOfMemory => return error.OutOfMemory,
 			else => continue,
 		};
-		defer line.deinit(allocator);
+		var keep_line = false;
+		defer if (!keep_line) line.deinit(allocator);
 
 		const verso_text = try chooseText(allocator, random, source, options);
 		defer allocator.free(verso_text);
@@ -124,7 +131,8 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 		ocrz.recognize.inkFromGray(f32, normalized, pixels);
 		keep_text = true;
 		keep_labels = true;
-		return .{ .pixels = pixels, .width = normalized.width, .labels = labels, .text = line_text, .font_index = font_index };
+		keep_line = options.keep_degraded;
+		return .{ .pixels = pixels, .width = normalized.width, .labels = labels, .text = line_text, .font_index = font_index, .degraded = if (options.keep_degraded) line else null };
 	}
 	return error.NoUsableLine;
 }
@@ -169,4 +177,20 @@ test "samples are reproducible, correctly shaped, labeled and CTC-feasible" {
 test "no fonts is an error" {
 	var prng = Random.DefaultPrng.init(1);
 	try testing.expectError(error.NoFonts, make(testing.allocator, prng.random(), .{ .fonts = &.{}, .books = &.{book} }, .{}));
+}
+
+test "the kept degraded image reproduces the training pixels" {
+	var fonts: [1]render.Font = undefined;
+	const source = try testSource(&fonts);
+	var prng = Random.DefaultPrng.init(8);
+	const s = try make(testing.allocator, prng.random(), source, .{ .keep_degraded = true });
+	defer s.deinit(testing.allocator);
+	const degraded = s.degraded orelse return error.TestExpectedDegraded;
+	try testing.expect(degraded.height > ocrz.recognize.line_height / 2);
+	const resized = try ocrz.image.resizeToHeight(testing.allocator, degraded, ocrz.recognize.line_height);
+	defer resized.deinit(testing.allocator);
+	const ink = try testing.allocator.alloc(f32, resized.pixels.len);
+	defer testing.allocator.free(ink);
+	ocrz.recognize.inkFromGray(f32, resized, ink);
+	try testing.expectEqualSlices(f32, s.pixels, ink);
 }
