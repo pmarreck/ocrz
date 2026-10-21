@@ -3,6 +3,10 @@
 //! NNNNN.txt (truth), for comparing recognizers on identical images.
 //! Usage: ocrz-export-eval --fonts DIR [--fonts DIR ...] --corpus DIR --out DIR
 //!                         --count N [--profile default|none|everything] [--seed N]
+//!                         [--split held-out|train] [--polarity P]
+//! --split train draws from the training fonts and books, as ocrz-train does,
+//! and writes NNNNN.font (the font's file name) for reviewing training data;
+//! --polarity is sample.Options.polarity.
 const std = @import("std");
 const ocrz = @import("ocrz");
 const sample = @import("sample");
@@ -10,7 +14,7 @@ const policy = @import("policy");
 const corpus_split = @import("corpus_split");
 
 fn usage() noreturn {
-	std.debug.print("usage: ocrz-export-eval --fonts DIR [--fonts DIR ...] --corpus DIR --out DIR --count N [--profile default|none|everything] [--seed N]\n", .{});
+	std.debug.print("usage: ocrz-export-eval --fonts DIR [--fonts DIR ...] --corpus DIR --out DIR --count N [--profile default|none|everything] [--seed N] [--split held-out|train] [--polarity P]\n", .{});
 	std.process.exit(2);
 }
 
@@ -25,6 +29,8 @@ pub fn main(init: std.process.Init) !void {
 	var count: usize = 0;
 	var seed: u64 = 0x5eed;
 	var profile: policy.Profile = .{};
+	var train_split = false;
+	var polarity: f32 = 0;
 	var i: usize = 1;
 	while (i + 1 < args.len) : (i += 2) {
 		const flag = args[i];
@@ -34,6 +40,10 @@ pub fn main(init: std.process.Init) !void {
 		else if (std.mem.eql(u8, flag, "--out")) out_dir = value
 		else if (std.mem.eql(u8, flag, "--count")) count = try std.fmt.parseInt(usize, value, 10)
 		else if (std.mem.eql(u8, flag, "--seed")) seed = try std.fmt.parseInt(u64, value, 10)
+		else if (std.mem.eql(u8, flag, "--polarity")) polarity = try std.fmt.parseFloat(f32, value)
+		else if (std.mem.eql(u8, flag, "--split")) {
+			if (std.mem.eql(u8, value, "train")) train_split = true else if (std.mem.eql(u8, value, "held-out")) train_split = false else usage();
+		}
 		else if (std.mem.eql(u8, flag, "--profile")) {
 			profile = if (std.mem.eql(u8, value, "none")) .none else if (std.mem.eql(u8, value, "everything")) .everything else .{};
 		} else usage();
@@ -42,8 +52,12 @@ pub fn main(init: std.process.Init) !void {
 
 	const fonts = try corpus_split.loadFonts(arena, io, font_dirs.items);
 	const corpus = try corpus_split.loadCorpus(arena, io, corpus_dir.?);
-	if (fonts.held_out.items.len == 0) return error.NoHeldOutFonts;
-	const source: sample.Source = .{
+	if (!train_split and fonts.held_out.items.len == 0) return error.NoHeldOutFonts;
+	if (train_split and fonts.train.items.len == 0) return error.NoTrainingFonts;
+	const source: sample.Source = if (train_split) .{
+		.fonts = fonts.train.items,
+		.books = corpus.train.items,
+	} else .{
 		.fonts = fonts.held_out.items,
 		.books = if (corpus.held_out.items.len > 0) corpus.held_out.items else corpus.train.items,
 	};
@@ -53,13 +67,14 @@ pub fn main(init: std.process.Init) !void {
 	defer dir.close(io);
 	for (0..count) |index| {
 		var prng = std.Random.DefaultPrng.init(seed +% index *% 0x9e3779b97f4a7c15);
-		const s = try sample.make(gpa, prng.random(), source, .{ .profile = profile, .keep_degraded = true });
+		const s = try sample.make(gpa, prng.random(), source, .{ .profile = profile, .keep_degraded = true, .polarity = polarity });
 		defer s.deinit(gpa);
 		const pgm = try ocrz.image.encodePgm(gpa, s.degraded.?);
 		defer gpa.free(pgm);
 		var name_buf: [32]u8 = undefined;
 		try dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&name_buf, "{d:0>5}.pgm", .{index}), .data = pgm });
 		try dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&name_buf, "{d:0>5}.txt", .{index}), .data = s.text });
+		if (train_split) try dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&name_buf, "{d:0>5}.font", .{index}), .data = fonts.train_names.items[s.font_index] });
 	}
 	std.debug.print("wrote {d} lines to {s}\n", .{ count, out_dir.? });
 }

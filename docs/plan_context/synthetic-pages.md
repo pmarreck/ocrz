@@ -70,3 +70,15 @@ handwriting dataset only after its license is checked.
    scripts and RTL runs.
 
 Each step ends with a measurement on real held-out pages or lines.
+
+## Handwriting generators (BDFN, 2026-10-21)
+
+BDFN suggested ScribbleSync, an app that generates new text in the
+handwriting of the person whose samples trained it, and other AI handwriting
+generators, as sources of handwritten text with exact labels: for reader
+marks and callouts on printed pages now, and for handwriting recognition
+later (in scope after printed text, INTENT.md). Not yet investigated: how
+each tool is driven (batch or interactive), its output format, how much
+variety its writers give, and its terms. Same caveat as all synthetic data:
+generated handwriting is only as varied as the generator, so real
+handwritten pages stay the judge. Each generator gets a ledger entry.

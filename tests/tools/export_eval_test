@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# ocrz-export-eval: --split train draws from the training fonts and books (as
+# the trainer does) and names each line's font; --polarity is applied.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+EXPORT="${EXPORT_EVAL:-$ROOT/zig-out/bin/ocrz-export-eval}"
+FONTS="${OCRZ_TEST_FONT_DIR:?run inside nix develop}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/export-eval-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/corpus"
+for n in 1 2 3 4 5 6 7 8 9; do
+	printf 'It was the best of times, it was the worst of times, it was the age of wisdom, book %d.\n' "$n" > "$work/corpus/book$n.txt"
+done
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+
+"$EXPORT" --fonts "$FONTS" --corpus "$work/corpus" --out "$work/train" --count 4 --split train --polarity 1 2> "$work/err"
+expect "train split exits 0" "$?" "0"
+expect "writes images" "$(find "$work/train" -name '*.pgm' | wc -l)" "4"
+expect "names each line's font" "$(find "$work/train" -name '*.font' | wc -l)" "4"
+font_ok=1
+for f in "$work/train"/*.font; do [[ -f "$FONTS/$(cat "$f")" ]] || font_ok=0; done
+expect "font names are files in the font directory" "$font_ok" "1"
+# Same seed without polarity gives the same lines un-inverted; inverting all
+# or part of a mostly light line darkens it, so every line's mean drops.
+"$EXPORT" --fonts "$FONTS" --corpus "$work/corpus" --out "$work/plain" --count 4 --split train 2> /dev/null
+mean() { tail -n +4 "$1" | od -An -v -tu1 | tr -s ' ' '\n' | awk 'NF { s += $1; n++ } END { printf "%.3f", s / n }'; }
+darker=1
+for p in "$work/train"/*.pgm; do
+	awk -v a="$(mean "$p")" -v b="$(mean "$work/plain/$(basename "$p")")" 'BEGIN { exit !(a < b) }' || darker=0
+done
+expect "polarity applied (each line darker than without it)" "$darker" "1"
+expect "same seed draws the same text" "$(cat "$work/train/00000.txt")" "$(cat "$work/plain/00000.txt")"
+
+"$EXPORT" --fonts "$FONTS" --corpus "$work/corpus" --out "$work/held" --count 2 2> /dev/null
+expect "default split still held-out, no font names" "$(find "$work/held" -name '*.font' | wc -l)" "0"
+
+"$EXPORT" --fonts "$FONTS" --corpus "$work/corpus" --out "$work/bad" --count 1 --split sideways > /dev/null 2> "$work/bad.err"
+expect "unknown split is a usage error" "$?" "2"
+[[ $failures -eq 0 ]]

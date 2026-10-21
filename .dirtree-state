@@ -45,6 +45,7 @@ annotate=[
 	tests/cli/cli_test = Bash CLI contract tests
 	tests/repo/allowed_binary_files = Allowlist of permitted binary/image paths
 	tests/repo/private_data_gate = Gate: no private scans or unlisted images/PDFs tracked
+	tests/tools/export_eval_test = CLI test: ocrz-export-eval --split train names fonts and applies --polarity
 	tests/tools/paired_test = CLI contract test for ocrz-paired
 	tests/wasm/read_line_test = Differential test: WASM ocrz_read_line equals native CLI output
 	tests/wasm/wasm_test.mjs = Node WASM contract test
