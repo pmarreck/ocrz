@@ -6,7 +6,6 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Gray = @import("image.zig").Gray;
 const layout = @import("layout.zig");
-const otsuThreshold = layout.otsuThreshold;
 
 /// Largest skew searched, in degrees either way.
 pub const max_degrees: f32 = 8;
@@ -31,9 +30,10 @@ pub fn estimateSkew(allocator: Allocator, page: Gray) Allocator.Error!f32 {
 		hi = @max(hi, p);
 	}
 	if (hi -| lo < layout.min_contrast) return 0;
-	const threshold = otsuThreshold(page);
+	const mask = try layout.inkMask(allocator, page);
+	defer allocator.free(mask);
 	var ink: usize = 0;
-	for (page.pixels) |p| ink += @intFromBool(p <= threshold);
+	for (mask) |m| ink += @intFromBool(m);
 	if (ink < min_points) return 0;
 	const stride = (ink + max_points - 1) / max_points;
 	var points: std.ArrayList(Point) = .empty;
@@ -42,7 +42,7 @@ pub fn estimateSkew(allocator: Allocator, page: Gray) Allocator.Error!f32 {
 	const cx = @as(f32, @floatFromInt(page.width)) / 2;
 	const cy = @as(f32, @floatFromInt(page.height)) / 2;
 	for (0..page.height) |y| for (0..page.width) |x| {
-		if (page.pixels[y * page.width + x] > threshold) continue;
+		if (!mask[y * page.width + x]) continue;
 		if (seen % stride == 0) try points.append(allocator, .{ .x = @as(f32, @floatFromInt(x)) - cx, .y = @as(f32, @floatFromInt(y)) - cy });
 		seen += 1;
 	};

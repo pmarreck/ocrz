@@ -41,6 +41,63 @@ pub fn otsuThreshold(image: Gray) u8 {
 	return threshold;
 }
 
+
+/// Sauvola's local threshold: T = m * (1 + k * (s / R - 1)) over a window
+/// around each pixel, with mean m and standard deviation s from integral
+/// images (O(1) per pixel). Unlike one global threshold, browned or stained
+/// paper stays paper while ink darker than its surroundings is kept.
+const sauvola_k: f64 = 0.34;
+const sauvola_r: f64 = 128;
+
+/// Ink mask (true = ink) by Sauvola thresholding; the window scales with the
+/// page so it spans a few text lines at typical scan resolutions.
+pub fn inkMask(allocator: Allocator, page: Gray) Allocator.Error![]bool {
+	const w: usize = page.width;
+	const h: usize = page.height;
+	const half: usize = std.math.clamp(@min(w, h) / 40, 7, 37);
+	// Integral images with a zero row and column in front.
+	const sums = try allocator.alloc(u64, (w + 1) * (h + 1));
+	defer allocator.free(sums);
+	const squares = try allocator.alloc(u64, (w + 1) * (h + 1));
+	defer allocator.free(squares);
+	@memset(sums[0 .. w + 1], 0);
+	@memset(squares[0 .. w + 1], 0);
+	for (0..h) |y| {
+		var row_sum: u64 = 0;
+		var row_squares: u64 = 0;
+		sums[(y + 1) * (w + 1)] = 0;
+		squares[(y + 1) * (w + 1)] = 0;
+		for (0..w) |x| {
+			const p: u64 = page.pixels[y * w + x];
+			row_sum += p;
+			row_squares += p * p;
+			sums[(y + 1) * (w + 1) + x + 1] = sums[y * (w + 1) + x + 1] + row_sum;
+			squares[(y + 1) * (w + 1) + x + 1] = squares[y * (w + 1) + x + 1] + row_squares;
+		}
+	}
+	const ink = try allocator.alloc(bool, w * h);
+	for (0..h) |y| {
+		const y0 = y -| half;
+		const y1 = @min(h, y + half + 1);
+		for (0..w) |x| {
+			const x0 = x -| half;
+			const x1 = @min(w, x + half + 1);
+			const n: f64 = @floatFromInt((y1 - y0) * (x1 - x0));
+			const s = boxSum(sums, w + 1, x0, y0, x1, y1);
+			const q = boxSum(squares, w + 1, x0, y0, x1, y1);
+			const mean = @as(f64, @floatFromInt(s)) / n;
+			const variance = @max(0, @as(f64, @floatFromInt(q)) / n - mean * mean);
+			const threshold = mean * (1 + sauvola_k * (@sqrt(variance) / sauvola_r - 1));
+			ink[y * w + x] = @as(f64, @floatFromInt(page.pixels[y * w + x])) <= threshold;
+		}
+	}
+	return ink;
+}
+
+fn boxSum(table: []const u64, stride: usize, x0: usize, y0: usize, x1: usize, y1: usize) u64 {
+	return table[y1 * stride + x1] + table[y0 * stride + x0] - table[y0 * stride + x1] - table[y1 * stride + x0];
+}
+
 /// Minimum gray-level spread for a page to contain any ink at all.
 pub const min_contrast = 48;
 
@@ -170,10 +227,8 @@ fn estimateLineHeight(allocator: Allocator, analyzer: *const Analyzer, page: Reg
 pub fn findLines(allocator: Allocator, page: Gray) Allocator.Error![]Box {
 	if (page.pixels.len == 0) return allocator.alloc(Box, 0);
 	if (std.mem.max(u8, page.pixels) - std.mem.min(u8, page.pixels) < min_contrast) return allocator.alloc(Box, 0);
-	const threshold = otsuThreshold(page);
-	const ink = try allocator.alloc(bool, page.pixels.len);
+	const ink = try inkMask(allocator, page);
 	defer allocator.free(ink);
-	for (page.pixels, ink) |p, *i| i.* = p <= threshold;
 	var analyzer: Analyzer = .{ .allocator = allocator, .width = page.width, .ink = ink, .line_height = 0 };
 	errdefer analyzer.lines.deinit(allocator);
 	const whole: Region = .{ .x0 = 0, .y0 = 0, .x1 = page.width, .y1 = page.height };
@@ -262,4 +317,24 @@ test "a blank page has no lines; isolated specks are ignored" {
 	defer testing.allocator.free(lines);
 	try testing.expectEqual(@as(usize, 1), lines.len);
 	try expectNear(.{ .x = 30, .y = 50, .width = 200, .height = 22 }, lines[0], 6);
+}
+
+test "a dark stain across part of the page is paper, not ink" {
+	const page = try blankPage(testing.allocator, 600, 260);
+	defer page.deinit(testing.allocator);
+	// A broad browned region (gray 130) over the left third, fading to paper over
+	// 60 px, as from water or coffee damage; ink stays darker than the stain.
+	for (0..page.height) |y| for (0..230) |x| {
+		page.pixels[y * page.width + x] = if (x < 170) 130 else @intCast(130 + (x - 170) * 105 / 60);
+	};
+	const truth = [_]Box{
+		.{ .x = 20, .y = 30, .width = 500, .height = 22 },
+		.{ .x = 20, .y = 90, .width = 520, .height = 22 },
+		.{ .x = 20, .y = 150, .width = 480, .height = 22 },
+	};
+	for (truth) |b| drawLine(page, b);
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(truth.len, lines.len);
+	for (truth, lines) |t, l| try expectNear(t, l, 6);
 }

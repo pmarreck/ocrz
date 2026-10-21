@@ -108,8 +108,8 @@ const layout = @import("layout.zig");
 const deskew = @import("deskew.zig");
 
 /// Read a whole page: level its skew (deskew.zig), find its text lines in
-/// reading order (layout.findLines),
-/// read each, and join them with newlines. Returns UTF-8 (caller owns).
+/// reading order (layout.findLines), read each, and join them with newlines.
+/// Returns UTF-8 (caller owns).
 pub fn readPage(allocator: Allocator, architecture: []const model.Layer, params: []const f32, page: Gray) ReadError![]u8 {
 	if (params.len != model.parameterCount(architecture)) return error.InvalidModel;
 	const level = try deskew.deskew(allocator, page);
