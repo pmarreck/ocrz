@@ -151,11 +151,33 @@ pub fn warpTruth(truth: *page.Truth, warp: Warp) error{OutOfCanvas}!void {
 	for (truth.lines) |*l| {
 		l.box = warpBox(l.box, warp) catch unreachable;
 		for (&l.baseline) |*p| p.* = warp.forward(p.*);
+		for (&l.outline) |*p| p.* = warp.forward(p.*);
 	}
 	// Columns are regions, not ink: clamp them to the canvas instead of failing.
 	for (truth.columns) |*col| {
 		col.* = warpBox(col.*, warp) catch clampedBox(col.*, warp);
 	}
+}
+
+/// Axis-aligned box of `points` (pixel centers) after mapping them through
+/// `warp`, clamped to the canvas: how an evaluator brings a line outline into
+/// another frame, such as a deskewed page, without the growth that
+/// re-boxing an already axis-aligned box would add.
+pub fn outlineBox(points: []const Point, warp: Warp) Box {
+	var min: Point = .{ .x = std.math.inf(f32), .y = std.math.inf(f32) };
+	var max: Point = .{ .x = -std.math.inf(f32), .y = -std.math.inf(f32) };
+	for (points) |p| {
+		const q = warp.forward(p);
+		min = .{ .x = @min(min.x, q.x), .y = @min(min.y, q.y) };
+		max = .{ .x = @max(max.x, q.x), .y = @max(max.y, q.y) };
+	}
+	const w: f32 = @floatFromInt(warp.width - 1);
+	const h: f32 = @floatFromInt(warp.height - 1);
+	const left = std.math.clamp(@round(min.x), 0, w);
+	const top = std.math.clamp(@round(min.y), 0, h);
+	const right = std.math.clamp(@round(max.x), left, w);
+	const bottom = std.math.clamp(@round(max.y), top, h);
+	return .{ .x = @intFromFloat(left), .y = @intFromFloat(top), .width = @intFromFloat(right - left + 1), .height = @intFromFloat(bottom - top + 1) };
 }
 
 fn clampedBox(box: Box, warp: Warp) Box {
@@ -548,6 +570,41 @@ test "geometric damage carries every box with its ink: all ink stays inside the 
 			try testing.expect(p.x >= @as(f32, @floatFromInt(l.box.x)) - 1 and p.x <= @as(f32, @floatFromInt(l.box.x + l.box.width)) + 1);
 			try testing.expect(p.y >= @as(f32, @floatFromInt(l.box.y)) - 1 and p.y <= @as(f32, @floatFromInt(l.box.y + l.box.height)) + 1);
 		};
+	}
+}
+
+// An independent check of the angle convention: ocrz's deskew estimator must
+// recover the warp's angle. Single-column pages only: on multi-column pages
+// whose baselines do not line up across columns the estimator is biased by
+// up to about 0.8 degrees on level pages (measured 2026-10-21), a deskew
+// weakness rather than a property of the warp.
+test "ocrz's own skew estimator recovers the warp's angle, sign included" {
+	for ([_]f32{ -0.03, -0.012, 0.008, 0.025 }) |angle| {
+		const composed = try composeTest(0);
+		defer composed.deinit(testing.allocator);
+		try testing.expectEqual(@as(usize, 1), composed.truth.columns.len);
+		try warpImage(testing.allocator, composed.image, .{ .width = composed.image.width, .height = composed.image.height, .angle = angle }, 255);
+		const estimate = try @import("ocrz").deskew.estimateSkew(testing.allocator, composed.image);
+		try testing.expectApproxEqAbs(angle, estimate, 0.1 * std.math.pi / 180.0);
+	}
+}
+
+test "outlines follow the warp: rotating them back recovers the original box" {
+	for (0..4) |seed| {
+		var composed = try composeTest(seed);
+		defer composed.deinit(testing.allocator);
+		const original = try testing.allocator.dupe(page.Line, composed.truth.lines);
+		defer testing.allocator.free(original);
+		const angle: f32 = 0.03 - 0.02 * @as(f32, @floatFromInt(seed));
+		const warp: Warp = .{ .width = composed.image.width, .height = composed.image.height, .angle = angle };
+		try warpTruth(&composed.truth, warp);
+		const back: Warp = .{ .width = warp.width, .height = warp.height, .angle = -angle };
+		for (original, composed.truth.lines) |before, after| {
+			for (before.outline, after.outline) |p, q| try expectPoint(warp.forward(p), q, 1e-3);
+			const recovered = outlineBox(&after.outline, back);
+			try testing.expect(@abs(@as(i64, recovered.x) - before.box.x) <= 1 and @abs(@as(i64, recovered.y) - before.box.y) <= 1);
+			try testing.expect(@abs(@as(i64, recovered.width) - before.box.width) <= 1 and @abs(@as(i64, recovered.height) - before.box.height) <= 1);
+		}
 	}
 }
 

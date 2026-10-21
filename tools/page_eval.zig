@@ -88,7 +88,7 @@ pub fn match(allocator: Allocator, truth: []const Box, detected: []const Box, th
 
 const Stratum = struct { name: []const u8, pages: usize = 0, at50: Counts = .{}, at75: Counts = .{} };
 
-const strata_names = [_][]const u8{ "all", "undamaged", "damaged", "skew", "curl", "stains", "crease", "show_through", "shadow", "columns_1", "columns_2", "columns_3" };
+const strata_names = [_][]const u8{ "all", "undamaged", "damaged", "skew", "curl", "stains", "crease", "show_through", "shadow", "columns_1", "columns_2", "columns_3", "text_weight", "thin_weight", "monospace", "proportional", "text_proportional" };
 
 fn inStratum(name: []const u8, t: page.Truth) bool {
 	const d = t.damage;
@@ -105,6 +105,11 @@ fn inStratum(name: []const u8, t: page.Truth) bool {
 	if (std.mem.eql(u8, name, "columns_1")) return t.columns.len == 1;
 	if (std.mem.eql(u8, name, "columns_2")) return t.columns.len == 2;
 	if (std.mem.eql(u8, name, "columns_3")) return t.columns.len == 3;
+	if (std.mem.eql(u8, name, "text_weight")) return !page.isThinWeightName(t.font);
+	if (std.mem.eql(u8, name, "thin_weight")) return page.isThinWeightName(t.font);
+	if (std.mem.eql(u8, name, "monospace")) return t.monospace;
+	if (std.mem.eql(u8, name, "proportional")) return !t.monospace;
+	if (std.mem.eql(u8, name, "text_proportional")) return !t.monospace and !page.isThinWeightName(t.font);
 	return false;
 }
 
@@ -113,16 +118,24 @@ pub fn main(init: std.process.Init) !void {
 	const io = init.io;
 	const arena = init.arena.allocator();
 	const args = try init.minimal.args.toSlice(arena);
-	if (args.len != 2) {
-		std.debug.print("usage: ocrz-page-eval DIR\n", .{});
+	if (args.len != 2 and !(args.len == 4 and std.mem.eql(u8, args[2], "--boxes"))) {
+		std.debug.print("usage: ocrz-page-eval DIR [--boxes OUT_DIR]\n", .{});
 		std.process.exit(2);
+	}
+	// Optional diagnostics: OUT_DIR/ID.boxes, one "x y width height" line per detected box.
+	var boxes_dir: ?std.Io.Dir = null;
+	defer if (boxes_dir) |*d| d.close(io);
+	if (args.len == 4) {
+		try std.Io.Dir.cwd().createDirPath(io, args[3]);
+		boxes_dir = try std.Io.Dir.cwd().openDir(io, args[3], .{});
 	}
 	var dir = try std.Io.Dir.cwd().openDir(io, args[1], .{ .iterate = true });
 	defer dir.close(io);
 	var ids: std.ArrayList([]const u8) = .empty;
 	var it = dir.iterate();
 	while (try it.next(io)) |entry| {
-		if (std.mem.endsWith(u8, entry.name, ".json")) try ids.append(arena, try arena.dupe(u8, entry.name[0 .. entry.name.len - 5]));
+		// Pages are keyed by their images, so other JSON files in DIR are ignored.
+		if (std.mem.endsWith(u8, entry.name, ".pgm")) try ids.append(arena, try arena.dupe(u8, entry.name[0 .. entry.name.len - 4]));
 	}
 	std.mem.sort([]const u8, ids.items, {}, struct {
 		fn lt(_: void, a: []const u8, b: []const u8) bool {
@@ -134,6 +147,9 @@ pub fn main(init: std.process.Init) !void {
 	for (&strata, strata_names) |*s, n| s.* = .{ .name = n };
 	var role_truth = [_]usize{0} ** std.meta.fields(page.Role).len;
 	var role_found = [_]usize{0} ** std.meta.fields(page.Role).len;
+	// Deskew diagnostics: pages it rotated, and its mean absolute angle error.
+	var rotated_pages: usize = 0;
+	var skew_error_sum: f64 = 0;
 	for (ids.items) |id| {
 		const json = try dir.readFileAlloc(io, try std.fmt.allocPrint(arena, "{s}.json", .{id}), gpa, .limited(64 << 20));
 		defer gpa.free(json);
@@ -147,11 +163,15 @@ pub fn main(init: std.process.Init) !void {
 		// read-page levels the page first; when it rotates, carry the truth along.
 		const level = try ocrz.deskew.deskew(gpa, img);
 		defer level.deinit(gpa);
+		const estimate = try ocrz.deskew.estimateSkew(gpa, img);
+		skew_error_sum += @abs(@as(f64, estimate) - truth.damage.skew);
 		if (!std.mem.eql(u8, level.pixels, img.pixels)) {
-			const skew = try ocrz.deskew.estimateSkew(gpa, img);
+			rotated_pages += 1;
+			const skew = estimate;
 			const warp: page_damage.Warp = .{ .width = img.width, .height = img.height, .angle = -skew };
-			// The parsed truth's slices live in its arena; map line boxes in place.
-			for (truth.lines) |*l| l.box = page_damage.warpBox(l.box, warp) catch l.box;
+			// Map each line's outline (oriented with its text), not its box:
+			// re-boxing a box that already encloses a slanted line would grow it.
+			for (truth.lines) |*l| l.box = page_damage.outlineBox(&l.outline, warp);
 		}
 		const detected = try ocrz.layout.findLines(gpa, level);
 		defer gpa.free(detected);
@@ -159,6 +179,11 @@ pub fn main(init: std.process.Init) !void {
 		for (truth_boxes, truth.lines) |*b, l| b.* = l.box;
 		const det_boxes = try arena.alloc(Box, detected.len);
 		for (det_boxes, detected) |*b, d| b.* = .{ .x = d.x, .y = d.y, .width = d.width, .height = d.height };
+		if (boxes_dir) |d| {
+			var listing: std.ArrayList(u8) = .empty;
+			for (det_boxes) |b| try listing.print(arena, "{d} {d} {d} {d}\n", .{ b.x, b.y, b.width, b.height });
+			try d.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(arena, "{s}.boxes", .{id}), .data = listing.items });
+		}
 		const found = try arena.alloc(bool, truth_boxes.len);
 		const at50 = try match(gpa, truth_boxes, det_boxes, 0.5, found);
 		const at75 = try match(gpa, truth_boxes, det_boxes, 0.75, null);
@@ -175,7 +200,8 @@ pub fn main(init: std.process.Init) !void {
 
 	var out: std.ArrayList(u8) = .empty;
 	defer out.deinit(gpa);
-	try out.print(gpa, "{{\"pages\":{d},\"strata\":{{", .{ids.items.len});
+	const mean_skew_error_degrees = if (ids.items.len == 0) 0 else skew_error_sum / @as(f64, @floatFromInt(ids.items.len)) * 180 / std.math.pi;
+	try out.print(gpa, "{{\"pages\":{d},\"deskew\":{{\"rotated_pages\":{d},\"mean_abs_error_degrees\":{d:.4}}},\"strata\":{{", .{ ids.items.len, rotated_pages, mean_skew_error_degrees });
 	for (strata, 0..) |s, i| {
 		if (i > 0) try out.append(gpa, ',');
 		try out.print(gpa, "\"{s}\":{{\"pages\":{d}", .{ s.name, s.pages });

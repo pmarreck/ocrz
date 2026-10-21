@@ -21,6 +21,8 @@ is at its integer coordinates.
 | `columns` | Body column boxes, left to right (after damage: their warped bounding boxes, clamped to the page). |
 | `lines` | Every printed line, in reading order. |
 | `start`, `end` | Source span set on the page: `{paragraph, word, byte}`, start inclusive, end exclusive. `byte` is nonzero when the page ends inside a hyphenated word; the next page starts at `end`. |
+| `font` | File name of the body font (empty when the generator did not record it). |
+| `monospace` | Whether the body face is monospaced ('i' and 'm' advance alike). |
 | `damage` | Page-level damage applied (all zero or false on an undamaged page): `skew` (radians, positive when lines descend to the right), `curl` (pixels of binding curvature at the bound edge; negative when the bound edge is on the left), `crease`, `stains` (count), `lighting`, `shadow`, `show_through` (strength), `blur` (sigma), `noise` (sigma). |
 
 ## Lines
@@ -35,6 +37,7 @@ is at its integer coordinates.
 | `hyphen` | The line-end hyphen: `none`; `soft`, inserted by the composer to break a word (a dehyphenator removes it and joins the word); `hard`, a hyphen of the source text that fell at the line end (keep it and join without a space, as in `well-` / `known`). A line that ends its paragraph always has `none`. |
 | `box` | `{x, y, width, height}`: on an undamaged page, the tight box of the line's ink (every pixel darker than paper). After geometric damage, the bounding box of where that ink can land (at most a pixel or two larger than the ink). |
 | `baseline` | Five points evenly spaced across the line's ink width, on the baseline; mapped through skew and curvature like the pixels. |
+| `outline` | Ten points around the ink: five along the top edge left to right, then five along the bottom edge right to left (pixel centers). A rectangle on an undamaged page; mapped point by point through skew and curvature. To bring a line into another frame (a deskewed page, say), map the outline and box the result: re-boxing `box` would grow it, since `box` already encloses the slanted line. |
 | `text` | The text as printed, single-spaced, including a soft hyphen. |
 
 Rejoining the body text: within a paragraph, a `soft` line end drops the
@@ -43,8 +46,8 @@ reproduces the source span exactly (tested).
 
 ## Damage and the truth
 
-Only geometric damage (skew, curvature) changes the truth: boxes, baselines
-and columns are mapped through the same transform as the pixels, and the
+Only geometric damage (skew, curvature) changes the truth: boxes, baselines,
+outlines and columns are mapped through the same transform as the pixels, and the
 warp is halved until every line stays on the page. Every other damage (show-
 through of a mirrored, blurred other page; coffee and water stains spanning
 several lines; a crease; aging; uneven lighting; edge shadows; blur; noise)

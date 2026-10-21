@@ -45,6 +45,12 @@ pub const Line = struct {
 	/// Tight box of the line's ink (every pixel darker than paper).
 	box: Box,
 	baseline: [baseline_points]Point,
+	/// Polygon around the ink: baseline_points along the top edge left to
+	/// right, then as many along the bottom edge right to left (pixel
+	/// centers). A rectangle on an undamaged page; mapped point by point
+	/// through skew and curvature, so it stays oriented with the text where
+	/// the axis-aligned box cannot.
+	outline: [2 * baseline_points]Point,
 	/// The text as printed, single-spaced, including a soft hyphen if any.
 	text: []const u8,
 };
@@ -85,6 +91,11 @@ pub const Truth = struct {
 	start: Cursor,
 	end: Cursor,
 	damage: Damage = .{},
+	/// File name of the body font, set by the tool that generates the page
+	/// (borrowed: not freed by deinit). Empty when unknown.
+	font: []const u8 = "",
+	/// Whether the body face is monospaced (typewriter-like spacing).
+	monospace: bool = false,
 
 	/// Frees what compose allocated (not for decoded truth, which an arena owns).
 	pub fn deinit(self: Truth, allocator: Allocator) void {
@@ -396,9 +407,15 @@ const Composer = struct {
 		l.text = text;
 		l.box = .{ .x = left, .y = @intCast(baseline + line.ink_top), .width = right - left + 1, .height = @intCast(line.ink_bottom - line.ink_top + 1) };
 		const y: f32 = @floatFromInt(baseline);
-		for (&l.baseline, 0..) |*p, i| {
+		const x0: f32 = @floatFromInt(left);
+		const x1: f32 = @floatFromInt(right);
+		const top: f32 = @floatFromInt(l.box.y);
+		const bottom: f32 = @floatFromInt(l.box.y + l.box.height - 1);
+		for (0..baseline_points) |i| {
 			const t = @as(f32, @floatFromInt(i)) / (baseline_points - 1);
-			p.* = .{ .x = @as(f32, @floatFromInt(left)) + t * @as(f32, @floatFromInt(right - left)), .y = y };
+			l.baseline[i] = .{ .x = x0 + t * (x1 - x0), .y = y };
+			l.outline[i] = .{ .x = x0 + t * (x1 - x0), .y = top };
+			l.outline[baseline_points + i] = .{ .x = x1 - t * (x1 - x0), .y = bottom };
 		}
 		try self.lines.append(self.allocator, l);
 	}
@@ -411,7 +428,7 @@ const Composer = struct {
 		if (!line.hasInk()) return;
 		stamp(self.page, &line, baseline);
 		const owned = try self.allocator.dupe(u8, text);
-		try self.record(&line, baseline, owned, .{ .order = 0, .role = role, .column = null, .paragraph = null, .end = .ends, .hyphen = .none, .box = undefined, .baseline = undefined, .text = undefined });
+		try self.record(&line, baseline, owned, .{ .order = 0, .role = role, .column = null, .paragraph = null, .end = .ends, .hyphen = .none, .box = undefined, .baseline = undefined, .outline = undefined, .text = undefined });
 	}
 
 	fn width(self: *Composer, text: []const u8, size: f32) ComposeError!f32 {
@@ -563,6 +580,7 @@ pub fn compose(allocator: Allocator, random: Random, fonts: Fonts, spec: Spec, s
 		.lines = lines,
 		.start = start,
 		.end = end,
+		.monospace = isMonospaced(fonts.body),
 	} };
 }
 
@@ -654,6 +672,7 @@ fn flowBody(c: *Composer, columns: []const Box, source: []const Paragraph, start
 				.hyphen = b.hyphen,
 				.box = undefined,
 				.baseline = undefined,
+				.outline = undefined,
 				.text = undefined,
 			});
 			previous_bottom = baseline + line.ink_bottom;
@@ -670,6 +689,32 @@ fn flowBody(c: *Composer, columns: []const Box, source: []const Paragraph, start
 		}
 	}
 	return cursor;
+}
+
+/// Whether a font file name names a weight lighter than Light (Thin,
+/// Hairline, ExtraLight, UltraLight, and Fira's Hair, Two, Four and Eight), whose strokes can be thinner than a
+/// pixel at body sizes and which books rarely set body text in.
+pub fn isThinWeightName(name: []const u8) bool {
+	// The style is what follows the last '-' ("Raleway-ThinItalic.ttf"); a
+	// name without one has no style part ("Thinker.ttf").
+	const dash = std.mem.lastIndexOfScalar(u8, name, '-') orelse return false;
+	var buf: [64]u8 = undefined;
+	const style = name[dash + 1 ..];
+	const lower = std.ascii.lowerString(buf[0..@min(style.len, buf.len)], style[0..@min(style.len, buf.len)]);
+	// Fira names its lightest weights Hair, Two, Four and Eight.
+	for ([_][]const u8{ "thin", "hair", "extralight", "ultralight", "two", "four", "eight" }) |weight| {
+		if (std.mem.startsWith(u8, lower, weight)) return true;
+	}
+	return false;
+}
+
+/// Whether every glyph has the same advance, judged by the narrowest and
+/// widest lowercase letters.
+pub fn isMonospaced(font: *const render.Font) bool {
+	const size = 100;
+	const narrow = render.textAdvance(font, "i", size) catch unreachable;
+	const wide = render.textAdvance(font, "m", size) catch unreachable;
+	return @abs(narrow - wide) < 0.5;
 }
 
 /// Roman numeral for 1..3999 in canonical subtractive form.
@@ -937,6 +982,22 @@ test "a page continues where the previous one ended" {
 	try testing.expectEqualStrings(expected, flowed);
 }
 
+test "on an undamaged page the outline runs along the top and bottom edges of the box" {
+	const page = try composeTest(9, small_spec);
+	defer page.deinit(testing.allocator);
+	for (page.truth.lines) |l| {
+		const left: f32 = @floatFromInt(l.box.x);
+		const right: f32 = @floatFromInt(l.box.x + l.box.width - 1);
+		const top: f32 = @floatFromInt(l.box.y);
+		const bottom: f32 = @floatFromInt(l.box.y + l.box.height - 1);
+		for (0..baseline_points) |i| {
+			const t = @as(f32, @floatFromInt(i)) / (baseline_points - 1);
+			try testing.expectEqual(Point{ .x = left + t * (right - left), .y = top }, l.outline[i]);
+			try testing.expectEqual(Point{ .x = right - t * (right - left), .y = bottom }, l.outline[baseline_points + i]);
+		}
+	}
+}
+
 test "same seed gives the same page; different seeds differ" {
 	const a = try composeTest(42, small_spec);
 	defer a.deinit(testing.allocator);
@@ -1073,6 +1134,21 @@ test "truth serialization round-trips exactly" {
 		defer testing.allocator.free(again);
 		try testing.expectEqualStrings(encoded, again);
 	}
+}
+
+test "a proportional face is recorded as not monospaced" {
+	const page = try composeTest(1, small_spec);
+	defer page.deinit(testing.allocator);
+	try testing.expect(!page.truth.monospace);
+	const font = try render.Font.init(serif_bytes);
+	try testing.expect(!isMonospaced(&font));
+}
+
+test "thin-weight classifier over a set of font file names" {
+	const thin = [_][]const u8{ "Lato-Hairline.ttf", "Raleway-Thin.ttf", "Montserrat-ExtraLight.otf", "SourceSans3-ExtraLight.otf", "Overpass-UltraLight.ttf", "IBMPlexSans-ThinItalic.otf", "Roboto-Thin.ttf", "Cantarell-Thin.otf", "Fira-Extralight.otf", "FiraSans-TwoItalic.otf", "FiraSansCompressed-FourItalic.ttf", "FiraSans-Hair.otf", "FiraSansCondensed-EightItalic.otf" };
+	const text_weights = [_][]const u8{ "FiraSans-Book.otf", "FiraSans-Regular.otf", "Lato-Regular.ttf", "Raleway-Light.ttf", "Montserrat-Bold.otf", "LiberationSerif-Regular.ttf", "EBGaramond-Medium.otf", "Merriweather-LightItalic.ttf", "Thinker.ttf", "RobotoSlab-Black.ttf" };
+	for (thin) |n| try testing.expect(isThinWeightName(n));
+	for (text_weights) |n| try testing.expect(!isThinWeightName(n));
 }
 
 test "decoding rejects other formats and versions" {

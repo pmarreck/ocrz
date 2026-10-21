@@ -4,11 +4,12 @@
 //! order, for tools/score-pages).
 //! Usage: ocrz-synth-pages --fonts DIR [--fonts DIR ...] --text DIR --out DIR
 //!                         --count N [--seed N] [--split held-out|train|all]
-//!                         [--damage none|default|everything]
+//!                         [--damage none|default|everything] [--weights text|all]
 //! Text comes from Project Gutenberg files in --text, split into paragraphs at
 //! blank lines; fonts and books are split by the same file-name hash as the
 //! trainer, so --split held-out (the default) uses neither trained fonts nor
-//! trained books.
+//! trained books. --weights text (the default) leaves out Thin, Hairline,
+//! ExtraLight and UltraLight faces, which books rarely set body text in.
 const std = @import("std");
 const ocrz = @import("ocrz");
 const render = @import("render");
@@ -19,7 +20,7 @@ const corpus_split = @import("corpus_split");
 const Allocator = std.mem.Allocator;
 
 fn usage() noreturn {
-	std.debug.print("usage: ocrz-synth-pages --fonts DIR [--fonts DIR ...] --text DIR --out DIR --count N [--seed N] [--split held-out|train|all] [--damage none|default|everything]\n", .{});
+	std.debug.print("usage: ocrz-synth-pages --fonts DIR [--fonts DIR ...] --text DIR --out DIR --count N [--seed N] [--split held-out|train|all] [--damage none|default|everything] [--weights text|all]\n", .{});
 	std.process.exit(2);
 }
 
@@ -93,6 +94,43 @@ fn coversText(font: *const render.Font, s: []const u8) bool {
 	return true;
 }
 
+const NamedFont = struct { name: []const u8, font: render.Font };
+
+/// Fonts from `dirs` with their file names, filtered and split exactly as
+/// corpus_split.loadFonts does (usable name, basic Latin coverage, held-out
+/// hash), and without thin weights unless `thin` is set.
+fn loadNamedFonts(arena: Allocator, io: std.Io, dirs: []const []const u8, split: Split, thin: bool) ![]NamedFont {
+	var fonts: std.ArrayList(NamedFont) = .empty;
+	var seen = std.StringHashMap(void).init(arena);
+	for (dirs) |dir_path| {
+		var dir = try std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true });
+		defer dir.close(io);
+		var walker = try dir.walk(arena);
+		defer walker.deinit();
+		while (try walker.next(io)) |entry| {
+			if (entry.kind != .file and entry.kind != .sym_link) continue;
+			const lower = try std.ascii.allocLowerString(arena, entry.basename);
+			if (!std.mem.endsWith(u8, lower, ".ttf") and !std.mem.endsWith(u8, lower, ".otf")) continue;
+			if (!corpus_split.isUsableFontName(entry.basename) or seen.contains(lower)) continue;
+			if (!thin and page.isThinWeightName(entry.basename)) continue;
+			const held = corpus_split.isHeldOut(entry.basename);
+			if ((split == .held_out and !held) or (split == .train and held)) continue;
+			try seen.put(lower, {});
+			const bytes = entry.dir.readFileAlloc(io, entry.basename, arena, .limited(64 << 20)) catch continue;
+			const font = render.Font.init(bytes) catch continue;
+			if (!corpus_split.coversBasicLatin(&font)) continue;
+			try fonts.append(arena, .{ .name = try arena.dupe(u8, entry.basename), .font = font });
+		}
+	}
+	// Directory order is not stable across machines; sort so seeds reproduce.
+	std.mem.sort(NamedFont, fonts.items, {}, struct {
+		fn lt(_: void, a: NamedFont, b: NamedFont) bool {
+			return std.mem.lessThan(u8, a.name, b.name);
+		}
+	}.lt);
+	return fonts.toOwnedSlice(arena);
+}
+
 /// Characters of source text offered per page: more than any page holds.
 const source_chars_per_page = 16_000;
 
@@ -108,6 +146,7 @@ pub fn main(init: std.process.Init) !void {
 	var seed: u64 = 1;
 	var split: Split = .held_out;
 	var profile: page_damage.Profile = .none;
+	var thin_weights = false;
 	var i: usize = 1;
 	while (i + 1 < args.len) : (i += 2) {
 		const flag = args[i];
@@ -119,17 +158,16 @@ pub fn main(init: std.process.Init) !void {
 		else if (std.mem.eql(u8, flag, "--seed")) seed = try std.fmt.parseInt(u64, value, 10)
 		else if (std.mem.eql(u8, flag, "--split")) {
 			split = if (std.mem.eql(u8, value, "train")) .train else if (std.mem.eql(u8, value, "all")) .all else if (std.mem.eql(u8, value, "held-out")) .held_out else usage();
+		} else if (std.mem.eql(u8, flag, "--weights")) {
+			thin_weights = if (std.mem.eql(u8, value, "all")) true else if (std.mem.eql(u8, value, "text")) false else usage();
 		} else if (std.mem.eql(u8, flag, "--damage")) {
 			profile = if (std.mem.eql(u8, value, "none")) .none else if (std.mem.eql(u8, value, "everything")) .everything else if (std.mem.eql(u8, value, "default")) .{} else usage();
 		} else usage();
 	}
 	if (i != args.len or font_dirs.items.len == 0 or text_dir == null or out_dir == null or count == 0) usage();
 
-	const fonts = try corpus_split.loadFonts(arena, io, font_dirs.items);
-	var font_pool: std.ArrayList(render.Font) = .empty;
-	if (split != .train) try font_pool.appendSlice(arena, fonts.held_out.items);
-	if (split != .held_out) try font_pool.appendSlice(arena, fonts.train.items);
-	if (font_pool.items.len == 0) {
+	const font_pool = try loadNamedFonts(arena, io, font_dirs.items, split, thin_weights);
+	if (font_pool.len == 0) {
 		std.debug.print("ocrz-synth-pages: no usable fonts in the {s} split\n", .{@tagName(split)});
 		std.process.exit(1);
 	}
@@ -168,7 +206,8 @@ pub fn main(init: std.process.Init) !void {
 		// Each page has its own stream, so any page can be regenerated alone.
 		var prng = std.Random.DefaultPrng.init(seed *% 0x9E3779B97F4A7C15 +% index);
 		const random = prng.random();
-		const font = &font_pool.items[random.uintLessThan(usize, font_pool.items.len)];
+		const named = &font_pool[random.uintLessThan(usize, font_pool.len)];
+		const font = &named.font;
 		const book_index = random.uintLessThan(usize, books.items.len);
 		const book = books.items[book_index];
 		source.clearRetainingCapacity();
@@ -193,6 +232,7 @@ pub fn main(init: std.process.Init) !void {
 			continue;
 		};
 		defer composed.deinit(gpa);
+		composed.truth.font = named.name;
 		if (profile.any()) {
 			// Show-through: another page of the same book, composed the same way.
 			var verso_prng = std.Random.DefaultPrng.init(seed *% 0xC2B2AE3D27D4EB4F +% index);
