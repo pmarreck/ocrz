@@ -35,12 +35,22 @@ pub const Buffer = struct {
 	len: usize,
 };
 
+/// Elementwise and layout kernels exported by tools/gpu/kernels.zig.
+pub const Kernel = enum(u8) { im2col, col2im, fill_bias, relu, relu_backward, mask_columns, max_pool, max_pool_backward, channel_sums };
+const kernel_names = blk: {
+	const fields = @typeInfo(Kernel).@"enum".fields;
+	var names: [fields.len][:0]const u8 = undefined;
+	for (fields, 0..) |f, i| names[i] = f.name;
+	break :blk names;
+};
+
 pub const Context = struct {
 	lib: std.DynLib,
 	api: Api,
 	ctx: ?*anyopaque,
 	module: ?*anyopaque,
 	gemm_kernels: [4]Function,
+	kernels: [kernel_names.len]Function,
 
 	/// Open libcuda, create a context on device 0 and load the kernel PTX.
 	pub fn init(ptx: [:0]const u8) Error!Context {
@@ -57,7 +67,8 @@ pub const Context = struct {
 		try check(api.cuCtxCreate_v2(&ctx, 0, dev));
 		var module: ?*anyopaque = null;
 		try check(api.cuModuleLoadData(&module, ptx.ptr));
-		var self: Context = .{ .lib = lib, .api = api, .ctx = ctx, .module = module, .gemm_kernels = undefined };
+		var self: Context = .{ .lib = lib, .api = api, .ctx = ctx, .module = module, .gemm_kernels = undefined, .kernels = undefined };
+		for (kernel_names, 0..) |name, i| try check(api.cuModuleGetFunction(&self.kernels[i], module, name.ptr));
 		for ([_][:0]const u8{ "sgemm_nn", "sgemm_nt", "sgemm_tn", "sgemm_tt" }, 0..) |name, i| {
 			try check(api.cuModuleGetFunction(&self.gemm_kernels[i], module, name.ptr));
 		}
@@ -103,4 +114,36 @@ pub const Context = struct {
 		const index: usize = @as(usize, @intFromBool(trans_a)) * 2 + @intFromBool(trans_b);
 		try check(self.api.cuLaunchKernel(self.gemm_kernels[index], (n + 63) / 64, (m + 63) / 64, 1, 16, 16, 1, 0, null, &args, null));
 	}
+
+	/// Launch an elementwise kernel over `threads` work items (256 per block).
+	/// `args` is a tuple matching the kernel's parameters; Buffers pass their device pointer.
+	pub fn launch(self: *Context, kernel: Kernel, threads: u32, args: anytype) Error!void {
+		try self.launchBlocks(kernel, (threads + 255) / 256, 256, args);
+	}
+
+	/// Launch with an explicit grid of `blocks` one-dimensional blocks of `block` threads.
+	pub fn launchBlocks(self: *Context, kernel: Kernel, blocks: u32, block: u32, args: anytype) Error!void {
+		if (blocks == 0) return;
+		const fields = @typeInfo(@TypeOf(args)).@"struct".fields;
+		var storage: Storage(@TypeOf(args)) = undefined;
+		var pointers: [fields.len]?*anyopaque = undefined;
+		inline for (fields, 0..) |f, i| {
+			storage[i] = if (f.type == Buffer) @field(args, f.name).ptr else @field(args, f.name);
+			pointers[i] = @ptrCast(&storage[i]);
+		}
+		try check(self.api.cuLaunchKernel(self.kernels[@intFromEnum(kernel)], blocks, 1, 1, block, 1, 1, 0, null, &pointers, null));
+	}
+
+	pub fn zero(self: *Context, buffer: Buffer) Error!void {
+		try check(self.api.cuMemsetD32_v2(buffer.ptr, 0, buffer.len));
+	}
+
 };
+
+/// Tuple type with each Buffer replaced by its u64 device pointer.
+fn Storage(comptime Args: type) type {
+	const fields = @typeInfo(Args).@"struct".fields;
+	var types: [fields.len]type = undefined;
+	for (fields, 0..) |f, i| types[i] = if (f.type == Buffer) u64 else f.type;
+	return @Tuple(&types);
+}

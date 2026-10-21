@@ -59,3 +59,162 @@ test "GPU GEMM matches the CPU reference for every transpose and awkward shapes"
 		}
 	};
 }
+
+const layers = ocrz.layers;
+
+fn openOrSkip() !cuda.Context {
+	return cuda.Context.init(ptx) catch |err| {
+		std.debug.print("GPU unavailable ({s})\n", .{@errorName(err)});
+		return error.SkipZigTest;
+	};
+}
+
+fn toDevice(ctx: *cuda.Context, data: []const f32) !cuda.Buffer {
+	const b = try ctx.alloc(data.len);
+	try ctx.upload(b, data);
+	return b;
+}
+
+fn expectDevice(ctx: *cuda.Context, expected: []const f32, buffer: cuda.Buffer, tolerance: f32) !void {
+	try ctx.synchronize();
+	const got = try testing.allocator.alloc(f32, expected.len);
+	defer testing.allocator.free(got);
+	try ctx.download(buffer, got);
+	for (expected, got) |e, g| try testing.expectApproxEqAbs(e, g, tolerance);
+}
+
+test "GPU im2col, col2im, bias, ReLU, pooling and channel sums match the CPU layers" {
+	var ctx = try openOrSkip();
+	defer ctx.deinit();
+	var prng = std.Random.DefaultPrng.init(0xe1e);
+	const random = prng.random();
+	const shape: layers.ConvShape = .{ .in_channels = 3, .out_channels = 5, .kernel_h = 3, .kernel_w = 5 };
+	const h = 8;
+	const w = 13;
+	const input = try testing.allocator.alloc(f32, 3 * h * w);
+	defer testing.allocator.free(input);
+	randomFill(random, input);
+	const cols = try testing.allocator.alloc(f32, shape.colsLen(h, w));
+	defer testing.allocator.free(cols);
+	const out = try testing.allocator.alloc(f32, 5 * h * w);
+	defer testing.allocator.free(out);
+	const weight = try testing.allocator.alloc(f32, shape.weightLen());
+	defer testing.allocator.free(weight);
+	randomFill(random, weight);
+	const bias = [_]f32{ 0.1, -0.2, 0.3, 0, 0.5 };
+	layers.conv2dForward(f32, shape, .{ .data = input, .channels = 3, .height = h, .width = w }, weight, &bias, .{ .data = out, .channels = 5, .height = h, .width = w }, cols);
+
+	const d_input = try toDevice(&ctx, input);
+	defer ctx.free(d_input);
+	const d_cols = try ctx.alloc(cols.len);
+	defer ctx.free(d_cols);
+	try ctx.launch(.im2col, @intCast(cols.len), .{ d_input, d_cols, @as(u32, 3), @as(u32, h), @as(u32, w), @as(u32, 3), @as(u32, 5) });
+	try expectDevice(&ctx, cols, d_cols, 0);
+
+	// Convolution = bias fill + GEMM, as on the CPU.
+	const d_weight = try toDevice(&ctx, weight);
+	defer ctx.free(d_weight);
+	const d_bias = try toDevice(&ctx, &bias);
+	defer ctx.free(d_bias);
+	const d_out = try ctx.alloc(out.len);
+	defer ctx.free(d_out);
+	try ctx.launch(.fill_bias, @intCast(out.len), .{ d_out, d_bias, @as(u32, 5), @as(u32, h * w) });
+	try ctx.gemm(false, false, 5, h * w, 45, 1, d_weight, 45, d_cols, h * w, 1, d_out, h * w);
+	try expectDevice(&ctx, out, d_out, 1e-4);
+
+	// col2im is the adjoint of im2col.
+	const grad_cols = try testing.allocator.alloc(f32, cols.len);
+	defer testing.allocator.free(grad_cols);
+	randomFill(random, grad_cols);
+	const grad_in = try testing.allocator.alloc(f32, input.len);
+	defer testing.allocator.free(grad_in);
+	const scratch = try testing.allocator.alloc(f32, cols.len);
+	defer testing.allocator.free(scratch);
+	// CPU col2im via conv2dBackward with an identity-like path is indirect; use
+	// the definition directly: grad_in = sum over cols entries that read it.
+	@memset(grad_in, 0);
+	{
+		var row: usize = 0;
+		for (0..3) |ic| for (0..3) |ky| for (0..5) |kx| {
+			for (0..h) |y| for (0..w) |x| {
+				const sy = @as(isize, @intCast(y + ky)) - 1;
+				const sx = @as(isize, @intCast(x + kx)) - 2;
+				if (sy < 0 or sx < 0 or sy >= h or sx >= w) continue;
+				grad_in[(ic * h + @as(usize, @intCast(sy))) * w + @as(usize, @intCast(sx))] += grad_cols[row * h * w + y * w + x];
+			};
+			row += 1;
+		};
+	}
+	const d_grad_cols = try toDevice(&ctx, grad_cols);
+	defer ctx.free(d_grad_cols);
+	const d_grad_in = try ctx.alloc(input.len);
+	defer ctx.free(d_grad_in);
+	try ctx.launch(.col2im, @intCast(input.len), .{ d_grad_cols, d_grad_in, @as(u32, 3), @as(u32, h), @as(u32, w), @as(u32, 3), @as(u32, 5) });
+	try expectDevice(&ctx, grad_in, d_grad_in, 1e-4);
+
+	// ReLU forward and backward.
+	const act = try testing.allocator.dupe(f32, out);
+	defer testing.allocator.free(act);
+	layers.reluForward(f32, act);
+	try ctx.launch(.relu, @intCast(out.len), .{ d_out, @as(u32, @intCast(out.len)) });
+	try expectDevice(&ctx, act, d_out, 1e-4);
+	const g = try testing.allocator.alloc(f32, out.len);
+	defer testing.allocator.free(g);
+	randomFill(random, g);
+	const d_g = try toDevice(&ctx, g);
+	defer ctx.free(d_g);
+	layers.reluBackward(f32, act, g);
+	try ctx.launch(.relu_backward, @intCast(out.len), .{ d_out, d_g, @as(u32, @intCast(out.len)) });
+	try expectDevice(&ctx, g, d_g, 1e-4);
+
+	// Max pool 2x2 (ragged last column dropped) and its backward pass.
+	const ow = w / 2;
+	const pooled = try testing.allocator.alloc(f32, 5 * (h / 2) * ow);
+	defer testing.allocator.free(pooled);
+	const argmax = try testing.allocator.alloc(u32, pooled.len);
+	defer testing.allocator.free(argmax);
+	layers.maxPoolForward(f32, .{ .data = act, .channels = 5, .height = h, .width = w }, 2, 2, .{ .data = pooled, .channels = 5, .height = h / 2, .width = ow }, argmax);
+	const d_pooled = try ctx.alloc(pooled.len);
+	defer ctx.free(d_pooled);
+	const d_argmax = try ctx.alloc(pooled.len);
+	defer ctx.free(d_argmax);
+	try ctx.launch(.max_pool, @intCast(pooled.len), .{ d_out, d_pooled, d_argmax, @as(u32, 5), @as(u32, h), @as(u32, w), @as(u32, 2), @as(u32, 2) });
+	try expectDevice(&ctx, pooled, d_pooled, 1e-5);
+	const grad_pool = try testing.allocator.alloc(f32, pooled.len);
+	defer testing.allocator.free(grad_pool);
+	randomFill(random, grad_pool);
+	const grad_act = try testing.allocator.alloc(f32, act.len);
+	defer testing.allocator.free(grad_act);
+	layers.maxPoolBackward(f32, .{ .data = grad_pool, .channels = 5, .height = h / 2, .width = ow }, argmax, .{ .data = grad_act, .channels = 5, .height = h, .width = w });
+	const d_grad_pool = try toDevice(&ctx, grad_pool);
+	defer ctx.free(d_grad_pool);
+	const d_grad_act = try ctx.alloc(act.len);
+	defer ctx.free(d_grad_act);
+	try ctx.zero(d_grad_act);
+	try ctx.launch(.max_pool_backward, @intCast(pooled.len), .{ d_grad_pool, d_argmax, d_grad_act, @as(u32, @intCast(pooled.len)) });
+	try expectDevice(&ctx, grad_act, d_grad_act, 1e-6);
+
+	// Channel sums (bias gradient) accumulate into existing values.
+	var sums = [_]f32{ 1, 1, 1, 1, 1 };
+	for (0..5) |c| for (g[c * h * w ..][0 .. h * w]) |v| {
+		sums[c] += v;
+	};
+	const d_sums = try toDevice(&ctx, &.{ 1, 1, 1, 1, 1 });
+	defer ctx.free(d_sums);
+	try ctx.launchBlocks(.channel_sums, 5, 256, .{ d_g, d_sums, @as(u32, h * w) });
+	try expectDevice(&ctx, &sums, d_sums, 1e-4);
+
+	// Column mask zeroes masked columns in every row.
+	const mask = try testing.allocator.alloc(f32, w);
+	defer testing.allocator.free(mask);
+	for (mask, 0..) |*m, x| m.* = if (x % 4 == 3) 0 else 1;
+	const masked = try testing.allocator.dupe(f32, out);
+	defer testing.allocator.free(masked);
+	const d_masked = try toDevice(&ctx, out);
+	defer ctx.free(d_masked);
+	for (masked, 0..) |*v, i| v.* *= mask[i % w];
+	const d_mask = try toDevice(&ctx, mask);
+	defer ctx.free(d_mask);
+	try ctx.launch(.mask_columns, @intCast(out.len), .{ d_masked, d_mask, @as(u32, 5 * h), @as(u32, w) });
+	try expectDevice(&ctx, masked, d_masked, 0);
+}
