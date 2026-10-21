@@ -700,3 +700,29 @@ build-budget --project ocrz -- chrt --idle 0 nice -n 19 zig-out/gpu/bin/ocrz-tra
 `--font-weight dir=2` has no effect (weights apply to list fonts only) and is
 kept so the flags match ft-expanded. The fonts the run sampled from are in
 `corpus/cache/models/run7.ocrz.fonts.tsv`.
+
+Results (final model, step 16,500; best path, no LM; same reading and
+scoring as run6b and ft-expanded above). The run took about 80 minutes at
+about 2,700 lines/s; synthetic held-out CER 5.89% (not comparable with
+run6b's 4.30%, the held-out fonts differ).
+
+| | BnL validation | NOD strict | NOD quotes folded |
+|---|---|---|---|
+| run6b | 2.149% | 3.223% | 3.123% |
+| ft-expanded (run6b + 2,000 steps, expanded fonts) | 2.154% | 2.945% | 2.849% |
+| run7 | 2.003% | 3.076% | 2.980% |
+
+ocrz-paired (10,000 resamples, seed 1; NOD bootstrapped over its 322 pages):
+
+| B - A | BnL validation | NOD strict | NOD folded |
+|---|---|---|---|
+| run7 - run6b | -0.146 (CI -0.248 to -0.048, p = 0.004) | -0.147 (CI -0.387 to +0.017, p = 0.13) | -0.144 (CI -0.384 to +0.020, p = 0.15) |
+| run7 - ft-expanded | -0.151 (CI -0.252 to -0.053, p = 0.003) | +0.131 (CI +0.066 to +0.202, p < 1e-3) | +0.131 (CI +0.066 to +0.203, p < 1e-3) |
+
+Run 7 is better than run6b on BnL validation; on NOD it is 0.15 points
+better but the interval includes zero. It is worse than ft-expanded on NOD.
+Run 7 changes fonts and books at once, so the split between them is not
+measured; the multilingual books (French and German, like the BnL
+newspapers) may explain the BnL gain and do nothing for English NOD.
+ft-expanded also trained 2,000 more steps at the low end of the schedule.
+One seed per run.
