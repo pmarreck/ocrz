@@ -1,43 +1,66 @@
-# ocrz intent (PROVISIONAL)
-
-Status: provisional. Only the mandate below is owner-stated. Everything under
-"Open questions" is unresolved and must not be treated as accepted scope.
+# ocrz intent
 
 ## Mandate
 
 The project owner (BDFN, Benevolent Dictator For Now) directed, verbatim:
 "start a new OCR project to beat Tesseract, in Zig… call it… ocrz".
 
-## Known facts
+BDFN later added (2026-10-20) that ocrz should train its own recognition
+model, aiming past Tesseract toward existing OCR models generally, and that
+the project is public: "We are going to strut just what the two of us are
+capable of."
 
-- ocrz is an optical character recognition engine written in Zig.
-- It follows the fleet architecture: a pure Zig core with no I/O, a C FFI as
-  the public API, and a C CLI that dogfoods that FFI.
-- Its first consumer is docscan, which extracts text from PDFs and currently
-  yields no text for image-only scanned pages. docscan's near-term corpus is
-  printed legal scans. docscan's integration work lives in docscan, not here.
-- The reference baseline available locally is Tesseract 5.5.3.
+## Users
 
-## Success evidence (intended shape)
+- docscan, which extracts text from PDFs and currently gets nothing from
+  image-only scanned pages. Its integration work lives in docscan.
+- incitez, a sibling project expected to be an early consumer.
+- Anyone who wants a small, fast OCR engine with a C ABI or a WebAssembly
+  module.
 
-Claims of beating Tesseract must come from a differential harness run on a
-fixed corpus whose ground truth the engine's author did not write, comparing
-ocrz and a pinned Tesseract configuration on the agreed axes.
+## Desired outcomes
+
+- An OCR engine whose recognition model ocrz trains itself, with inference in
+  pure Zig.
+- Accuracy (character and word error rate) at or better than Tesseract on the
+  agreed corpora, then wins on speed, binary size and memory.
+- A WebAssembly build as a first-class target, alongside native builds for the
+  five fleet platforms.
+
+## Scope
+
+- Printed English document scans first (docscan's legal pages), then broader
+  material: other Latin-script languages, other scripts, degraded and
+  photographed documents, and handwriting. Order after printed English is
+  not yet set.
+
+## Constraints
+
+- Architecture: pure Zig core with no I/O, a C ABI as the public API, a C CLI
+  that dogfoods it, and a WebAssembly module.
+- Training data, fonts and evaluation sets must have licenses that permit
+  training and redistributing the resulting model weights in a public repo.
+- No spending money or downloading large datasets with unclear licenses
+  without asking.
+
+## How success is verified
+
+- A differential harness runs ocrz and a pinned Tesseract configuration
+  (initially Tesseract 5.5.3, LSTM engine, `eng_best` traineddata) on fixed
+  evaluation corpora whose ground truth the engine's author did not write.
+- Corpus-level error rates aggregate edit counts, sum(edits) / sum(reference
+  length), as computed by `src/metrics.zig`.
+- Close calls in ground truth go to BDFN as the final human judge.
+- Evaluation pages never appear in training data.
 
 ## Open questions
 
-1. Which axes define "beat": character/word error rate, throughput, binary
-   size, memory, startup time, a WebAssembly build? Which one wins on conflict?
-2. Which corpus: printed English legal scans first, general documents, or
-   more (handwriting, other scripts, photos of documents)?
-3. Which Tesseract baseline: version, engine mode, `eng` vs `eng_best`
-   traineddata, page segmentation mode, preprocessing?
-4. Recognition approach: classical (no learned model), a model trained by this
-   project (requires licensed training data and compute), or reuse of existing
-   permissively licensed weights.
-5. Is a WebAssembly target required (docscan's browser path would need a
-   separate module)?
-6. GitHub repository: whether to create one, and its visibility.
+1. Which existing OCR systems beyond Tesseract the "beat" claim covers, and on
+   which axes (accuracy alone, or accuracy for a given model size and CPU
+   time).
+2. Training stack: training in Zig sharing the inference code, or another
+   framework.
+3. Compute budget: local GPUs only, or paid cloud GPU time.
 
 ## Related documents
 
