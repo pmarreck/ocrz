@@ -331,6 +331,53 @@ pub fn lowResolution(allocator: Allocator, image: Gray, factor: f32) Allocator.E
 	};
 }
 
+/// Ink spread: each pixel takes the darkest value within `radius` (a gray
+/// min filter, i.e. dilation of the ink), blended in by `strength` 0..1, as
+/// absorbent newsprint fattens strokes. Never lightens.
+pub fn inkSpread(allocator: Allocator, image: Gray, radius: u32, strength: f32) Allocator.Error!void {
+	try morph(allocator, image, radius, strength, true);
+}
+
+/// Ink erosion: each pixel takes the lightest value within `radius` (a gray
+/// max filter), blended by `strength`, as worn type and faded ink thin and
+/// break strokes. Never darkens.
+pub fn inkErosion(allocator: Allocator, image: Gray, radius: u32, strength: f32) Allocator.Error!void {
+	try morph(allocator, image, radius, strength, false);
+}
+
+/// Separable square-window min (darken) or max (lighten) filter with clamped
+/// edges, blended into the image by `strength`.
+fn morph(allocator: Allocator, image: Gray, radius: u32, strength: f32, darken: bool) Allocator.Error!void {
+	if (radius == 0 or strength <= 0) return;
+	const w = image.width;
+	const h = image.height;
+	const r: i64 = radius;
+	const horizontal = try allocator.alloc(u8, image.pixels.len);
+	defer allocator.free(horizontal);
+	for (0..h) |y| for (0..w) |x| {
+		var v: u8 = image.pixels[y * w + x];
+		var d: i64 = -r;
+		while (d <= r) : (d += 1) {
+			const sx: usize = @intCast(std.math.clamp(@as(i64, @intCast(x)) + d, 0, @as(i64, w) - 1));
+			const p = image.pixels[y * w + sx];
+			v = if (darken) @min(v, p) else @max(v, p);
+		}
+		horizontal[y * w + x] = v;
+	};
+	for (0..h) |y| for (0..w) |x| {
+		var v: u8 = horizontal[y * w + x];
+		var d: i64 = -r;
+		while (d <= r) : (d += 1) {
+			const sy: usize = @intCast(std.math.clamp(@as(i64, @intCast(y)) + d, 0, @as(i64, h) - 1));
+			const p = horizontal[sy * w + x];
+			v = if (darken) @min(v, p) else @max(v, p);
+		}
+		const i = y * w + x;
+		const orig: f32 = @floatFromInt(image.pixels[i]);
+		image.pixels[i] = toByte(orig + strength * (@as(f32, @floatFromInt(v)) - orig));
+	};
+}
+
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;
@@ -555,4 +602,28 @@ test "water damage smears ink inside the wet region and darkens its boundary" {
 	try testing.expect(img.at(30, 30) > 0); // a stroke at the center has diffused
 	try testing.expect(img.at(32, 30) < 255); // ink spread into neighboring paper
 	try testing.expectEqualSlices(u8, original.pixels[100..120], img.pixels[100..120]); // far corner of row 0 untouched
+}
+
+test "ink spread thickens strokes and ink erosion thins them, monotonically" {
+	const original = try testCard(testing.allocator);
+	defer original.deinit(testing.allocator);
+	const spread = try cloneImage(testing.allocator, original);
+	defer spread.deinit(testing.allocator);
+	try inkSpread(testing.allocator, spread, 1, 1);
+	const eroded = try cloneImage(testing.allocator, original);
+	defer eroded.deinit(testing.allocator);
+	try inkErosion(testing.allocator, eroded, 1, 1);
+	for (original.pixels, spread.pixels, eroded.pixels) |o, s, e| {
+		try testing.expect(s <= o);
+		try testing.expect(e >= o);
+	}
+	// A 2-pixel stroke at x = 0..1 grows to x = 2 when spread; its paper-side
+	// column x = 1 lightens when eroded (edges are clamped, so x = 0 stays).
+	try testing.expectEqual(@as(u8, 10), spread.at(2, 16));
+	try testing.expect(eroded.at(1, 16) > 10);
+	const untouched = try cloneImage(testing.allocator, original);
+	defer untouched.deinit(testing.allocator);
+	try inkSpread(testing.allocator, untouched, 1, 0);
+	try inkErosion(testing.allocator, untouched, 0, 1);
+	try testing.expectEqualSlices(u8, original.pixels, untouched.pixels);
 }

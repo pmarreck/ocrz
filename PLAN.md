@@ -11,8 +11,9 @@
 - [x] Inference: readLine in core, C ABI model load/read_line, `ocrz read-line` (2026-10-20 23:30 EDT)
 - [x] Tesseract harness on held-out synthetic lines; step 500: ocrz 23.9% CER vs Tesseract best 19.7% (2026-10-20 23:45 EDT)
 - [x] Private scan inventory: 342 OCR-layered scans of 2,501 PDFs, in corpus/private/ (2026-10-20 23:05 EDT)
-- [ ] Real-scan eval: BnL antiqua newspaper lines (CC0), 1,015-line fixed subset vs Tesseract eng+deu+fra best
-- [ ] Email BDFN: run1 results, real-scan comparison, Mac data volume nearly full (112 MiB free)
+- [x] Real-scan eval: BnL antiqua 1,015 lines; Tesseract best 7.27% / default 8.67% / ocrz run1 17.91% CER (2026-10-21 01:15 EDT)
+- [x] Email BDFN #2: BnL real-scan results (ocrz 17.9% vs Tesseract best 7.3% CER), Mac disk nearly full (2026-10-21 01:29 EDT)
+- [ ] BDFN decision: train on BnL antiqua (CC0) and move headline real benchmark to NOD Old Books, or keep BnL test-only
 - [x] Architecture v2 (one CTC frame per 2 columns, same parameter shapes) implemented, --architecture 2 (2026-10-21 01:00 EDT)
 - [ ] Train v2 warm-started from v1 and compare doubled-character loss (18% of pairs at v1 step 1000)
 - [x] WASM exports model load, read_line, read_page; differential test vs native (2026-10-21 00:10 EDT)

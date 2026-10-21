@@ -15,6 +15,8 @@ pub const Profile = struct {
 	max_shear: f32 = 0.12,
 	curl: f32 = 0.2,
 	max_curl: f32 = 0.25, // fraction of line height
+	ink_spread: f32 = 0.15,
+	ink_erosion: f32 = 0.15,
 	age: f32 = 0.8,
 	coffee: f32 = 0.12,
 	water: f32 = 0.08,
@@ -26,12 +28,12 @@ pub const Profile = struct {
 
 	/// Every effect at full probability, for showcases and stress tests.
 	pub const everything: Profile = .{
-		.rotate = 1, .shear = 1, .curl = 1, .age = 1, .coffee = 1, .water = 1,
+		.rotate = 1, .shear = 1, .curl = 1, .ink_spread = 1, .ink_erosion = 1, .age = 1, .coffee = 1, .water = 1,
 		.bleed = 1, .gutter = 1, .low_resolution = 1, .blur = 1, .noise = 1,
 	};
 	/// No effects: the clean rendering.
 	pub const none: Profile = .{
-		.rotate = 0, .shear = 0, .curl = 0, .age = 0, .coffee = 0, .water = 0,
+		.rotate = 0, .shear = 0, .curl = 0, .ink_spread = 0, .ink_erosion = 0, .age = 0, .coffee = 0, .water = 0,
 		.bleed = 0, .gutter = 0, .low_resolution = 0, .blur = 0, .noise = 0,
 	};
 };
@@ -96,6 +98,10 @@ pub fn degradeLine(allocator: Allocator, line: Gray, verso: ?Gray, random: Rando
 		const limit = @min(profile.max_curl * h, margins.vertical / 2);
 		try degrade.curl(allocator, line, between(random, 0.25, 1) * limit, random.boolean());
 	}
+	// Printing: absorbent paper spreads ink, worn type and faded ink thin it.
+	const ink_radius: u32 = @max(1, @as(u32, @intFromFloat(@round(h / 60))));
+	if (chance(random, profile.ink_spread)) try degrade.inkSpread(allocator, line, ink_radius, between(random, 0.3, 1));
+	if (chance(random, profile.ink_erosion)) try degrade.inkErosion(allocator, line, ink_radius, between(random, 0.3, 1));
 	// Paper and what has happened to it.
 	if (chance(random, profile.age)) degrade.age(line, random, .{
 		.paper = @intFromFloat(between(random, 190, 248)),
