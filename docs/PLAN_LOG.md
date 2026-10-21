@@ -35,3 +35,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [PLAN] Fix scoring of a final newline (inflated all reported CERs by about 2.4 points) (done 2026-10-21 03:38 EDT, fb87ccb)
 - [x] [PLAN] Run 3 stopped at step 5000 (val 19.4%: the framed lineage) instead of continuing (done 2026-10-21 03:56 EDT)
 - [x] [PLAN] Layout: erase rules, bars and picture-sized components before XY-cut (done 2026-10-21 04:15 EDT, db1811b)
+- [x] [PLAN] Corrected Tesseract on BnL test (eng+deu+fra): best 4.89%, default 6.29% CER (done 2026-10-21 04:22 EDT)

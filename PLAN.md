@@ -11,7 +11,6 @@
 - [x] Run 4: unframed recipe to step 16500 on the GPU with Fraktur fonts, prior alpha 1.0; test CER 6.22% engine, 4.68% with LM (Tesseract-best 4.89%) (done 2026-10-21 06:11 EDT, da12363) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Ablation v6, full recipe framed: 16.8% vs 7.7% unframed, framing stays off (done 2026-10-21 06:59 EDT)
 - [ ] Language model (BDFN: whole-word and context layers): multilingual Romance+Germanic character LM plus word lexicon bonus in beam search; measure on BnL validation and private scans; ship as an optional data file (context: docs/plan_context/real-scan-accuracy.md)
-- [x] Corrected Tesseract on BnL test (eng+deu+fra): best 4.89%, default 6.29% CER (done 2026-10-21 04:22 EDT)
 - [ ] GPU kernel speed: GEMMs are 67% of kernel time but the small-K ones are memory-bound, so smaller tiles will not help; try fused implicit-GEMM convolution (profile with --gpu-profile true)
 - [ ] Benchmark gates via the performance-profiling contract (./bm) for CTC, GEMM and trainer throughput
 - [ ] Speed: GEMM efficiency on small-K convolutions (CPU)
@@ -24,7 +23,8 @@
 - [ ] Exclude BDFN-confirmed bad references from scoring for every engine; rescore Tesseract and ocrz on the cleaned sets
 - [ ] Human baseline for muddled text: ~100 badly degraded real lines (BnL plus worst private crops), a review page, BDFN transcribes blind; measure human CER vs ocrz
 - [ ] Paired significance test (per-line bootstrap) in the evaluation tools, reported with every comparison
-- [ ] Apple Vision baseline on a fixed set (on the Mac, once BDFN allows; files on local disk only)
+- [x] Apple Vision baseline: test 4.98% (correction on), validation 3.92%; ocrz + LM 4.68% test (done 2026-10-21 11:33 EDT)
+- [ ] Fair speed comparison on the Mac: ocrz native build vs Apple Vision, same lines, one process
 - [ ] Learned line detector: page composer for synthetic pages, small U-Net line-core map, compared with findLines on held-out synthetic pages and the 145-page valid-word check (context: docs/plan_context/learned-line-detection.md)
 - [ ] Run 6: run 5 (from scratch, seed 31, 16500 steps) plus polarity 0.5 in training lines (half full inversions, half seams); compare on validation as scanned, inverted, half and diagonal
 - [ ] Page dewarping (book-spine curvature) as OCR preprocessing; saving corrected images is out of scope
