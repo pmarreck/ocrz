@@ -7,6 +7,7 @@ pub const image = @import("image.zig");
 pub const gemm = @import("nn/gemm.zig");
 pub const ctc = @import("nn/ctc.zig");
 pub const layers = @import("nn/layers.zig");
+pub const model = @import("nn/model.zig");
 
 test {
 	std.testing.refAllDecls(@This());
