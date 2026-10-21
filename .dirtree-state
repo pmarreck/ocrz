@@ -45,6 +45,7 @@ annotate=[
 	tests/wasm/wasm_test.mjs = Node WASM contract test
 	tools/compare-tesseract = Differential harness: ocrz vs Tesseract default/best on an eval dir; CER/WER/time
 	tools/corpus_split.zig = Dev support: font/book loading and stable held-out split shared by trainer and exporter
+	tools/eval-ocrz = Parallel CER/WER of one model on an eval dir (JOBS, OCRZ_BIN, --json)
 	tools/export_eval.zig = Dev tool: export held-out synthetic eval lines (PGM + truth txt)
 	tools/fetch-text-corpus = Fetch PD Gutenberg texts into corpus/cache with SHA-256 verification
 	tools/gpu/cuda.zig = CUDA driver binding via DynLib: context, buffers, kernel launch, GEMM

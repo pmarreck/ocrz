@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Character and word error rates of one ocrz model on an evaluation directory
+# of NNNNN.pgm line images with NNNNN.txt transcriptions, reading lines in
+# parallel. Prints one summary line (or JSON with --json).
+#
+# Usage: [JOBS=8] [OCRZ_BIN=path] tools/eval-ocrz [--json] EVAL_DIR MODEL
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+json=0
+if [[ "${1:-}" == "--json" ]]; then json=1; shift; fi
+EVAL_DIR="${1:?usage: eval-ocrz [--json] EVAL_DIR MODEL}"
+MODEL="${2:?usage: eval-ocrz [--json] EVAL_DIR MODEL}"
+OCRZ="${OCRZ_BIN:-$ROOT/zig-out/bin/ocrz}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/ocrz-eval.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+export OCRZ MODEL work
+find "$EVAL_DIR" -name '*.pgm' | sort | xargs -P "${JOBS:-8}" -I{} bash -c '
+	img="$1"; base="$(basename "${img%.pgm}")"
+	"$OCRZ" read-line --model "$MODEL" "$img" 2>/dev/null | sed -e "s/[[:space:]]*$//" | sed -e "/^$/d" | paste -sd " " > "$work/$base.hyp"
+' _ {}
+
+char_edits=0 char_ref=0 word_edits=0 word_ref=0 lines=0
+for hyp in $(find "$work" -name '*.hyp' | sort); do
+	base="$(basename "${hyp%.hyp}")"
+	out=$("$OCRZ" score --json "$EVAL_DIR/$base.txt" "$hyp") || continue
+	read -r ce cr we wr < <(printf '%s' "$out" | sed -E 's/.*"characters":\{"edits":([0-9]+),"reference_length":([0-9]+).*"words":\{"edits":([0-9]+),"reference_length":([0-9]+).*/\1 \2 \3 \4/')
+	char_edits=$((char_edits + ce)); char_ref=$((char_ref + cr))
+	word_edits=$((word_edits + we)); word_ref=$((word_ref + wr))
+	lines=$((lines + 1))
+done
+if [[ $json == 1 ]]; then
+	awk -v ce="$char_edits" -v cr="$char_ref" -v we="$word_edits" -v wr="$word_ref" -v n="$lines" \
+		'BEGIN { printf "{\"lines\":%d,\"cer\":%.6f,\"wer\":%.6f}\n", n, ce / cr, we / wr }'
+else
+	awk -v m="$MODEL" -v ce="$char_edits" -v cr="$char_ref" -v we="$word_edits" -v wr="$word_ref" -v n="$lines" \
+		'BEGIN { printf "%s: CER %.2f%% WER %.2f%% over %d lines\n", m, 100 * ce / cr, 100 * we / wr, n }'
+fi
