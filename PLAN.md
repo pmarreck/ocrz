@@ -7,7 +7,8 @@
 - [ ] Synthetic pages (BDFN): page composer with exact layout truth, then page-level damage, print processes and structure (context: docs/plan_context/synthetic-pages.md)
 - [ ] Handwriting generators (BDFN): ScribbleSync and other AI generators as labeled handwriting for reader marks now and handwriting recognition later; survey how each is driven, output, variety, terms (context: docs/plan_context/synthetic-pages.md)
 - [x] Synthetic line review: BDFN looked through the 120-line sample and found it realistic (no per-line verdicts saved) (done 2026-10-21 16:00 EDT)
-- [ ] Reader marks: BDFN vets the 24 generated marks (review page, collection marks); then a larger varied batch and compositing onto synthetic pages, marks over text recorded as covering it
+- [x] Reader marks batch 1: BDFN judged all 24 realistic, texts and colors as asked (done 2026-10-21 16:05 EDT)
+- [ ] Reader marks: a larger varied batch (tool x shape x text x color drawn at random) after BDFN checks the first batch's cost, then compositing onto synthetic pages, marks over text recorded as covering it
 - [ ] Word layer next: end-of-line junk (28 lines), recognizer+LM both wrong (143 lines, 438 edits) need new evidence (word-shape layer), not weights
 - [ ] Decode scaling: lattice decode is 1.5 ms/line on one thread but about 14 ms/line per thread at 32 threads (load average ~11); find the contention (allocator? arena per call?) before parallel decoding in read-page
 - [x] Handoff format by experiment: tie on validation (3.73% both); lattice chosen as the more general container (test gap unconfirmed) (done 2026-10-21 14:05 EDT, aa9a640)
@@ -18,7 +19,6 @@
 - [ ] Train on real lines (BDFN: train on anything licensed for it): BnL antiqua+fraktur except the validation and test residues, then GT4HistOCR; trainer needs a real-line source mixed with synthetic
 - [x] Architecture 3 (third temporal layer) vs 1 from scratch: better on synthetic, not on real lines; architecture 1 stays (done 2026-10-21 07:50 EDT)
 - [ ] Run 5: architecture 1 from scratch to step 16500 (unframed recipe, Fraktur fonts), compare with run4-final on validation
-- [x] Ablation v6, full recipe framed: 16.8% vs 7.7% unframed, framing stays off (done 2026-10-21 06:59 EDT)
 - [ ] Language model (BDFN: whole-word and context layers): multilingual Romance+Germanic character LM plus word lexicon bonus in beam search; measure on BnL validation and private scans; ship as an optional data file (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Ship the compact LM file (tools/lm_file.zig) in read-page and WASM: default 7-gram min 10 4-bit (10.8 MB, 8.0 MB zstd, test 4.55% vs 4.53% in memory), small 5-gram min 10 4-bit (2.5 MB, test 4.73%) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] GPU kernel speed: GEMMs are 67% of kernel time but the small-K ones are memory-bound, so smaller tiles will not help; try fused implicit-GEMM convolution (profile with --gpu-profile true)
