@@ -16,3 +16,6 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [PLAN] Tesseract harness on held-out synthetic lines; step 500: ocrz 23.9% CER vs Tesseract best 19.7% (2026-10-20 23:45 EDT)
 - [x] [PLAN] Private scan inventory: 342 OCR-layered scans of 2,501 PDFs, in corpus/private/ (2026-10-20 23:05 EDT)
 - [x] [PLAN] WASM exports model load, read_line, read_page; differential test vs native (2026-10-21 00:10 EDT)
+- [x] [PLAN] Architecture v2 (one CTC frame per 2 columns, same parameter shapes) implemented, --architecture 2 (2026-10-21 01:00 EDT)
+- [x] [PLAN] Inference framing with paper-colored margins: BnL 150 lines 66.9% -> 22.9% CER (2026-10-21 00:30 EDT)
+- [x] [PLAN] Layout v1: Otsu + recursive XY-cut, read_page in core/C ABI/WASM/CLI (2026-10-21 00:45 EDT)

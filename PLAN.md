@@ -3,9 +3,9 @@
 - [x] Real-scan eval: BnL antiqua 1,015 lines; Tesseract best 7.27% / default 8.67% / ocrz run1 17.91% CER (2026-10-21 01:15 EDT)
 - [x] Email BDFN #2: BnL real-scan results (ocrz 17.9% vs Tesseract best 7.3% CER), Mac disk nearly full (2026-10-21 01:29 EDT)
 - [ ] BDFN decision: train on BnL antiqua (CC0) and move headline real benchmark to NOD Old Books, or keep BnL test-only
-- [x] Architecture v2 (one CTC frame per 2 columns, same parameter shapes) implemented, --architecture 2 (2026-10-21 01:00 EDT)
 - [ ] Train v2 warm-started from v1 and compare doubled-character loss (18% of pairs at v1 step 1000)
-- [x] Inference framing with paper-colored margins: BnL 150 lines 66.9% -> 22.9% CER (2026-10-21 00:30 EDT)
+- [x] Simulate 1-bit (bilevel) scans in training; `--set` sample-option overrides for ablations (done 2026-10-21 02:42 EDT, 7b0c115)
+- [ ] Find why run2 reads real scans worse than run1 (BnL 20.1% vs 17.9%; private page 22.2% vs 16.3%): GPU ablations of tight crops, framing, symbol soup
 - [x] Training: four-sided tight crops, inference-identical framing, ASCII-weighted symbol soup; run2 at SCHED_IDLE (2026-10-21 01:08 EDT)
 - [x] GPU spike: Zig kernel -> PTX -> CUDA driver API runs correctly on the 3080 Ti; docs/gpu.md (2026-10-21 01:15 EDT)
 - [x] GPU training: `ocrz-train --device gpu`, packed micro-batches, split-K weight gradients, pipelined rendering; ~1,300 lines/s at 16 threads vs ~600 CPU at 64 (done 2026-10-21 02:17 EDT, 18e6bef)
@@ -15,9 +15,10 @@
 - [ ] GPU kernel speed: im2col+GEMM efficiency (GPU is now ~85% busy), fused conv kernels
 - [ ] Benchmark gates via the performance-profiling contract (./bm) for CTC, GEMM and trainer throughput
 - [ ] Speed: GEMM efficiency on small-K convolutions (CPU)
-- [x] Layout v1: Otsu + recursive XY-cut, read_page in core/C ABI/WASM/CLI (2026-10-21 00:45 EDT)
-- [ ] Layout: deskew, Sauvola binarization for uneven paper, speed (prefix sums), headings spanning columns
-- [ ] Non-text region detection (halftones, photos, line art) so imagery is never read as text
+- [x] Layout: deskew (private page 16.3% -> 14.4% CER) and Sauvola binarization (done 2026-10-21 02:33 EDT, d19ae18)
+- [ ] Layout: speed (prefix sums for row/column counts), headings spanning columns
+- [x] Non-text bands (halftones, photos, solid blocks) are not read as text (done 2026-10-21 02:49 EDT, 43ba3ab)
+- [ ] Non-text: line art and pictures whose bands pass the height/density rules
 - [ ] Page dewarping (book-spine curvature) as OCR preprocessing; saving corrected images is out of scope
 - [ ] Strip-and-re-OCR comparison on private scans; adjudicate disagreements by lexicon validity, BDFN for the rest
 - [ ] Ground-truth review page for BDFN to judge close calls
