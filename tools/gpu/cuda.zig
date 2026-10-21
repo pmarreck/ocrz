@@ -36,7 +36,7 @@ pub const Buffer = struct {
 };
 
 /// Elementwise and layout kernels exported by tools/gpu/kernels.zig.
-pub const Kernel = enum(u8) { im2col, col2im, fill_bias, relu, relu_backward, mask_columns, max_pool, max_pool_backward, channel_sums, sum_slices };
+pub const Kernel = enum(u8) { im2col, col2im, fill_bias, relu, relu_backward, mask_columns, max_pool, max_pool_backward, channel_sums, sum_slices, transpose };
 const kernel_names = blk: {
 	const fields = @typeInfo(Kernel).@"enum".fields;
 	var names: [fields.len][:0]const u8 = undefined;

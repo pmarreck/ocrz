@@ -230,3 +230,14 @@ fn sum_slices(parts: [*]addrspace(.global) const f32, c: [*]addrspace(.global) f
 comptime {
 	@export(&sum_slices, .{ .name = "sum_slices" });
 }
+
+/// dst (cols x rows) = transpose of src (rows x cols), one thread per element.
+fn transpose(src: [*]addrspace(.global) const f32, dst: [*]addrspace(.global) f32, rows: u32, cols: u32) callconv(.kernel) void {
+	const i = globalIndex();
+	if (i >= rows * cols) return;
+	dst[(i % cols) * rows + i / cols] = src[i];
+}
+
+comptime {
+	@export(&transpose, .{ .name = "transpose" });
+}

@@ -104,6 +104,30 @@ test "split-K GEMM matches the CPU reference for a long reduction, with beta acc
 	}
 }
 
+test "transpose swaps rows and columns of awkward shapes" {
+	var ctx = try openOrSkip();
+	defer ctx.deinit();
+	const allocator = testing.allocator;
+	for ([_][2]u32{ .{ 1, 1 }, .{ 3, 70 }, .{ 338, 517 }, .{ 33, 1 } }) |shape| {
+		const rows = shape[0];
+		const cols = shape[1];
+		const src = try allocator.alloc(f32, rows * cols);
+		defer allocator.free(src);
+		for (src, 0..) |*v, i| v.* = @floatFromInt(i);
+		const ds = try ctx.alloc(src.len);
+		defer ctx.free(ds);
+		const dd = try ctx.alloc(src.len);
+		defer ctx.free(dd);
+		try ctx.upload(ds, src);
+		try ctx.launch(.transpose, rows * cols, .{ ds, dd, rows, cols });
+		try ctx.synchronize();
+		const out = try allocator.alloc(f32, src.len);
+		defer allocator.free(out);
+		try ctx.download(dd, out);
+		for (0..rows) |r| for (0..cols) |c| try testing.expectEqual(src[r * cols + c], out[c * rows + r]);
+	}
+}
+
 const layers = ocrz.layers;
 
 fn openOrSkip() !cuda.Context {

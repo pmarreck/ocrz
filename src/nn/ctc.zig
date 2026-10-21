@@ -1,6 +1,8 @@
 //! Connectionist Temporal Classification (Graves et al. 2006): the sequence loss
 //! that trains a line recognizer from text labels alone, without character
-//! positions. Class 0 is the blank. Forward-backward runs in log space.
+//! positions. Class 0 is the blank. Forward-backward runs on per-frame
+//! rescaled probabilities in f64 (Graves 2012, section 7.3), which replaces a
+//! log-add per lattice cell with a multiply-add.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -8,18 +10,11 @@ pub const blank: u32 = 0;
 
 pub const Error = Allocator.Error || error{ InvalidLabel, Infeasible };
 
-fn logAdd(comptime T: type, a: T, b: T) T {
-	const neg_inf = -std.math.inf(T);
-	if (a == neg_inf) return b;
-	if (b == neg_inf) return a;
-	const hi = @max(a, b);
-	return hi + @log(1 + @exp(@min(a, b) - hi));
-}
-
 /// Negative log-likelihood of `labels` given per-frame unnormalized scores
 /// `logits` (frames x classes, row-major). If `grad` is non-null it receives
 /// d(loss)/d(logits), same layout. Alpha-beta recursion over the
-/// blank-interleaved label (length 2L+1) in log space, O(frames * L).
+/// blank-interleaved label (length 2L+1), each frame's row normalized to sum
+/// to one with the log scales accumulated, O(frames * L).
 pub fn loss(comptime T: type, allocator: Allocator, logits: []const T, frames: usize, classes: usize, labels: []const u32, grad: ?[]T) Error!T {
 	for (labels) |l| if (l == blank or l >= classes) return error.InvalidLabel;
 	var required = labels.len;
@@ -28,82 +23,114 @@ pub fn loss(comptime T: type, allocator: Allocator, logits: []const T, frames: u
 	}
 	if (frames == 0 or frames < required) return error.Infeasible;
 
-	const neg_inf = -std.math.inf(T);
 	const s_len = 2 * labels.len + 1;
-	const ext = struct {
-		fn at(lbl: []const u32, s: usize) u32 {
-			return if (s % 2 == 0) blank else lbl[s / 2];
-		}
-		/// The skip transition s-2 -> s is allowed between distinct non-blank labels.
-		fn canSkip(lbl: []const u32, s: usize) bool {
-			return s >= 2 and s % 2 == 1 and lbl[s / 2] != lbl[s / 2 - 1];
-		}
-	};
-
-	const log_y = try allocator.alloc(T, frames * classes);
-	defer allocator.free(log_y);
-	for (0..frames) |t| {
-		const row = logits[t * classes ..][0..classes];
-		var max = neg_inf;
-		for (row) |v| max = @max(max, v);
-		var sum: T = 0;
-		for (row) |v| sum += @exp(v - max);
-		const log_sum = max + @log(sum);
-		for (row, log_y[t * classes ..][0..classes]) |v, *o| o.* = v - log_sum;
+	// Extended label (blank-interleaved) and whether s-2 -> s may skip a blank.
+	const ext = try allocator.alloc(u32, s_len);
+	defer allocator.free(ext);
+	const skip = try allocator.alloc(bool, s_len);
+	defer allocator.free(skip);
+	for (ext, skip, 0..) |*e, *k, s| {
+		e.* = if (s % 2 == 0) blank else labels[s / 2];
+		k.* = s >= 2 and s % 2 == 1 and labels[s / 2] != labels[s / 2 - 1];
 	}
 
-	const alpha = try allocator.alloc(T, frames * s_len);
+	// Softmax probabilities per frame.
+	const y = try allocator.alloc(f64, frames * classes);
+	defer allocator.free(y);
+	for (0..frames) |t| {
+		const row = logits[t * classes ..][0..classes];
+		const out = y[t * classes ..][0..classes];
+		var max: f64 = -std.math.inf(f64);
+		for (row) |v| max = @max(max, @as(f64, v));
+		var sum: f64 = 0;
+		for (row, out) |v, *o| {
+			o.* = @exp(@as(f64, v) - max);
+			sum += o.*;
+		}
+		const inv = 1 / sum;
+		for (out) |*o| o.* *= inv;
+	}
+
+	const alpha = try allocator.alloc(f64, frames * s_len);
 	defer allocator.free(alpha);
-	@memset(alpha, neg_inf);
-	alpha[0] = log_y[ext.at(labels, 0)];
-	if (s_len > 1) alpha[1] = log_y[ext.at(labels, 1)];
-	for (1..frames) |t| for (0..s_len) |s| {
-		var acc = alpha[(t - 1) * s_len + s];
-		if (s >= 1) acc = logAdd(T, acc, alpha[(t - 1) * s_len + s - 1]);
-		if (ext.canSkip(labels, s)) acc = logAdd(T, acc, alpha[(t - 1) * s_len + s - 2]);
-		alpha[t * s_len + s] = if (acc == neg_inf) neg_inf else acc + log_y[t * classes + ext.at(labels, s)];
-	};
-	const last = (frames - 1) * s_len;
-	const log_p = if (s_len > 1) logAdd(T, alpha[last + s_len - 1], alpha[last + s_len - 2]) else alpha[last];
-	if (log_p == neg_inf) return error.Infeasible;
+	@memset(alpha, 0);
+	alpha[0] = y[ext[0]];
+	if (s_len > 1) alpha[1] = y[ext[1]];
+	var log_p = try normalize(alpha[0..s_len]);
+	for (1..frames) |t| {
+		const prev = alpha[(t - 1) * s_len ..][0..s_len];
+		const cur = alpha[t * s_len ..][0..s_len];
+		const yt = y[t * classes ..][0..classes];
+		for (cur, 0..) |*a, s| {
+			var acc = prev[s];
+			if (s >= 1) acc += prev[s - 1];
+			if (skip[s]) acc += prev[s - 2];
+			a.* = acc * yt[ext[s]];
+		}
+		log_p += try normalize(cur);
+	}
+	const last = alpha[(frames - 1) * s_len ..][0..s_len];
+	const tail = if (s_len > 1) last[s_len - 1] + last[s_len - 2] else last[0];
+	if (!(tail > 0)) return error.Infeasible;
+	log_p += @log(tail);
 
-	const g = grad orelse return -log_p;
+	const g = grad orelse return @floatCast(-log_p);
 
-	const beta = try allocator.alloc(T, frames * s_len);
+	const beta = try allocator.alloc(f64, frames * s_len);
 	defer allocator.free(beta);
-	@memset(beta, neg_inf);
-	beta[last + s_len - 1] = log_y[(frames - 1) * classes + ext.at(labels, s_len - 1)];
-	if (s_len > 1) beta[last + s_len - 2] = log_y[(frames - 1) * classes + ext.at(labels, s_len - 2)];
+	@memset(beta, 0);
+	const y_last = y[(frames - 1) * classes ..][0..classes];
+	beta[(frames - 1) * s_len + s_len - 1] = y_last[ext[s_len - 1]];
+	if (s_len > 1) beta[(frames - 1) * s_len + s_len - 2] = y_last[ext[s_len - 2]];
+	_ = try normalize(beta[(frames - 1) * s_len ..][0..s_len]);
 	var t: usize = frames - 1;
 	while (t > 0) {
 		t -= 1;
-		for (0..s_len) |s| {
-			var acc = beta[(t + 1) * s_len + s];
-			if (s + 1 < s_len) acc = logAdd(T, acc, beta[(t + 1) * s_len + s + 1]);
-			if (s + 2 < s_len and ext.canSkip(labels, s + 2)) acc = logAdd(T, acc, beta[(t + 1) * s_len + s + 2]);
-			beta[t * s_len + s] = if (acc == neg_inf) neg_inf else acc + log_y[t * classes + ext.at(labels, s)];
+		const next = beta[(t + 1) * s_len ..][0..s_len];
+		const cur = beta[t * s_len ..][0..s_len];
+		const yt = y[t * classes ..][0..classes];
+		for (cur, 0..) |*b, s| {
+			var acc = next[s];
+			if (s + 1 < s_len) acc += next[s + 1];
+			if (s + 2 < s_len and skip[s + 2]) acc += next[s + 2];
+			b.* = acc * yt[ext[s]];
 		}
+		_ = try normalize(cur);
 	}
 
-	// d(-log p)/d(logit[t][k]) = y[t][k] - occupancy[t][k] / p, where occupancy
-	// sums alpha*beta/y over extended positions carrying class k.
-	const occupancy = try allocator.alloc(T, classes);
+	// d(-log p)/d(logit[t][k]) = y[t][k] - occupancy[t][k], where occupancy is
+	// the posterior of class k at frame t: alpha*beta/y over the positions
+	// carrying k, normalized over all positions (the frame scales cancel).
+	const occupancy = try allocator.alloc(f64, classes);
 	defer allocator.free(occupancy);
 	for (0..frames) |tt| {
-		@memset(occupancy, neg_inf);
+		@memset(occupancy, 0);
+		const yt = y[tt * classes ..][0..classes];
+		var total: f64 = 0;
 		for (0..s_len) |s| {
-			const k = ext.at(labels, s);
-			const ab = alpha[tt * s_len + s] + beta[tt * s_len + s];
-			if (ab == neg_inf) continue;
-			occupancy[k] = logAdd(T, occupancy[k], ab - log_y[tt * classes + k]);
+			const k = ext[s];
+			const ab = alpha[tt * s_len + s] * beta[tt * s_len + s];
+			if (ab == 0) continue;
+			const share = ab / yt[k];
+			occupancy[k] += share;
+			total += share;
 		}
-		for (0..classes) |k| {
-			const y = @exp(log_y[tt * classes + k]);
-			const occ = if (occupancy[k] == neg_inf) 0 else @exp(occupancy[k] - log_p);
-			g[tt * classes + k] = y - occ;
-		}
+		if (!(total > 0)) return error.Infeasible;
+		const inv = 1 / total;
+		for (g[tt * classes ..][0..classes], yt, occupancy) |*o, p, occ| o.* = @floatCast(p - occ * inv);
 	}
-	return -log_p;
+	return @floatCast(-log_p);
+}
+
+/// Scales `row` to sum to one and returns the log of the original sum;
+/// an all-zero row means no path survives.
+fn normalize(row: []f64) error{Infeasible}!f64 {
+	var sum: f64 = 0;
+	for (row) |v| sum += v;
+	if (!(sum > 0)) return error.Infeasible;
+	const inv = 1 / sum;
+	for (row) |*v| v.* *= inv;
+	return @log(sum);
 }
 
 /// Best-path decoding: argmax class per frame, merge repeats, drop blanks.

@@ -70,6 +70,8 @@ pub const Engine = struct {
 
 	/// Host threads for the per-sample CTC between the forward and backward passes.
 	ctc_threads: usize = 1,
+	/// One scratch arena per CTC thread, kept across steps to avoid mmap churn.
+	ctc_arenas: std.ArrayList(std.heap.ArenaAllocator) = .empty,
 
 	/// Per-sample CTC loss and logit gradients over the downloaded classes x
 	/// frames map, striped across threads; each sample writes only its own frames.
@@ -81,31 +83,24 @@ pub const Engine = struct {
 		map: []const f32,
 		grad_map: []f32,
 		losses: []f64,
+		arenas: []std.heap.ArenaAllocator,
 		failed: std.atomic.Value(bool) = .init(false),
 
 		fn run(self: *CtcJob, first: usize, stride: usize) void {
 			var i = first;
 			while (i < self.samples.len) : (i += stride) {
-				self.lossOne(i) catch self.failed.store(true, .monotonic);
+				self.lossOne(self.arenas[first].allocator(), i) catch self.failed.store(true, .monotonic);
+				_ = self.arenas[first].reset(.retain_capacity);
 			}
 		}
 
-		fn lossOne(self: *CtcJob, i: usize) !void {
-			const gpa = std.heap.smp_allocator;
+		fn lossOne(self: *CtcJob, gpa: Allocator, i: usize) !void {
 			const classes = ocrz.charset.class_count;
 			const f0 = self.starts[i] / self.factor;
 			const n = self.samples[i].width / self.factor;
-			const scores = try gpa.alloc(f32, n * classes);
-			defer gpa.free(scores);
-			const grad_scores = try gpa.alloc(f32, n * classes);
-			defer gpa.free(grad_scores);
-			for (0..n) |t| for (0..classes) |cl| {
-				scores[t * classes + cl] = self.map[cl * self.frames + f0 + t];
-			};
+			const scores = self.map[f0 * classes ..][0 .. n * classes];
+			const grad_scores = self.grad_map[f0 * classes ..][0 .. n * classes];
 			self.losses[i] = try ocrz.ctc.loss(f32, gpa, scores, n, classes, self.samples[i].labels, grad_scores);
-			for (0..n) |t| for (0..classes) |cl| {
-				self.grad_map[cl * self.frames + f0 + t] = grad_scores[t * classes + cl];
-			};
 		}
 	};
 
@@ -189,6 +184,8 @@ pub const Engine = struct {
 		allocator.free(self.cols);
 		allocator.free(self.argmax);
 		allocator.free(self.masks);
+		for (self.ctc_arenas.items) |*a| a.deinit();
+		self.ctc_arenas.deinit(allocator);
 	}
 
 	pub fn uploadParams(self: *Engine, params: []const f32) !void {
@@ -280,19 +277,22 @@ pub const Engine = struct {
 			}
 		}
 
-		// Logits back to the host: classes x frames for the whole packed line.
+		// Logits back to the host, transposed on the device from classes x frames
+		// to frames x classes so each sample's CTC reads one contiguous slice.
 		const frames = width / self.factor;
 		const map = try allocator.alloc(f32, classes * frames);
 		defer allocator.free(map);
+		try self.ctx.launch(.transpose, @intCast(map.len), .{ self.activations[self.architecture.len], self.grad_b, @as(u32, classes), frames });
 		try self.ctx.synchronize();
-		try self.ctx.download(self.activations[self.architecture.len], map);
+		try self.ctx.download(at(self.grad_b, 0, map.len), map);
 		const grad_map = try allocator.alloc(f32, map.len);
 		defer allocator.free(grad_map);
 		@memset(grad_map, 0);
 		const losses = try allocator.alloc(f64, samples.len);
 		defer allocator.free(losses);
-		var ctc: CtcJob = .{ .samples = samples, .starts = starts, .factor = self.factor, .frames = frames, .map = map, .grad_map = grad_map, .losses = losses };
 		const workers = @max(1, @min(self.ctc_threads, samples.len));
+		while (self.ctc_arenas.items.len < workers) try self.ctc_arenas.append(allocator, .init(std.heap.page_allocator));
+		var ctc: CtcJob = .{ .samples = samples, .starts = starts, .factor = self.factor, .frames = frames, .map = map, .grad_map = grad_map, .losses = losses, .arenas = self.ctc_arenas.items };
 		const threads = try allocator.alloc(std.Thread, workers - 1);
 		defer allocator.free(threads);
 		for (threads, 1..) |*t, w| t.* = try std.Thread.spawn(.{}, CtcJob.run, .{ &ctc, w, workers });
@@ -306,7 +306,8 @@ pub const Engine = struct {
 		// Backward.
 		var grad = self.grad_a;
 		var spare = self.grad_b;
-		try self.ctx.upload(grad, grad_map);
+		try self.ctx.upload(at(spare, 0, grad_map.len), grad_map);
+		try self.ctx.launch(.transpose, @intCast(grad_map.len), .{ spare, grad, frames, @as(u32, classes) });
 		var i = self.architecture.len;
 		while (i > 0) {
 			i -= 1;
