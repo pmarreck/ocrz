@@ -16,3 +16,6 @@ corpus/private/
 
 # Downloaded corpora (fetched by tools/fetch-text-corpus, verified by manifest)
 corpus/cache/
+
+# Private notes kept out of the repository
+docs/private/
