@@ -5,6 +5,7 @@
 - [x] Simulate 1-bit (bilevel) scans in training; `--set` sample-option overrides for ablations (done 2026-10-21 02:42 EDT, 7b0c115)
 - [x] Found why run2 read real scans worse: training-time framing (val 19.0% framed vs 8.8% unframed); framing now off (done 2026-10-21 04:31 EDT, 08f1b63) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Run 4: unframed recipe to step 16500 on the GPU with Fraktur fonts, prior-corrected, then one test-set measurement with and without the LM
+- [ ] Optional ablation: full recipe with framing (the queued v4 ran unframed by mistake)
 - [x] Label-prior correction tool; first model 15.6% -> 12.3% test CER (done 2026-10-21 03:30 EDT, c3cb524) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Fix scoring of a final newline (inflated all reported CERs by about 2.4 points) (done 2026-10-21 03:38 EDT, fb87ccb)
 - [ ] BDFN decision: ship a character language model (12.3% -> 7.8% test CER) as an optional per-language data file? (context: docs/plan_context/real-scan-accuracy.md)
