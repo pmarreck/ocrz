@@ -60,6 +60,7 @@ annotate=[
 	tools/gpu/kernels.zig = CUDA kernels in Zig (tiled SGEMM with comptime transposes)
 	tools/gpu/no_device.zig = Stand-in GPU device for builds without -Dgpu (create fails with GpuNotBuilt)
 	tools/gpu/ptx_ir.zig = Fold Zig NVPTX kernel aliases in LLVM IR (workaround)
+	tools/lattice.zig = Pruned CTC lattice: the recognizer-to-word-layer handoff (build, encode, oracle CER)
 	tools/lm.zig = Experimental CTC prefix beam search with an absolute-discounting character n-gram LM
 	tools/lm_eval.zig = Measures LM beam decoding vs best path on an eval dir (sweeps LM weight and insertion bonus)
 	tools/normalize-page-text = LuaJIT: page text to one line, joining line-end hyphens before lowercase

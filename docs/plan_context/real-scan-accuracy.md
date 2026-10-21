@@ -355,3 +355,95 @@ styles across pages, so folding is fair to every engine, CER run6b 3.22% to
 ocrz's excess is letter substitutions (where a word layer helps), deleted
 and inserted text (layout: missed lines and pictures read as text) and case.
 Targeted training for touching letters would address a small share.
+
+## Handoff experiment, lattice arm (2026-10-21)
+
+The lattice (`tools/lattice.zig`, `ocrz-lm-eval --lattice-beams`) keeps, for
+each frame, every class (blank included) within `beam` nats of the frame's
+best, and merges consecutive frames that keep the same single class. A path
+picks one entry per slot and collapses the CTC way, so readings of different
+lengths share frames. Encoding: LEB128 slot count, entry counts, classes and
+scores in 1/16-nat steps; the decoder always reads the decoded bytes. Same
+model, LM, settings and lines as the top-k arm. Timing: one thread per line on
+a loaded machine (full-logit beam 2.92 ms per line there).
+
+| beam (nats) | oracle CER | lines reachable | CER | bytes mean | p95 | build ms | decode ms |
+|---|---|---|---|---|---|---|---|
+| 0 (1-best) | 5.32% | 372 | 5.24% | 235 | 306 | 0.42 | 0.78 |
+| 1 | 4.15% | 475 | 4.60% | 257 | 335 | 0.42 | 0.88 |
+| 2 | 3.30% | 576 | 4.16% | 279 | 365 | 0.42 | 0.98 |
+| 3 | 2.75% | 672 | 3.97% | 304 | 401 | 0.42 | 1.12 |
+| 4 | 2.31% | 739 | 3.83% | 333 | 447 | 0.42 | 1.26 |
+| 5 | 1.98% | 793 | 3.73% | 370 | 511 | 0.42 | 1.48 |
+| 6 | 1.72% | 841 | 3.72% | 416 | 595 | 0.42 | 1.73 |
+| 8 | 1.28% | 906 | 3.70% | 560 | 912 | 0.42 | 2.59 |
+
+The lattice oracle does not apply the scorer's trailing-space trim, which
+overstates it by about 0.08 points (the 1-best row). Test set, beam 5 only:
+4.53% (full logits 4.52%, oracle 2.50%, 376 bytes mean).
+
+## Handoff decision
+
+Both formats reach the full decoder's 3.70-3.73% on validation. On the test
+set the lattice holds the full-logit result (4.53% against 4.52%) and top-k
+does not (4.66%); there is no significance test for that 0.13-point gap yet.
+Top-k is half the size (172 against 370 bytes per line), but most lattice bytes
+are certain blank slots, which can be dropped (untested). The lattice is the
+CTC graph itself, so it can express any reading the recognizer supports, and
+it keeps more evidence. Chosen: the lattice. The top-k code stays on its
+experiment branch for reruns.
+
+Both arms found that the word layer, not the format, now limits accuracy:
+at the level where CER stops improving, the best reading the handoff contains
+scores about 2% CER (the oracle), while the word layer picks readings scoring
+3.73%, and about 20% of lines contain no exact path to the reference. Better
+word-layer search and scoring could recover up to about 1.7 points on these
+lines.
+## Handoff experiment, top-k arm (2026-10-21)
+
+Question: what does the word layer lose when it reads a compact handoff from
+the glyph recognizer instead of the full per-frame logits? This arm hands over
+top-k characters per position (`tools/topk.zig`, `ocrz-lm-eval --topk-ks
+--topk-thresholds`). Positions are the runs of the per-frame argmax: each run
+of one character is a letter position, each run of blank frames a gap
+position. A candidate's score is a Viterbi-style approximation of the best CTC
+path emitting exactly that candidate in the segment (each frame takes the
+better of blank and the candidate; if the candidate never beats blank, its best
+frame pays the difference), relative to the position's best. Class 0 means "no
+character", so letter positions can be deleted and gap positions (kept only
+when a character survives the cut) can restore a dropped character. k = 1 is
+exactly the best path (tested). Encoding: varint position count, one bitmap
+bit per position (has alternatives), a count byte for those, one byte per
+class (255 escapes) and one byte per non-first score (1/8-nat steps). The
+decoder is a beam search over positions x candidates with the same scores as
+the frame beam (width 16, LM weight 0.22, bonus 0.25, word +0.2/-0.1 per
+letter, min length 3); readings reached by several choices merge by log-sum.
+The oracle is the fewest edits of any choice of candidates, after the same
+trailing-space trim the scorer applies (tested against exhaustive search).
+
+run4-final, prior 1.0, multilingual 7-gram (min count 2), BnL validation
+(1,015 lines, 105.3 frames per line; the f32 logits are 142 kB per line).
+Times are thread CPU per line with 32 threads running; the frame beam takes
+6.0-6.3 ms per line, the best path 0.04 ms.
+
+| k | threshold | oracle CER | lines reachable | CER | bytes mean | p95 | build ms | decode ms |
+|---|---|---|---|---|---|---|---|---|
+| 1 | any | 5.24% | 383 | 5.24% | 49.0 | 65 | 0.7 | 0.05 |
+| 2 | 1e-1 | 3.62% | 550 | 4.37% | 75.8 | 108 | 0.8 | 0.25 |
+| 2 | 1e-2 | 3.11% | 632 | 4.19% | 103.9 | 156 | 0.8 | 0.40 |
+| 2 | 1e-3 | 2.89% | 665 | 4.15% | 139.7 | 209 | 0.9 | 0.60 |
+| 3 | 1e-2 | 2.60% | 699 | 3.97% | 111.2 | 172 | 0.8 | 0.44 |
+| 3 | 1e-3 | 2.29% | 760 | 3.92% | 157.2 | 244 | 0.9 | 0.68 |
+| 5 | 1e-2 | 2.33% | 743 | 3.79% | 117.2 | 188 | 0.8 | 0.46 |
+| 5 | 1e-3 | 1.93% | 815 | 3.73% | 172.0 | 286 | 0.9 | 0.76 |
+| 5 | 1e-4 | 1.71% | 846 | 3.73% | 255.2 | 418 | 0.8 | 1.07 |
+| 8 | 1e-2 | 2.23% | 754 | 3.78% | 121.5 | 200 | 0.7 | 0.45 |
+| 8 | 1e-3 | 1.77% | 834 | 3.73% | 182.8 | 318 | 0.7 | 0.72 |
+| 255 | none | 0.01% | 1012 | 3.71% | 43,456 | 56,628 | 2.2 | 161 |
+
+Full-logit frame beam on the same lines: 3.70%. The last row keeps every class
+at every position: almost any reading is then expressible (a gap next to a
+letter position can split "m" into "rn"), so the format's structure costs
+almost nothing and the losses come from pruning. Test set, chosen level k = 5,
+threshold 1e-3 only: 4.66% (oracle 2.66%, 173.3 bytes mean, p95 294) against
+the frame beam's 4.52% and best path 6.22%.
