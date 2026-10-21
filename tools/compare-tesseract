@@ -3,7 +3,8 @@
 # with Tesseract (single-line mode, default and best English models), score
 # each against NNNNN.txt with `ocrz score`, and print corpus-level character
 # and word error rates (summed edits / summed reference length) and wall time.
-# Usage: [TESSERACT_LANGS=eng+deu+fra] tools/compare-tesseract EVAL_DIR MODEL
+# Usage: [TESSERACT_LANGS=eng+deu+fra] [ENGINES="ocrz tesseract-best"] [LIMIT=N]
+#        tools/compare-tesseract EVAL_DIR MODEL
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EVAL_DIR="${1:?usage: compare-tesseract EVAL_DIR MODEL}"
@@ -18,13 +19,13 @@ trap 'rm -rf "$work"' EXIT
 read_ocrz() { "$OCRZ" read-line --model "$MODEL" "$1"; }
 read_tess() { tesseract "$1" stdout --psm 7 -l "$LANGS" --tessdata-dir "$2" 2>/dev/null; }
 
-engines=(ocrz tesseract-default tesseract-best)
+read -r -a engines <<< "${ENGINES:-ocrz tesseract-default tesseract-best}"
 declare -A char_edits char_ref word_edits word_ref seconds
 for e in "${engines[@]}"; do char_edits[$e]=0; char_ref[$e]=0; word_edits[$e]=0; word_ref[$e]=0; done
 
 for engine in "${engines[@]}"; do
 	start=$(date +%s.%N)
-	for img in $(find "$EVAL_DIR" -name '*.pgm' | sort); do
+	for img in $(find "$EVAL_DIR" -name '*.pgm' | sort | head -n "${LIMIT:-1000000}"); do
 		base="${img%.pgm}"
 		case "$engine" in
 			ocrz) read_ocrz "$img" ;;
@@ -34,7 +35,7 @@ for engine in "${engines[@]}"; do
 	done
 	end=$(date +%s.%N)
 	seconds[$engine]=$(awk -v a="$start" -v b="$end" 'BEGIN { printf "%.2f", b - a }')
-	for img in $(find "$EVAL_DIR" -name '*.pgm' | sort); do
+	for img in $(find "$EVAL_DIR" -name '*.pgm' | sort | head -n "${LIMIT:-1000000}"); do
 		base="${img%.pgm}"
 		json=$("$OCRZ" score --json "$base.txt" "$work/$(basename "$base").$engine") || continue
 		read -r ce cr we wr < <(printf '%s' "$json" | sed -E 's/.*"characters":\{"edits":([0-9]+),"reference_length":([0-9]+).*"words":\{"edits":([0-9]+),"reference_length":([0-9]+).*/\1 \2 \3 \4/')
@@ -43,7 +44,7 @@ for engine in "${engines[@]}"; do
 	done
 done
 
-lines=$(find "$EVAL_DIR" -name '*.pgm' | wc -l)
+lines=$(find "$EVAL_DIR" -name '*.pgm' | sort | head -n "${LIMIT:-1000000}" | wc -l)
 printf '%-18s %8s %8s %10s\n' engine CER WER seconds
 for e in "${engines[@]}"; do
 	awk -v e="$e" -v ce="${char_edits[$e]}" -v cr="${char_ref[$e]}" -v we="${word_edits[$e]}" -v wr="${word_ref[$e]}" -v s="${seconds[$e]}" \

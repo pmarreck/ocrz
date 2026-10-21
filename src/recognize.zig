@@ -36,12 +36,15 @@ pub fn architectureFor(id: u16) ?[]const model.Layer {
 
 pub const ReadError = Allocator.Error || error{InvalidModel};
 
-/// Read one text line: resize to the model height, convert to ink, run the
+/// Read one text line: add paper-colored margins, resize to the model height,
+/// convert to ink, run the
 /// network, best-path CTC decode, and return UTF-8 text (caller owns).
 /// Lines too narrow to yield a CTC frame read as empty.
 pub fn readLine(allocator: Allocator, architecture: []const model.Layer, params: []const f32, line: Gray) ReadError![]u8 {
 	if (params.len != model.parameterCount(architecture)) return error.InvalidModel;
-	const resized = try image_mod.resizeToHeight(allocator, line, line_height);
+	const framed = try frameLine(allocator, line);
+	defer framed.deinit(allocator);
+	const resized = try image_mod.resizeToHeight(allocator, framed, line_height);
 	defer resized.deinit(allocator);
 	const shape = model.outputShape(architecture, .{ .channels = 1, .height = line_height, .width = resized.width }) catch return allocator.alloc(u8, 0);
 	if (shape.width == 0) return allocator.alloc(u8, 0);
@@ -61,6 +64,37 @@ pub fn readLine(allocator: Allocator, architecture: []const model.Layer, params:
 		error.OutOfMemory => return error.OutOfMemory,
 		error.Unsupported => return error.InvalidModel,
 	};
+}
+
+/// Margin added around every line before recognition, as fractions of its height.
+pub const frame_vertical: f32 = 0.2;
+pub const frame_horizontal: f32 = 0.4;
+
+/// Estimated paper brightness: the 90th percentile of the line's pixels.
+pub fn paperLevel(line: Gray) u8 {
+	var histogram = [_]usize{0} ** 256;
+	for (line.pixels) |p| histogram[p] += 1;
+	const target = line.pixels.len * 9 / 10;
+	var cumulative: usize = 0;
+	for (histogram, 0..) |count, level| {
+		cumulative += count;
+		if (cumulative > target) return @intCast(level);
+	}
+	return 255;
+}
+
+/// Surround a line with paper-colored margins so tightly cropped lines (ascenders
+/// touching the edge, glyphs at the ends) match the framing the model trained on.
+pub fn frameLine(allocator: Allocator, line: Gray) Allocator.Error!Gray {
+	const h: f32 = @floatFromInt(line.height);
+	const top: u32 = @intFromFloat(@round(h * frame_vertical));
+	const side: u32 = @intFromFloat(@round(h * frame_horizontal));
+	const framed = try Gray.init(allocator, line.width + 2 * side, line.height + 2 * top);
+	@memset(framed.pixels, paperLevel(line));
+	for (0..line.height) |y| {
+		@memcpy(framed.pixels[(y + top) * framed.width + side ..][0..line.width], line.pixels[y * line.width ..][0..line.width]);
+	}
+	return framed;
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
@@ -118,14 +152,40 @@ test "readLine rejects a parameter count that does not match the architecture" {
 	try testing.expectError(error.InvalidModel, readLine(testing.allocator, &default_architecture, &params, img));
 }
 
-test "a line too narrow for one CTC frame reads as empty" {
+
+test "paper level is the 90th percentile brightness" {
+	var pixels: [100]u8 = undefined;
+	for (&pixels, 0..) |*p, i| p.* = @intCast(i * 2);
+	try testing.expectEqual(@as(u8, 180), paperLevel(.{ .width = 10, .height = 10, .pixels = &pixels }));
+}
+
+test "frameLine pads with paper color and keeps the line intact in the middle" {
+	const line = try stripes(testing.allocator, 50, 20);
+	defer line.deinit(testing.allocator);
+	const framed = try frameLine(testing.allocator, line);
+	defer framed.deinit(testing.allocator);
+	try testing.expectEqual(@as(u32, 20 + 2 * 4), framed.height);
+	try testing.expectEqual(@as(u32, 50 + 2 * 8), framed.width);
+	const paper = paperLevel(line);
+	for (0..framed.width) |x| {
+		try testing.expectEqual(paper, framed.at(@intCast(x), 0));
+		try testing.expectEqual(paper, framed.at(@intCast(x), framed.height - 1));
+	}
+	for (0..line.height) |y| for (0..line.width) |x| {
+		try testing.expectEqual(line.at(@intCast(x), @intCast(y)), framed.at(@intCast(x + 8), @intCast(y + 4)));
+	};
+}
+
+test "tiny images read without error and architecture ids resolve" {
 	const params = try testParams(testing.allocator);
 	defer testing.allocator.free(params);
-	const img = try stripes(testing.allocator, 3, 32);
-	defer img.deinit(testing.allocator);
-	const text = try readLine(testing.allocator, &default_architecture, params, img);
-	defer testing.allocator.free(text);
-	try testing.expectEqualStrings("", text);
+	for ([_][2]u32{ .{ 1, 1 }, .{ 3, 32 }, .{ 2, 1 } }) |size| {
+		const img = try stripes(testing.allocator, size[0], size[1]);
+		defer img.deinit(testing.allocator);
+		const text = try readLine(testing.allocator, &default_architecture, params, img);
+		defer testing.allocator.free(text);
+		try testing.expect(std.unicode.utf8ValidateSlice(text));
+	}
 	try testing.expect(architectureFor(1) != null);
 	try testing.expect(architectureFor(2) == null);
 }
