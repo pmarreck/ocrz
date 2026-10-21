@@ -20,6 +20,7 @@ annotate=[
 	src/metrics.zig = CER/WER: Levenshtein edit distance over scalars/words; exhaustive oracle tests
 	src/nn/ctc.zig = CTC loss (log-space alpha-beta) with gradient; greedy decode; brute-force path oracle tests
 	src/nn/gemm.zig = Packed SIMD GEMM (GotoBLAS-style panels, MRxNR vector tile) + reference oracle; ~86 GFLOP/s/core f32
+	src/nn/layers.zig = Layers fwd/bwd: im2col conv2d, max pool, ReLU, linear, map<->sequence; f64 finite-difference checks
 	src/synth/degrade.zig = Training synth: pure seeded degradations (aging, stains, water, bleed, curl, skew, blur, noise, low-res)
 	src/synth/policy.zig = Training synth: seeded degradation policy (ordered effects, ink-margin caps) and height normalization
 	src/synth/render.zig = Training synth: stb_truetype line rendering (kerning, subpixel, missing-glyph errors)
