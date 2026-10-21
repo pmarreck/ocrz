@@ -77,9 +77,11 @@ neighbor-line fragments and bilevel thresholding switched off.
 | run3, CPU, step 5000 | 19.43% |
 | v0: run2 recipe | 18.99% |
 | v1: run2 recipe without training-time framing | 8.79% |
+| v2: run2 recipe without tight crops (framed) | 34.93% |
+| v3: run2 recipe with neither framing nor tight crops | 13.12% |
 
 Framing training lines with inference-style paper margins was the
-regression; the other changes help once it is off. v1 with prior correction
+regression; tight crops help once it is off (v1 vs v3). v1 with prior correction
 (alpha 1.0) reads validation at 7.77% best path and 5.04% with the 7-gram
 language model.
 
