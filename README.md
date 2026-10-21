@@ -16,9 +16,11 @@ What works today:
 - A line recognizer (about 1M parameters, 4 MB) trained in Zig on synthetic
   lines rendered from public-domain books and open fonts, then degraded to look
   like real scans: aged paper, coffee stains, water damage, show-through,
-  book-spine curl, skew, blur, noise and low resolution.
-- Page reading: Otsu binarization and recursive XY-cut layout analysis find
-  columns and lines in reading order.
+  book-spine curl, skew, ink spread and wear, blur, noise, low resolution and
+  1-bit thresholding.
+- Page reading: skew correction, Sauvola local binarization (stains stay
+  paper) and recursive XY-cut layout analysis find columns and lines in
+  reading order; halftones, photos and solid blocks are not read as text.
 - The same recognition code runs natively and in the WebAssembly module, and
   a test requires both to produce identical text.
 
@@ -61,10 +63,25 @@ zig-out/bin/ocrz-train --fonts $(nix build .#training-fonts --print-out-paths) \
   --corpus corpus/cache/gutenberg --out model.ocrz --threads 64
 ```
 
+With an NVIDIA GPU, build with `zig build tools -Dgpu=true` and add
+`--device gpu`: CPU threads render the lines and the GPU trains on them, about
+four times faster than 64 CPU threads on an RTX 3080 Ti (see `docs/gpu.md`).
+`--set OPTION=VALUE` overrides any training-data option for experiments, for
+example `--set profile.bilevel=0`.
+
+Synthetic text gives rare characters far more weight than real text does.
+`ocrz-prior-correct --corpus DIR --model IN --out OUT --alpha 1.5` folds a
+label-prior correction into a trained model's output bias; on real newspaper
+lines it lowered the first model's character error rate from 15.6% to 12.3%.
+
 Fonts and books are split into training and held-out sets by a hash of the
 file name, so evaluation uses fonts and texts the model never saw.
 `tools/compare-tesseract` runs ocrz and Tesseract 5.5.3 (default and
-`tessdata_best` models) on the same images and reports error rates and time.
+`tessdata_best` models) on the same images and reports error rates and time;
+`tools/eval-ocrz` scores one model quickly. `tools/prepare-bnl-eval` builds
+real-scan line sets from the CC0 BnL newspaper ground truth: a test set, and
+(`SPLIT=val`) a disjoint validation set for choosing recipes and settings.
+Measurements so far are in `docs/plan_context/real-scan-accuracy.md`.
 
 ## Building and testing
 
