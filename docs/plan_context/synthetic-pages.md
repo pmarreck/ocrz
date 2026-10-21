@@ -82,3 +82,14 @@ each tool is driven (batch or interactive), its output format, how much
 variety its writers give, and its terms. Same caveat as all synthetic data:
 generated handwriting is only as varied as the generator, so real
 handwritten pages stay the judge. Each generator gets a ledger entry.
+
+## Generated reader marks: cost
+
+Marks come from OpenAI's `gpt-image-2.5-flare` with transparent backgrounds
+(1024x1024, about 1,000 output tokens each). At the published $30 per million
+image-output tokens and $5 per million prompt tokens, a mark costs about
+3 cents; 224 marks cost about $6.88. That estimate, from the token counts each
+response reports, matched the account's billed balance on 2026-10-21, so it
+is used to budget batches (the API key cannot read usage or balance).
+Generation is rate-limited to 20 images per minute. Marks, prompts and token
+counts live in the gitignored corpus/cache/marks/.
