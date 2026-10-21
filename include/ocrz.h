@@ -69,6 +69,14 @@ ocrz_status ocrz_read_line(const ocrz_model *model, const uint8_t *pixels, uint3
 	size_t stride, uint8_t **text, size_t *text_length);
 void ocrz_text_free(uint8_t *text, size_t text_length);
 
+/*
+ * Recognize every text line on a page image (same pixel and text conventions as
+ * ocrz_read_line). Lines are found by layout analysis and returned in reading
+ * order (columns left to right, top to bottom), separated by '\n'.
+ */
+ocrz_status ocrz_read_page(const ocrz_model *model, const uint8_t *pixels, uint32_t width, uint32_t height,
+	size_t stride, uint8_t **text, size_t *text_length);
+
 #ifdef __cplusplus
 }
 #endif

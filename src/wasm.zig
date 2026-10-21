@@ -65,3 +65,7 @@ export fn ocrz_read_line(model: ?*const abi.Model, pixels: ?[*]const u8, width: 
 export fn ocrz_text_free(text: ?[*]u8, text_length: usize) void {
 	abi.textFree(allocator, text, text_length);
 }
+
+export fn ocrz_read_page(model: ?*const abi.Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, text: ?*?[*]u8, text_length: ?*usize) abi.Status {
+	return abi.readPage(allocator, model, pixels, width, height, stride, text, text_length);
+}

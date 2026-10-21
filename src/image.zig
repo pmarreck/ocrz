@@ -217,6 +217,13 @@ pub fn cropColumns(allocator: Allocator, image: Gray, left: u32, cols: u32) (All
 	return out;
 }
 
+/// Copy the rectangle (x, y, width, height) into a new image (caller owns).
+pub fn cropBox(allocator: Allocator, image: Gray, x: u32, y: u32, width: u32, height: u32) (Allocator.Error || error{OutOfBounds})!Gray {
+	const rows = try cropRows(allocator, image, y, height);
+	defer rows.deinit(allocator);
+	return cropColumns(allocator, rows, x, width);
+}
+
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;

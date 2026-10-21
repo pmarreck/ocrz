@@ -30,6 +30,10 @@ export fn ocrz_read_line(model: ?*const Model, pixels: ?[*]const u8, width: u32,
 	return abi.readLine(c_allocator, model, pixels, width, height, stride, text, text_length);
 }
 
+export fn ocrz_read_page(model: ?*const Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, text: ?*?[*]u8, text_length: ?*usize) Status {
+	return abi.readPage(c_allocator, model, pixels, width, height, stride, text, text_length);
+}
+
 export fn ocrz_text_free(text: ?[*]u8, text_length: usize) void {
 	abi.textFree(c_allocator, text, text_length);
 }
@@ -152,4 +156,29 @@ test "image decode through the C ABI" {
 	try testing.expectEqualSlices(u8, &.{ 0, 255 }, img.pixels.?[0..2]);
 	var bad: Image = undefined;
 	try testing.expectEqual(Status.invalid_image, ocrz_image_decode_pnm("P5\n2 1\n255\n", 11, &bad));
+}
+
+test "read_page through the C ABI returns one line per detected text line" {
+	const arch = &core.recognize.default_architecture;
+	const params = try testing.allocator.alloc(f32, core.model.parameterCount(arch));
+	defer testing.allocator.free(params);
+	var prng = std.Random.DefaultPrng.init(6);
+	core.model.initParameters(f32, arch, prng.random(), params);
+	const bytes = try core.weights.encode(testing.allocator, .{ .architecture = 1, .classes = core.charset.class_count, .steps = 0 }, params);
+	defer testing.allocator.free(bytes);
+	var handle: ?*Model = null;
+	try testing.expectEqual(Status.ok, ocrz_model_load(bytes.ptr, bytes.len, &handle));
+	defer ocrz_model_free(handle);
+	const w = 300;
+	const h = 120;
+	var pixels = [_]u8{235} ** (w * h);
+	for ([_]usize{ 15, 65 }) |top| for (top..top + 25) |y| for (20..260) |x| {
+		if (x % 7 < 2) pixels[y * w + x] = 25;
+	};
+	var text: ?[*]u8 = null;
+	var len: usize = 0;
+	try testing.expectEqual(Status.ok, ocrz_read_page(handle, &pixels, w, h, w, &text, &len));
+	defer ocrz_text_free(text, len);
+	try testing.expect(len > 0);
+	try testing.expectEqual(@as(usize, 1), std.mem.count(u8, text.?[0..len], "\n"));
 }

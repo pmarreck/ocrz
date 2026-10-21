@@ -97,6 +97,30 @@ pub fn frameLine(allocator: Allocator, line: Gray) Allocator.Error!Gray {
 	return framed;
 }
 
+const layout = @import("layout.zig");
+
+/// Read a whole page: find its text lines in reading order (layout.findLines),
+/// read each, and join them with newlines. Returns UTF-8 (caller owns).
+pub fn readPage(allocator: Allocator, architecture: []const model.Layer, params: []const f32, page: Gray) ReadError![]u8 {
+	if (params.len != model.parameterCount(architecture)) return error.InvalidModel;
+	const boxes = try layout.findLines(allocator, page);
+	defer allocator.free(boxes);
+	var out: std.ArrayList(u8) = .empty;
+	errdefer out.deinit(allocator);
+	for (boxes, 0..) |box, i| {
+		const line = image_mod.cropBox(allocator, page, box.x, box.y, box.width, box.height) catch |err| switch (err) {
+			error.OutOfMemory => return error.OutOfMemory,
+			error.OutOfBounds => unreachable,
+		};
+		defer line.deinit(allocator);
+		const text = try readLine(allocator, architecture, params, line);
+		defer allocator.free(text);
+		if (i > 0) try out.append(allocator, '\n');
+		try out.appendSlice(allocator, text);
+	}
+	return out.toOwnedSlice(allocator);
+}
+
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;
@@ -188,4 +212,23 @@ test "tiny images read without error and architecture ids resolve" {
 	}
 	try testing.expect(architectureFor(1) != null);
 	try testing.expect(architectureFor(2) == null);
+}
+
+test "readPage returns one newline-separated entry per detected line" {
+	const params = try testParams(testing.allocator);
+	defer testing.allocator.free(params);
+	const page = try Gray.init(testing.allocator, 500, 200);
+	defer page.deinit(testing.allocator);
+	@memset(page.pixels, 235);
+	for ([_]u32{ 20, 70, 120 }) |top| for (top..top + 28) |y| for (30..430) |x| {
+		if (x % 7 < 2) page.pixels[y * page.width + x] = 25;
+	};
+	const text = try readPage(testing.allocator, &default_architecture, params, page);
+	defer testing.allocator.free(text);
+	try testing.expectEqual(@as(usize, 2), std.mem.count(u8, text, "\n"));
+	try testing.expect(std.unicode.utf8ValidateSlice(text));
+	@memset(page.pixels, 235);
+	const blank = try readPage(testing.allocator, &default_architecture, params, page);
+	defer testing.allocator.free(blank);
+	try testing.expectEqualStrings("", blank);
 }

@@ -43,6 +43,8 @@ static const char USAGE[] =
 	"                               @stdin reads one of them from stdin)\n"
 	"  read-line IMAGE              Recognize one text line in a PGM/PPM image\n"
 	"                               (- or @stdin reads it from stdin); needs --model\n"
+	"  read-page IMAGE              Find and recognize every text line on a page,\n"
+	"                               one output line each, in reading order; needs --model\n"
 	"\n"
 	"Options:\n"
 	"  --model FILE Recognition model (.ocrz) for read-line\n"
@@ -179,7 +181,7 @@ done:
 	return exit_code;
 }
 
-static int command_read_line(const char *model_path, const char *image_path) {
+static int command_read(const char *model_path, const char *image_path, int whole_page) {
 	buffer model_bytes = {0}, image_bytes = {0};
 	ocrz_model *model = NULL;
 	ocrz_image image = {0};
@@ -198,9 +200,11 @@ static int command_read_line(const char *model_path, const char *image_path) {
 		fprintf(stderr, "ocrz: %s: %s\n", image_path, status_message(status));
 		goto done;
 	}
-	status = ocrz_read_line(model, image.pixels, image.width, image.height, image.width, &text, &text_length);
+	status = whole_page
+		? ocrz_read_page(model, image.pixels, image.width, image.height, image.width, &text, &text_length)
+		: ocrz_read_line(model, image.pixels, image.width, image.height, image.width, &text, &text_length);
 	if (status != OCRZ_OK) {
-		fprintf(stderr, "ocrz: read-line: %s\n", status_message(status));
+		fprintf(stderr, "ocrz: %s: %s\n", whole_page ? "read-page" : "read-line", status_message(status));
 		goto done;
 	}
 	fwrite(text, 1, text_length, stdout);
@@ -279,16 +283,17 @@ int main(int argc, char **argv) {
 		}
 		return command_score(positionals[1], positionals[2], json);
 	}
-	if (strcmp(positionals[0], "read-line") == 0) {
+	int is_line = strcmp(positionals[0], "read-line") == 0;
+	if (is_line || strcmp(positionals[0], "read-page") == 0) {
 		if (positional_count != 2) {
-			fprintf(stderr, "ocrz: read-line needs one IMAGE\n");
+			fprintf(stderr, "ocrz: %s needs one IMAGE\n", positionals[0]);
 			return EXIT_USAGE;
 		}
 		if (!model_path) {
-			fprintf(stderr, "ocrz: read-line needs --model FILE\n");
+			fprintf(stderr, "ocrz: %s needs --model FILE\n", positionals[0]);
 			return EXIT_USAGE;
 		}
-		return command_read_line(model_path, positionals[1]);
+		return command_read(model_path, positionals[1], !is_line);
 	}
 	fprintf(stderr, "ocrz: unknown command: %s\n", positionals[0]);
 	return EXIT_USAGE;

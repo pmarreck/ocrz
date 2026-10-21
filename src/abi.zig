@@ -131,9 +131,21 @@ pub fn imageFree(allocator: std.mem.Allocator, image: ?*Image) void {
 	img.pixels = null;
 }
 
-/// Copy strided rows into a packed line image and recognize it; the returned
-/// text is owned by `allocator` (null with length 0 for an empty result).
+const Reader = fn (std.mem.Allocator, []const core.model.Layer, []const f32, core.image.Gray) core.recognize.ReadError![]u8;
+
+/// Recognize one line image (see readWith).
 pub fn readLine(allocator: std.mem.Allocator, model: ?*const Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, text: ?*?[*]u8, text_length: ?*usize) Status {
+	return readWith(core.recognize.readLine, allocator, model, pixels, width, height, stride, text, text_length);
+}
+
+/// Recognize every text line on a page, newline-separated in reading order.
+pub fn readPage(allocator: std.mem.Allocator, model: ?*const Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, text: ?*?[*]u8, text_length: ?*usize) Status {
+	return readWith(core.recognize.readPage, allocator, model, pixels, width, height, stride, text, text_length);
+}
+
+/// Copy strided rows into a packed image and run `read` on it; the returned
+/// text is owned by `allocator` (null with length 0 for an empty result).
+fn readWith(comptime read: Reader, allocator: std.mem.Allocator, model: ?*const Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, text: ?*?[*]u8, text_length: ?*usize) Status {
 	const m = model orelse return .invalid_argument;
 	const src = pixels orelse return .invalid_argument;
 	const text_out = text orelse return .invalid_argument;
@@ -143,17 +155,17 @@ pub fn readLine(allocator: std.mem.Allocator, model: ?*const Model, pixels: ?[*]
 	const line = core.image.Gray.init(allocator, width, height) catch return .out_of_memory;
 	defer line.deinit(allocator);
 	for (0..height) |y| @memcpy(line.pixels[y * width ..][0..width], src[y * stride ..][0..width]);
-	const read = core.recognize.readLine(allocator, m.architecture, m.params, line) catch |err| return switch (err) {
+	const result = read(allocator, m.architecture, m.params, line) catch |err| return switch (err) {
 		error.OutOfMemory => .out_of_memory,
 		error.InvalidModel => .invalid_model,
 	};
-	if (read.len == 0) {
-		allocator.free(read);
+	if (result.len == 0) {
+		allocator.free(result);
 		text_out.* = null;
 		len_out.* = 0;
 	} else {
-		text_out.* = read.ptr;
-		len_out.* = read.len;
+		text_out.* = result.ptr;
+		len_out.* = result.len;
 	}
 	return .ok;
 }

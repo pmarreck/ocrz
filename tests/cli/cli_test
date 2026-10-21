@@ -132,6 +132,13 @@ if "$RANDOM_MODEL_TOOL" "$model" 7; then
 
 	capture "$OCRZ" read-line --model
 	expect_eq "--model without a value is a usage error" 2 "$rc"
+
+	{ printf 'P5\n200 80\n255\n'; LC_ALL=C awk 'BEGIN { for (y = 0; y < 80; y++) for (x = 0; x < 200; x++) printf "%c", (((y > 10 && y < 30) || (y > 45 && y < 65)) && x > 10 && x < 180 && x % 7 < 2) ? 20 : 235 }'; } > "$work/page.pgm"
+	capture "$OCRZ" read-page --model "$model" "$work/page.pgm"
+	expect_eq "read-page exit" 0 "$rc"
+	expect_eq "read-page prints one output line per text line" 2 "$(printf '%s\n' "$out" | wc -l)"
+	capture "$OCRZ" read-page "$work/page.pgm"
+	expect_eq "read-page without --model is a usage error" 2 "$rc"
 else
 	fail "could not create a random model with $RANDOM_MODEL_TOOL"
 fi
