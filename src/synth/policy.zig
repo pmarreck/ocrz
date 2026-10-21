@@ -114,7 +114,7 @@ pub fn degradeLine(allocator: Allocator, line: Gray, verso: ?Gray, random: Rando
 		.center_x = between(random, 0, w),
 		.center_y = between(random, 0, h),
 		.radius = h * between(random, 0.8, 3),
-		.smear = between(random, 1, 3.5),
+		.smear = between(random, 0.8, 2.2),
 		.tide = between(random, 0.1, 0.35),
 	});
 	if (chance(random, profile.gutter)) degrade.gutterShadow(line, between(random, 0.2, 0.6), random.boolean());

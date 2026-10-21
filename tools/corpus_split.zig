@@ -13,6 +13,22 @@ pub fn isHeldOut(name: []const u8) bool {
 }
 
 /// A font must cover basic Latin letters and digits to be useful for training.
+/// Excludes decorative faces whose glyphs disagree with plain-text labels:
+/// unicase and small-caps fonts (lowercase drawn as capitals) and drop-cap
+/// initials. Matching is case-insensitive on the file name.
+pub fn isUsableFontName(name: []const u8) bool {
+	const base = std.fs.path.basename(name);
+	for ([_][]const u8{ "SC-", "SC." }) |marker| {
+		if (std.mem.indexOf(u8, base, marker) != null) return false;
+	}
+	var lower_buf: [256]u8 = undefined;
+	const lower = std.ascii.lowerString(lower_buf[0..@min(base.len, lower_buf.len)], base[0..@min(base.len, lower_buf.len)]);
+	for ([_][]const u8{ "unicase", "smallcaps", "initials", "-sc.", "-sc-" }) |marker| {
+		if (std.mem.indexOf(u8, lower, marker) != null) return false;
+	}
+	return true;
+}
+
 pub fn coversBasicLatin(font: *const render.Font) bool {
 	for ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,;:'\"!?()-") |c| {
 		if (!font.hasGlyph(c)) return false;
@@ -39,6 +55,7 @@ pub fn loadFonts(arena: Allocator, io: std.Io, dirs: []const []const u8) !FontSe
 			if (entry.kind != .file and entry.kind != .sym_link) continue;
 			const lower = try std.ascii.allocLowerString(arena, entry.basename);
 			if (!std.mem.endsWith(u8, lower, ".ttf") and !std.mem.endsWith(u8, lower, ".otf")) continue;
+			if (!isUsableFontName(entry.basename)) continue;
 			if (seen.contains(lower)) continue;
 			try seen.put(lower, {});
 			const bytes = entry.dir.readFileAlloc(io, entry.basename, arena, .limited(64 << 20)) catch continue;
@@ -76,3 +93,16 @@ pub fn loadCorpus(arena: Allocator, io: std.Io, dir_path: []const u8) !Corpus {
 	return corpus;
 }
 
+
+test "font-name filter classifies decorative faces over a set of real file names" {
+	const usable = [_][]const u8{ "LiberationSerif-Regular.ttf", "EBGaramond12-Italic.otf", "CormorantGaramond-Bold.ttf", "SourceSans3-Regular.otf", "IBMPlexMono-Light.otf", "Scheherazade.ttf", "Ascender.ttf", "OldStandard-Regular.otf" };
+	const decorative = [_][]const u8{ "CormorantUnicase-Medium.ttf", "AlegreyaSC-Regular.otf", "AlegreyaSansSC-Bold.otf", "EBGaramond12-AllSC.otf", "EBGaramond-InitialsF1.otf", "CormorantSC-Light.ttf", "LibreCaslonSmallCaps.ttf", "Foo-sc.ttf" };
+	for (usable) |n| std.testing.expect(isUsableFontName(n)) catch |e| {
+		std.debug.print("wrongly excluded: {s}\n", .{n});
+		return e;
+	};
+	for (decorative) |n| std.testing.expect(!isUsableFontName(n)) catch |e| {
+		std.debug.print("wrongly kept: {s}\n", .{n});
+		return e;
+	};
+}

@@ -31,6 +31,10 @@ pub const Options = struct {
 	/// Probability of cropping all four margins to between 0 and the rendered
 	/// padding, like a tight line detector (glyphs may touch the edges).
 	tight_crop: f32 = 0.5,
+	/// Probability of drawing fragments of the neighboring lines into the top
+	/// and bottom margins (descenders above, ascenders below), as tight crops of
+	/// real pages capture them.
+	neighbor_lines: f32 = 0.4,
 };
 
 pub const Sample = struct {
@@ -73,6 +77,39 @@ fn requiredFrames(labels: []const u32) usize {
 		if (labels[i] == labels[i - 1]) required += 1;
 	}
 	return required;
+}
+
+/// Darken `line` with `neighbor` shifted vertically by `offset` rows (negative
+/// moves it up), keeping the darker pixel: a fragment of an adjacent line.
+fn compositeShifted(line: ocrz.image.Gray, neighbor: ocrz.image.Gray, offset: i64) void {
+	for (0..line.height) |y| {
+		const sy = @as(i64, @intCast(y)) - offset;
+		if (sy < 0 or sy >= neighbor.height) continue;
+		const src_row = neighbor.pixels[@as(usize, @intCast(sy)) * neighbor.width ..][0..neighbor.width];
+		const dst_row = line.pixels[y * line.width ..][0..line.width];
+		for (dst_row[0..@min(line.width, neighbor.width)], src_row[0..@min(line.width, neighbor.width)]) |*d, s| d.* = @min(d.*, s);
+	}
+}
+
+/// Draw fragments of the lines above and below into the margins: the neighbor
+/// above shows its bottom rows (descenders) at the top edge, the one below its
+/// top rows (ascenders, capitals) at the bottom edge.
+fn addNeighbors(allocator: Allocator, random: Random, source: Source, options: Options, font: *const render.Font, style: render.LineStyle, line: ocrz.image.Gray) Allocator.Error!void {
+	const body = line.height - @min(line.height, 2 * style.padding);
+	for ([_]bool{ true, false }) |above| {
+		const neighbor_text = try chooseText(allocator, random, source, options);
+		defer allocator.free(neighbor_text);
+		const neighbor = render.renderLine(allocator, font, neighbor_text, style) catch |err| switch (err) {
+			error.OutOfMemory => return error.OutOfMemory,
+			else => continue,
+		};
+		defer neighbor.deinit(allocator);
+		// Visible overlap: the neighbor's blank padding plus up to a third of its body.
+		const overlap: i64 = style.padding + random.uintAtMost(u32, body / 3);
+		const h: i64 = @intCast(neighbor.height);
+		const offset: i64 = if (above) overlap - h else @as(i64, @intCast(line.height)) - overlap;
+		compositeShifted(line, neighbor, offset);
+	}
 }
 
 /// Render `line_text` for show-through, fitted to the recto's size.
@@ -118,6 +155,7 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 		};
 		var keep_line = false;
 		defer if (!keep_line) line.deinit(allocator);
+		if (random.float(f32) < options.neighbor_lines) try addNeighbors(allocator, random, source, options, font, style, line);
 
 		const verso_text = try chooseText(allocator, random, source, options);
 		defer allocator.free(verso_text);
@@ -245,4 +283,30 @@ test "tight cropping trims all four margins without changing the line" {
 		try testing.expect(std.mem.max(f32, tight.pixels) > 0.5);
 	}
 	try testing.expect(trimmed >= 15);
+}
+
+test "neighbor-line fragments put ink in the margins without changing the label" {
+	var fonts: [1]render.Font = undefined;
+	const source = try testSource(&fonts);
+	var with_margin_ink: usize = 0;
+	for (0..20) |seed| {
+		var a = Random.DefaultPrng.init(seed);
+		var b = Random.DefaultPrng.init(seed);
+		const plain = try make(testing.allocator, a.random(), source, .{ .keep_degraded = true, .tight_crop = 0, .neighbor_lines = 0, .profile = policy.Profile.none });
+		defer plain.deinit(testing.allocator);
+		const crowded = try make(testing.allocator, b.random(), source, .{ .keep_degraded = true, .tight_crop = 0, .neighbor_lines = 1, .profile = policy.Profile.none });
+		defer crowded.deinit(testing.allocator);
+		try testing.expectEqualStrings(plain.text, crowded.text);
+		const d = crowded.degraded.?;
+		try testing.expectEqual(plain.degraded.?.height, d.height);
+		// Ink in the top or bottom two rows means a neighbor fragment reached the edge.
+		var edge_ink = false;
+		for (0..d.width) |x| {
+			for ([_]u32{ 0, 1, d.height - 2, d.height - 1 }) |y| {
+				if (d.at(@intCast(x), y) < 128) edge_ink = true;
+			}
+		}
+		if (edge_ink) with_margin_ink += 1;
+	}
+	try testing.expect(with_margin_ink >= 15);
 }
