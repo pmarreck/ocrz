@@ -25,7 +25,7 @@ const corpus_split = @import("corpus_split");
 const lm = @import("lm");
 const wordfix = @import("wordfix");
 const lattice = @import("lattice");
-const lm_file = @import("lm_file");
+const lm_file = ocrz.lm_file;
 const paired = @import("paired");
 
 const Line = struct { logits: ocrz.recognize.Logits, truth: []const u8, name: []const u8 = "" };
