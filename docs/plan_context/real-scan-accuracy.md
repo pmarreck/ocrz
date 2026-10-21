@@ -82,3 +82,12 @@ Framing training lines with inference-style paper margins was the
 regression; the other changes help once it is off. v1 with prior correction
 (alpha 1.0) reads validation at 7.77% best path and 5.04% with the 7-gram
 language model.
+
+## Speed (rough, machine busy with GPU training at the time)
+
+- ocrz best-path reading: 25 ms per BnL line on one CPU thread (300 lines,
+  architecture 1, in-process).
+- Tesseract 5.5.3 best, eng+deu+fra: 440 s for the 1,015 test lines, about
+  430 ms per line, one process per line (includes start-up and model load).
+These are not a fair benchmark yet: both need an idle machine and the same
+process model.
