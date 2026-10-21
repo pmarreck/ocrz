@@ -132,6 +132,8 @@
             junicode cm_unicode alegreya alegreya-sans vollkorn overpass montserrat
             raleway oldstandard libre-baskerville libre-caslon libre-bodoni cormorant
             gentium andika anonymousPro
+            # Fraktur (OFL): German newspapers and books into the 20th century.
+            (google-fonts.override { fonts = [ "UnifrakturMaguntia" "UnifrakturCook" ]; })
           ];
         };
 
