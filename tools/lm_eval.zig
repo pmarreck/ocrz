@@ -351,6 +351,8 @@ pub fn main(init: std.process.Init) !void {
 		file_model = try lm_file.Model.load(file_bytes);
 		const t2 = nowNs();
 		std.debug.print("lm file: {d} bytes, {d}-gram, {d} n-grams, value bits {d}; read {d:.1} ms, validate {d:.1} ms\n", .{ file_bytes.len, file_model.?.order, file_model.?.entries(), file_model.?.value_bits, @as(f64, @floatFromInt(t1 - t0)) / 1e6, @as(f64, @floatFromInt(t2 - t1)) / 1e6 });
+		const s = file_model.?.sectionBytes();
+		std.debug.print("lm file sections: classes {d}, offsets {d}, values {d}, lexicon and tables {d} bytes\n", .{ s.classes, s.offsets, s.values, s.lexicon });
 		if (model_path == null or eval_dir == null) return;
 	} else {
 		const corpus = try corpus_split.loadCorpus(arena, io, corpus_dir.?);

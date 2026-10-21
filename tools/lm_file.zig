@@ -642,6 +642,17 @@ pub const Model = struct {
 		return lm.lettersScore(word.len, self.containsWord(word), options);
 	}
 
+	/// Payload bytes by role (a size breakdown for reports).
+	pub fn sectionBytes(self: *const Model) struct { classes: usize, offsets: usize, values: usize, lexicon: usize } {
+		var s: @TypeOf(self.sectionBytes()) = .{ .classes = 0, .offsets = 0, .values = 0, .lexicon = self.buckets.data.len + self.remainders.data.len + self.letter.data.len + self.fold.data.len };
+		for (self.levels[0..self.order]) |l| {
+			s.classes += l.labels.data.len + l.ev_classes.data.len;
+			s.offsets += l.child_start.data.len + l.event_start.data.len;
+			s.values += l.ctx_values.data.len + l.ev_values.data.len + l.ctx_book.data.len + l.ev_book.data.len;
+		}
+		return s;
+	}
+
 	/// Stored n-grams across all orders (a size measure, as lm.NGram.entries).
 	pub fn entries(self: *const Model) usize {
 		var n: usize = 0;
