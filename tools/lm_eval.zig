@@ -2,6 +2,7 @@
 //! (tools/lm.zig) against best-path decoding on an evaluation directory.
 //! Usage: ocrz-lm-eval --corpus DIR --model M --eval DIR [--order N] [--width N]
 //!                     [--threads N] [--weights a,b,...] [--bonuses a,b,...] [--min-count N]
+//!                     [--word-bonuses a,b,...]   (per known word; lexicon from the same books)
 //! The n-gram model is trained on the corpus's training books with
 //! typographic quotes applied. Logits are computed once per line; each
 //! weight/bonus pair is then decoded and scored (CER over the whole set).
@@ -26,7 +27,8 @@ fn parseList(arena: std.mem.Allocator, value: []const u8) ![]f32 {
 }
 
 /// Trains on runs of known characters; an unknown character restarts context.
-fn trainBook(gpa: std.mem.Allocator, model: *lm.NGram, book: []const u8) !void {
+/// The runs' words also go into `lexicon`.
+fn trainBook(gpa: std.mem.Allocator, model: *lm.NGram, lexicon: *lm.Lexicon, book: []const u8) !void {
 	var run: std.ArrayList(u32) = .empty;
 	defer run.deinit(gpa);
 	var it = (std.unicode.Utf8View.init(book) catch return).iterator();
@@ -35,15 +37,62 @@ fn trainBook(gpa: std.mem.Allocator, model: *lm.NGram, book: []const u8) !void {
 			try run.append(gpa, class);
 		} else {
 			try model.train(gpa, run.items);
+			try lexicon.addText(gpa, run.items);
 			run.clearRetainingCapacity();
 		}
 	}
 	try model.train(gpa, run.items);
+	try lexicon.addText(gpa, run.items);
+}
+
+/// Letters of the alphabet's scripts: Latin (with Latin-1, Extended-A/B and
+/// Extended Additional), Greek and Cyrillic, minus the signs inside those blocks.
+fn isLetter(cp: u21) bool {
+	if (cp < 128) return std.ascii.isAlphabetic(@intCast(cp));
+	if (cp == 0xD7 or cp == 0xF7 or cp == 0x37E or cp == 0x387) return false;
+	return switch (cp) {
+		0xC0...0x24F, 0x386...0x3FF, 0x400...0x4FF, 0x1E00...0x1EFF => true,
+		else => false,
+	};
+}
+
+/// Lowercase partner of a letter in those blocks (itself if none).
+fn lowerCase(cp: u21) u21 {
+	return switch (cp) {
+		'A'...'Z', 0xC0...0xD6, 0xD8...0xDE, 0x391...0x3A1, 0x3A3...0x3AB, 0x410...0x42F => cp + 0x20,
+		0x400...0x40F => cp + 0x50,
+		0x178 => 0xFF,
+		0x100...0x137, 0x14A...0x177 => if (cp % 2 == 0) cp + 1 else cp,
+		0x139...0x148, 0x179...0x17E => if (cp % 2 == 1) cp + 1 else cp,
+		0x1E00...0x1EFF => if (cp % 2 == 0) cp + 1 else cp,
+		else => cp,
+	};
+}
+
+/// Per class: whether it is a letter (forms words), and its lowercase class.
+fn letterTables(allocator: std.mem.Allocator) !struct { letter: []bool, fold: []u32 } {
+	const classes = ocrz.charset.class_count;
+	const letter = try allocator.alloc(bool, classes);
+	errdefer allocator.free(letter);
+	const fold = try allocator.alloc(u32, classes);
+	letter[0] = false;
+	fold[0] = 0;
+	for (1..classes) |c| {
+		const class: u32 = @intCast(c);
+		const cp = ocrz.charset.symbolOf(class).?;
+		letter[c] = isLetter(cp);
+		fold[c] = class;
+		if (letter[c]) if (ocrz.charset.classOf(lowerCase(cp))) |lower| if (isLetter(lowerCase(cp))) {
+			fold[c] = lower;
+		};
+	}
+	return .{ .letter = letter, .fold = fold };
 }
 
 const Job = struct {
 	lines: []const Line,
 	model: *const lm.NGram,
+	lexicon: *const lm.Lexicon,
 	options: lm.BeamOptions,
 	use_lm: bool,
 	next: *std.atomic.Value(usize),
@@ -59,7 +108,7 @@ const Job = struct {
 			if (i >= self.lines.len) break;
 			const line = self.lines[i];
 			const labels = if (self.use_lm)
-				lm.beamSearch(gpa, line.logits.scores, line.logits.frames, line.logits.classes, self.model, self.options) catch {
+				lm.beamSearchWords(gpa, line.logits.scores, line.logits.frames, line.logits.classes, self.model, self.lexicon, self.options) catch {
 				self.failed += 1;
 				continue;
 			}
@@ -100,22 +149,26 @@ pub fn main(init: std.process.Init) !void {
 	var weights: []const f32 = &.{ 0.3, 0.6, 1.0 };
 	var bonuses: []const f32 = &.{ 0, 1, 2 };
 	var min_count: u32 = 1;
+	var word_bonuses: []const f32 = &.{0};
 	var i: usize = 1;
 	while (i + 1 < args.len) : (i += 2) {
 		const flag = args[i];
 		const v = args[i + 1];
-		if (std.mem.eql(u8, flag, "--corpus")) corpus_dir = v else if (std.mem.eql(u8, flag, "--model")) model_path = v else if (std.mem.eql(u8, flag, "--eval")) eval_dir = v else if (std.mem.eql(u8, flag, "--order")) order = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--width")) width = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--threads")) threads = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--weights")) weights = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--bonuses")) bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-count")) min_count = try std.fmt.parseInt(u32, v, 10) else usage();
+		if (std.mem.eql(u8, flag, "--corpus")) corpus_dir = v else if (std.mem.eql(u8, flag, "--model")) model_path = v else if (std.mem.eql(u8, flag, "--eval")) eval_dir = v else if (std.mem.eql(u8, flag, "--order")) order = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--width")) width = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--threads")) threads = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--weights")) weights = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--bonuses")) bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-count")) min_count = try std.fmt.parseInt(u32, v, 10) else if (std.mem.eql(u8, flag, "--word-bonuses")) word_bonuses = try parseList(arena, v) else usage();
 	}
 	if (i != args.len or corpus_dir == null or model_path == null or eval_dir == null) usage();
 
 	const classes = ocrz.charset.class_count;
 	var ngram = lm.NGram.init(order, classes);
+	const tables = try letterTables(arena);
+	var lexicon = lm.Lexicon.init(tables.letter, tables.fold);
 	const corpus = try corpus_split.loadCorpus(arena, io, corpus_dir.?);
 	for (corpus.train.items) |book| {
 		const curly = try text.smartQuotes(gpa, book);
 		defer gpa.free(curly);
-		try trainBook(gpa, &ngram, curly);
+		try trainBook(gpa, &ngram, &lexicon, curly);
 	}
+	std.debug.print("lexicon: {d} words\n", .{lexicon.words.count()});
 	const trained = ngram.entries();
 	if (min_count > 1) try ngram.prune(gpa, min_count);
 	std.debug.print("{d}-gram model: {d} n-grams ({d} before pruning below {d})\n", .{ order, ngram.entries(), trained, min_count });
@@ -139,16 +192,18 @@ pub fn main(init: std.process.Init) !void {
 		try lines.append(arena, .{ .logits = try ocrz.recognize.lineLogits(gpa, architecture, model.params, image), .truth = std.mem.trimEnd(u8, truth, " \n") });
 	}
 
-	const configs = 1 + weights.len * bonuses.len;
+	const per_weight = bonuses.len * word_bonuses.len;
+	const configs = 1 + weights.len * per_weight;
 	for (0..configs) |ci| {
 		const use_lm = ci > 0;
-		const weight = if (use_lm) weights[(ci - 1) / bonuses.len] else 0;
-		const bonus = if (use_lm) bonuses[(ci - 1) % bonuses.len] else 0;
+		const weight = if (use_lm) weights[(ci - 1) / per_weight] else 0;
+		const bonus = if (use_lm) bonuses[(ci - 1) % per_weight / word_bonuses.len] else 0;
+		const word_bonus = if (use_lm) word_bonuses[(ci - 1) % word_bonuses.len] else 0;
 		var next = std.atomic.Value(usize).init(0);
 		const jobs = try arena.alloc(Job, threads);
 		const handles = try arena.alloc(std.Thread, threads);
 		for (jobs, handles) |*j, *h| {
-			j.* = .{ .lines = lines.items, .model = &ngram, .options = .{ .width = width, .lm_weight = weight, .insertion_bonus = bonus }, .use_lm = use_lm, .next = &next };
+			j.* = .{ .lines = lines.items, .model = &ngram, .lexicon = &lexicon, .options = .{ .width = width, .lm_weight = weight, .insertion_bonus = bonus, .word_bonus = word_bonus }, .use_lm = use_lm, .next = &next };
 			h.* = try std.Thread.spawn(.{}, Job.run, .{j});
 		}
 		var edits: u64 = 0;
@@ -163,6 +218,34 @@ pub fn main(init: std.process.Init) !void {
 			failed += j.failed;
 		}
 		const cer = 100 * @as(f64, @floatFromInt(edits)) / @as(f64, @floatFromInt(@max(chars, 1)));
-		if (use_lm) std.debug.print("beam w={d} lm={d:.2} bonus={d:.2}: CER {d:.2}%\n", .{ width, weight, bonus, cer }) else std.debug.print("best path: CER {d:.2}% ({d} lines scored, {d} failed, {d} reference characters)\n", .{ cer, scored, failed, chars });
+		if (use_lm) std.debug.print("beam w={d} lm={d:.2} bonus={d:.2} word={d:.2}: CER {d:.2}%\n", .{ width, weight, bonus, word_bonus, cer }) else std.debug.print("best path: CER {d:.2}% ({d} lines scored, {d} failed, {d} reference characters)\n", .{ cer, scored, failed, chars });
 	}
+}
+
+const testing = std.testing;
+
+test "letter and case tables classify the whole alphabet" {
+	const tables = try letterTables(testing.allocator);
+	defer testing.allocator.free(tables.letter);
+	defer testing.allocator.free(tables.fold);
+	const classes = ocrz.charset.class_count;
+	try testing.expectEqual(classes, tables.letter.len);
+	try testing.expect(!tables.letter[0]); // blank
+	for (1..classes) |c| {
+		const class: u32 = @intCast(c);
+		const cp = ocrz.charset.symbolOf(class).?;
+		const folded = tables.fold[c];
+		// Folding is idempotent and keeps letters letters, non-letters fixed.
+		try testing.expectEqual(folded, tables.fold[folded]);
+		try testing.expectEqual(tables.letter[c], tables.letter[folded]);
+		if (!tables.letter[c]) try testing.expectEqual(class, folded);
+		if (cp < 128) try testing.expectEqual(std.ascii.isAlphabetic(@intCast(cp)), tables.letter[c]);
+	}
+	const cls = ocrz.charset.classOf;
+	for ("AZaz") |ch| try testing.expect(tables.letter[cls(ch).?]);
+	for ("09 .,;:!?'\"-()") |ch| try testing.expect(!tables.letter[cls(ch).?]);
+	for ([_]u21{ 0xE9, 0xC9, 0xDF, 0x153 }) |cp| if (cls(cp)) |c| try testing.expect(tables.letter[c]); // é É ß œ
+	for ([_]u21{ 0x2014, 0x2019, 0x201C, 0xD7, 0xA7 }) |cp| if (cls(cp)) |c| try testing.expect(!tables.letter[c]); // — ’ “ × §
+	try testing.expectEqual(cls('a').?, tables.fold[cls('A').?]);
+	if (cls(0xC9)) |e| try testing.expectEqual(cls(0xE9).?, tables.fold[e]);
 }

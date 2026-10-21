@@ -102,11 +102,57 @@ pub const NGram = struct {
 	}
 };
 
+/// Known words over class ids: a set of hashes of letter runs, case-folded.
+/// `letter` marks the classes that form words; `fold` maps each class to its
+/// lowercase class. Hash collisions (64-bit Wyhash) are ignored.
+pub const Lexicon = struct {
+	words: std.AutoHashMapUnmanaged(u64, void) = .empty,
+	letter: []const bool,
+	fold: []const u32,
+
+	pub fn init(letter: []const bool, fold: []const u32) Lexicon {
+		return .{ .letter = letter, .fold = fold };
+	}
+
+	pub fn deinit(self: *Lexicon, allocator: Allocator) void {
+		self.words.deinit(allocator);
+	}
+
+	fn wordHash(self: *const Lexicon, word: []const u32) u64 {
+		var h = std.hash.Wyhash.init(0);
+		for (word) |c| h.update(std.mem.asBytes(&self.fold[c]));
+		return h.final();
+	}
+
+	/// Adds every maximal run of letters in `sequence`.
+	pub fn addText(self: *Lexicon, allocator: Allocator, sequence: []const u32) Allocator.Error!void {
+		var start: usize = 0;
+		for (0..sequence.len + 1) |i| {
+			if (i < sequence.len and self.letter[sequence[i]]) continue;
+			if (i > start) try self.words.put(allocator, self.wordHash(sequence[start..i]), {});
+			start = i + 1;
+		}
+	}
+
+	pub fn containsWord(self: *const Lexicon, word: []const u32) bool {
+		return self.words.contains(self.wordHash(word));
+	}
+
+	/// The letter run ending `labels` (empty when the last label is not a letter).
+	fn trailingWord(self: *const Lexicon, labels: []const u32) []const u32 {
+		var start = labels.len;
+		while (start > 0 and self.letter[labels[start - 1]]) start -= 1;
+		return labels[start..];
+	}
+};
+
 pub const BeamOptions = struct {
 	width: usize = 16,
 	/// Language-model weight and per-character bonus.
 	lm_weight: f32 = 0.5,
 	insertion_bonus: f32 = 0,
+	/// Added per completed word found in the lexicon.
+	word_bonus: f32 = 0,
 	/// Classes below this frame probability are not extended (speed).
 	prune: f32 = 1e-3,
 };
@@ -117,6 +163,8 @@ const Beam = struct {
 	blank: f64,
 	label: f64,
 	lm: f64,
+	/// Completed words found in the lexicon.
+	words: f64 = 0,
 
 	fn ctc(self: Beam) f64 {
 		return logAdd(self.blank, self.label);
@@ -137,6 +185,13 @@ fn labelsHash(labels: []const u32) u64 {
 /// Most probable labeling under CTC (frames x classes logits, blank = 0),
 /// combined with `lm` (if given) as score = log P_ctc + w log P_lm + bonus * len.
 pub fn beamSearch(allocator: Allocator, logits: []const f32, frames: usize, classes: usize, lm: ?*const NGram, options: BeamOptions) Allocator.Error![]u32 {
+	return beamSearchWords(allocator, logits, frames, classes, lm, null, options);
+}
+
+/// beamSearch plus whole words: a beam earns `word_bonus` for each completed
+/// word (a letter run ended by a non-letter, or by the end of the line) that
+/// `lexicon` knows, so a visually ambiguous letter resolves toward a real word.
+pub fn beamSearchWords(allocator: Allocator, logits: []const f32, frames: usize, classes: usize, lm: ?*const NGram, lexicon: ?*const Lexicon, options: BeamOptions) Allocator.Error![]u32 {
 	var arena_state = std.heap.ArenaAllocator.init(allocator);
 	defer arena_state.deinit();
 	const arena = arena_state.allocator();
@@ -174,6 +229,10 @@ pub fn beamSearch(allocator: Allocator, logits: []const f32, frames: usize, clas
 				var extended = beam;
 				extended.labels = labels;
 				if (lm) |model| extended.lm = beam.lm + @log(model.probability(beam.labels.items, class));
+				if (lexicon) |words| if (!words.letter[class]) {
+					const word = words.trailingWord(beam.labels.items);
+					if (word.len > 0 and words.containsWord(word)) extended.words = beam.words + 1;
+				};
 				try merge(arena, &next, extended, labels.items, neg_inf, from + log_probs[c]);
 			}
 		}
@@ -189,6 +248,11 @@ pub fn beamSearch(allocator: Allocator, logits: []const f32, frames: usize, clas
 		std.mem.sort(Beam, beams.items, Ctx{ .options = options }, Ctx.better);
 		if (beams.items.len > options.width) beams.shrinkRetainingCapacity(options.width);
 	}
+	// A word that ends the line counts too.
+	if (lexicon) |words| for (beams.items) |*b| {
+		const word = words.trailingWord(b.labels.items);
+		if (word.len > 0 and words.containsWord(word)) b.words += 1;
+	};
 	var best = beams.items[0];
 	for (beams.items[1..]) |b| if (score(b, options) > score(best, options)) {
 		best = b;
@@ -197,7 +261,7 @@ pub fn beamSearch(allocator: Allocator, logits: []const f32, frames: usize, clas
 }
 
 fn score(beam: Beam, options: BeamOptions) f64 {
-	return beam.ctc() + options.lm_weight * beam.lm + options.insertion_bonus * @as(f64, @floatFromInt(beam.labels.items.len));
+	return beam.ctc() + options.lm_weight * beam.lm + options.insertion_bonus * @as(f64, @floatFromInt(beam.labels.items.len)) + options.word_bonus * beam.words;
 }
 
 /// Adds probability mass to the beam for `labels`, creating it if new.
@@ -289,5 +353,35 @@ test "pruning rare n-grams keeps probabilities normalized and shrinks the model"
 		var sum: f64 = 0;
 		for (1..5) |c| sum += lm.probability(ctx, @intCast(c));
 		try testing.expectApproxEqAbs(@as(f64, 1), sum, 1e-9);
+	}
+}
+
+test "known words break visual ties, ignoring case, also at the end of a line" {
+	// Classes: 1 s, 2 o, 3 a, 4 space, 5 S (uppercase s).
+	const letter = [_]bool{ false, true, true, true, false, true };
+	const fold = [_]u32{ 0, 1, 2, 3, 4, 1 };
+	var lexicon = Lexicon.init(&letter, &fold);
+	defer lexicon.deinit(testing.allocator);
+	try lexicon.addText(testing.allocator, &.{ 1, 2, 4, 2, 1, 4 }); // "so os "
+	try testing.expect(lexicon.containsWord(&.{ 5, 2 }));
+	try testing.expect(!lexicon.containsWord(&.{ 1, 3 }));
+	const cases = [_]struct { first: u32, frames: usize }{ .{ .first = 1, .frames = 3 }, .{ .first = 5, .frames = 3 }, .{ .first = 1, .frames = 2 } };
+	for (cases) |case| {
+		// Frame 0 is clearly the first letter, frame 1 is a (0.50) or o (0.48),
+		// frame 2 (when present) is clearly a space.
+		var probs = [_]f32{0.004} ** 18;
+		probs[case.first] = 0.98;
+		probs[6 + 2] = 0.48;
+		probs[6 + 3] = 0.50;
+		probs[12 + 4] = 0.98;
+		var logits: [18]f32 = undefined;
+		logitsFrom(&probs, &logits);
+		const n = case.frames * 6;
+		const plain = try beamSearchWords(testing.allocator, logits[0..n], case.frames, 6, null, null, .{ .lm_weight = 0 });
+		defer testing.allocator.free(plain);
+		try testing.expectEqual(@as(u32, 3), plain[1]);
+		const guided = try beamSearchWords(testing.allocator, logits[0..n], case.frames, 6, null, &lexicon, .{ .lm_weight = 0, .word_bonus = 1 });
+		defer testing.allocator.free(guided);
+		try testing.expectEqual(@as(u32, 2), guided[1]);
 	}
 }
