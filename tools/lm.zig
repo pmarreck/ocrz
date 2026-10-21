@@ -134,6 +134,10 @@ pub const Lexicon = struct {
 		}
 	}
 
+	pub fn isLetter(self: *const Lexicon, class: u32) bool {
+		return self.letter[class];
+	}
+
 	pub fn containsWord(self: *const Lexicon, word: []const u32) bool {
 		return self.words.contains(self.wordHash(word));
 	}
@@ -144,17 +148,29 @@ pub const Lexicon = struct {
 	/// from earning more than the word itself.
 	pub fn wordScore(self: *const Lexicon, word: []const u32, options: BeamOptions) f64 {
 		if (word.len < options.min_word_length) return 0;
-		const letters: f64 = @floatFromInt(word.len);
-		return if (self.containsWord(word)) letters * options.word_bonus else -letters * options.unknown_penalty;
+		return lettersScore(word.len, self.containsWord(word), options);
 	}
 
-	/// The letter run ending `labels` (empty when the last label is not a letter).
-	fn trailingWord(self: *const Lexicon, labels: []const u32) []const u32 {
-		var start = labels.len;
-		while (start > 0 and self.letter[labels[start - 1]]) start -= 1;
-		return labels[start..];
+	pub fn trailingWord(self: *const Lexicon, labels: []const u32) []const u32 {
+		return trailingLetters(self, labels);
 	}
 };
+
+/// The letter run ending `labels` (empty when the last label is not a letter),
+/// for any lexicon with isLetter (Lexicon, or a loaded LM file).
+pub fn trailingLetters(lexicon: anytype, labels: []const u32) []const u32 {
+	var start = labels.len;
+	while (start > 0 and lexicon.isLetter(labels[start - 1])) start -= 1;
+	return labels[start..];
+}
+
+/// Lexicon.wordScore's rule given membership: per letter, +word_bonus if known,
+/// -unknown_penalty if not, 0 below min_word_length.
+pub fn lettersScore(length: usize, known: bool, options: BeamOptions) f64 {
+	if (length < options.min_word_length) return 0;
+	const letters: f64 = @floatFromInt(length);
+	return if (known) letters * options.word_bonus else -letters * options.unknown_penalty;
+}
 
 pub const BeamOptions = struct {
 	width: usize = 16,
@@ -206,6 +222,14 @@ pub fn beamSearch(allocator: Allocator, logits: []const f32, frames: usize, clas
 /// non-letter, or by the end of the line) adds Lexicon.wordScore, so a visually
 /// ambiguous letter can resolve toward a real word.
 pub fn beamSearchWords(allocator: Allocator, logits: []const f32, frames: usize, classes: usize, lm: ?*const NGram, lexicon: ?*const Lexicon, options: BeamOptions) Allocator.Error![]u32 {
+	return beamSearchWordsWith(allocator, logits, frames, classes, lm, lexicon, options);
+}
+
+/// beamSearchWords over any language model (`?*const T` with probability) and
+/// lexicon (`?*const U` with isLetter, trailingWord, wordScore; both optional
+/// pointers, so pass `@as(?*const T, &x)`), such as a
+/// loaded LM file (tools/lm_file.zig).
+pub fn beamSearchWordsWith(allocator: Allocator, logits: []const f32, frames: usize, classes: usize, lm: anytype, lexicon: anytype, options: BeamOptions) Allocator.Error![]u32 {
 	const Dense = struct {
 		logits: []const f32,
 		classes: usize,
@@ -256,6 +280,11 @@ pub const Slots = struct {
 /// search with LM and word scores, where a class absent from a slot has log
 /// probability -inf there. No further pruning is applied (the lattice is the prune).
 pub fn beamSearchLattice(allocator: Allocator, slots: Slots, classes: usize, lm: ?*const NGram, lexicon: ?*const Lexicon, options: BeamOptions) Allocator.Error![]u32 {
+	return beamSearchLatticeWith(allocator, slots, classes, lm, lexicon, options);
+}
+
+/// beamSearchLattice over any model and lexicon (see beamSearchWordsWith).
+pub fn beamSearchLatticeWith(allocator: Allocator, slots: Slots, classes: usize, lm: anytype, lexicon: anytype, options: BeamOptions) Allocator.Error![]u32 {
 	const Sparse = struct {
 		slots: Slots,
 		/// Resets the previous slot's classes to -inf, then writes this slot's.
@@ -277,7 +306,7 @@ pub fn beamSearchLattice(allocator: Allocator, slots: Slots, classes: usize, lm:
 
 /// CTC prefix beam search shared by the dense and lattice decoders: `source`
 /// supplies each step's log probabilities and its candidate extensions.
-fn searchCore(allocator: Allocator, source: anytype, frames: usize, classes: usize, lm: ?*const NGram, lexicon: ?*const Lexicon, options: BeamOptions) Allocator.Error![]u32 {
+fn searchCore(allocator: Allocator, source: anytype, frames: usize, classes: usize, lm: anytype, lexicon: anytype, options: BeamOptions) Allocator.Error![]u32 {
 	var arena_state = std.heap.ArenaAllocator.init(allocator);
 	defer arena_state.deinit();
 	const arena = arena_state.allocator();
@@ -310,7 +339,7 @@ fn searchCore(allocator: Allocator, source: anytype, frames: usize, classes: usi
 				var extended = beam;
 				extended.labels = labels;
 				if (lm) |model| extended.lm = beam.lm + @log(model.probability(beam.labels.items, class));
-				if (lexicon) |words| if (!words.letter[class]) {
+				if (lexicon) |words| if (!words.isLetter(class)) {
 					const word = words.trailingWord(beam.labels.items);
 					if (word.len > 0) extended.words = beam.words + words.wordScore(word, options);
 				};

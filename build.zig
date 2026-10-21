@@ -142,6 +142,7 @@ pub fn build(b: *std.Build) void {
 	const lm_tool_mod = b.createModule(.{ .root_source_file = b.path("tools/lm.zig"), .target = target, .optimize = optimize });
 	const wordfix_mod = synth.module("tools/wordfix.zig", &.{.{ .name = "lm", .module = lm_tool_mod }});
 	const lattice_mod = synth.module("tools/lattice.zig", &.{.{ .name = "lm", .module = lm_tool_mod }});
+	const lm_file_mod = b.createModule(.{ .root_source_file = b.path("tools/lm_file.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "lm", .module = lm_tool_mod }} });
 	const lm_eval = b.addExecutable(.{
 		.name = "ocrz-lm-eval",
 		.root_module = synth.module("tools/lm_eval.zig", &.{
@@ -150,6 +151,7 @@ pub fn build(b: *std.Build) void {
 			.{ .name = "lm", .module = lm_tool_mod },
 			.{ .name = "wordfix", .module = wordfix_mod },
 			.{ .name = "lattice", .module = lattice_mod },
+			.{ .name = "lm_file", .module = lm_file_mod },
 		}),
 	});
 	tools_step.dependOn(&b.addInstallArtifact(lm_eval, .{}).step);
@@ -217,7 +219,7 @@ pub fn build(b: *std.Build) void {
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = lm_mod })).step);
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = prior_mod })).step);
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = overrides_mod })).step);
-	for ([_]*std.Build.Module{ render_mod, degrade_mod, policy_mod, text_mod, sample_mod, split_mod, train.root_module, lm_eval.root_module, wordfix_mod, lattice_mod }) |m| {
+	for ([_]*std.Build.Module{ render_mod, degrade_mod, policy_mod, text_mod, sample_mod, split_mod, train.root_module, lm_eval.root_module, wordfix_mod, lattice_mod, lm_file_mod }) |m| {
 		test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m })).step);
 	}
 }
