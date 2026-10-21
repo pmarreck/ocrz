@@ -185,3 +185,20 @@ first version also cut large headings at their sparse ascender rows; requiring
 dense rows on both sides of a cut removed most of those losses. Against the
 version before valley cuts, 30 pages gain more than five valid words and 3 lose
 more than five (at most 10).
+
+## Architecture 3 (wider temporal context) versus 1, from scratch (2026-10-21)
+
+Architecture 3 adds a third 256-channel 1x5 temporal convolution (1.34 M
+parameters instead of 1.01 M), widening each frame's context from about 40 to
+about 56 input columns. Both trained from random initialization with the same
+seed, recipe and fonts for 4,500 GPU steps.
+
+| | held-out synthetic | validation best path | validation prior 1.0 | lines/s |
+|---|---|---|---|---|
+| architecture 1 | 4.72% | 6.89% | 6.32% | about 3,000 |
+| architecture 3 | 4.22% | 6.97% | 6.51% | about 2,700 |
+
+More context fits the synthetic lines better but does not read real lines
+better, so the real-scan gap is not a context limit. Architecture 1 stays.
+Architecture 1 from scratch (6.32% at step 4,500) also beats the run1 lineage at
+the same step (v5, 7.69% best path), which carried the earlier framed training.
