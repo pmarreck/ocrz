@@ -206,6 +206,78 @@ pub fn beamSearch(allocator: Allocator, logits: []const f32, frames: usize, clas
 /// non-letter, or by the end of the line) adds Lexicon.wordScore, so a visually
 /// ambiguous letter can resolve toward a real word.
 pub fn beamSearchWords(allocator: Allocator, logits: []const f32, frames: usize, classes: usize, lm: ?*const NGram, lexicon: ?*const Lexicon, options: BeamOptions) Allocator.Error![]u32 {
+	const Dense = struct {
+		logits: []const f32,
+		classes: usize,
+		prune: f32,
+		/// Log-softmax of frame t; candidates are the non-blank classes at or
+		/// above the prune probability, in class order.
+		fn prepare(self: @This(), arena: Allocator, t: usize, log_probs: []f64, candidates: *std.ArrayList(Entry)) Allocator.Error!void {
+			const row = self.logits[t * self.classes ..][0..self.classes];
+			var max: f64 = -std.math.inf(f64);
+			for (row) |v| max = @max(max, v);
+			var sum: f64 = 0;
+			for (row) |v| sum += @exp(@as(f64, v) - max);
+			for (log_probs, row) |*lp, v| lp.* = @as(f64, v) - max - @log(sum);
+			candidates.clearRetainingCapacity();
+			for (1..self.classes) |c| {
+				if (log_probs[c] < @log(self.prune)) continue;
+				try candidates.append(arena, .{ .class = @intCast(c), .log_prob = @floatCast(log_probs[c]) });
+			}
+		}
+	};
+	return searchCore(allocator, Dense{ .logits = logits, .classes = classes, .prune = options.prune }, frames, classes, lm, lexicon, options);
+}
+
+/// One alternative in a lattice slot: a class (0 = blank) and its log score.
+pub const Entry = struct { class: u32, log_prob: f32 };
+
+/// A pruned CTC lattice: time-ordered slots, each a set of alternative classes
+/// (ascending class order, at most one entry per class). Slot i holds
+/// entries[ends[i-1]..ends[i]]. A path picks one entry per slot and collapses
+/// like CTC (repeats merge, blanks vanish), so readings of different lengths
+/// ("m" or "rn") share slots. One slot may stand for several frames of a single
+/// certain class.
+pub const Slots = struct {
+	entries: []const Entry,
+	ends: []const u32,
+
+	pub fn count(self: Slots) usize {
+		return self.ends.len;
+	}
+
+	pub fn slot(self: Slots, i: usize) []const Entry {
+		const start = if (i == 0) 0 else self.ends[i - 1];
+		return self.entries[start..self.ends[i]];
+	}
+};
+
+/// beamSearchWords over a lattice instead of dense logits: the same prefix beam
+/// search with LM and word scores, where a class absent from a slot has log
+/// probability -inf there. No further pruning is applied (the lattice is the prune).
+pub fn beamSearchLattice(allocator: Allocator, slots: Slots, classes: usize, lm: ?*const NGram, lexicon: ?*const Lexicon, options: BeamOptions) Allocator.Error![]u32 {
+	const Sparse = struct {
+		slots: Slots,
+		/// Resets the previous slot's classes to -inf, then writes this slot's.
+		fn prepare(self: @This(), arena: Allocator, t: usize, log_probs: []f64, candidates: *std.ArrayList(Entry)) Allocator.Error!void {
+			if (t == 0) {
+				@memset(log_probs, -std.math.inf(f64));
+			} else for (self.slots.slot(t - 1)) |e| {
+				log_probs[e.class] = -std.math.inf(f64);
+			}
+			candidates.clearRetainingCapacity();
+			for (self.slots.slot(t)) |e| {
+				log_probs[e.class] = e.log_prob;
+				if (e.class != 0) try candidates.append(arena, e);
+			}
+		}
+	};
+	return searchCore(allocator, Sparse{ .slots = slots }, slots.count(), classes, lm, lexicon, options);
+}
+
+/// CTC prefix beam search shared by the dense and lattice decoders: `source`
+/// supplies each step's log probabilities and its candidate extensions.
+fn searchCore(allocator: Allocator, source: anytype, frames: usize, classes: usize, lm: ?*const NGram, lexicon: ?*const Lexicon, options: BeamOptions) Allocator.Error![]u32 {
 	var arena_state = std.heap.ArenaAllocator.init(allocator);
 	defer arena_state.deinit();
 	const arena = arena_state.allocator();
@@ -213,13 +285,9 @@ pub fn beamSearchWords(allocator: Allocator, logits: []const f32, frames: usize,
 	var beams: std.ArrayList(Beam) = .empty;
 	try beams.append(arena, .{ .labels = .empty, .blank = 0, .label = neg_inf, .lm = 0 });
 	const log_probs = try arena.alloc(f64, classes);
+	var candidates: std.ArrayList(Entry) = .empty;
 	for (0..frames) |t| {
-		const row = logits[t * classes ..][0..classes];
-		var max: f64 = -std.math.inf(f64);
-		for (row) |v| max = @max(max, v);
-		var sum: f64 = 0;
-		for (row) |v| sum += @exp(@as(f64, v) - max);
-		for (log_probs, row) |*lp, v| lp.* = @as(f64, v) - max - @log(sum);
+		try source.prepare(arena, t, log_probs, &candidates);
 
 		var next: std.AutoHashMapUnmanaged(u64, Beam) = .empty;
 		for (beams.items) |beam| {
@@ -231,9 +299,8 @@ pub fn beamSearchWords(allocator: Allocator, logits: []const f32, frames: usize,
 				try merge(arena, &next, beam, beam.labels.items, neg_inf, beam.label + log_probs[last]);
 			}
 			// Extend with a new label.
-			for (1..classes) |c| {
-				if (log_probs[c] < @log(options.prune)) continue;
-				const class: u32 = @intCast(c);
+			for (candidates.items) |candidate| {
+				const class = candidate.class;
 				var labels = try std.ArrayList(u32).initCapacity(arena, beam.labels.items.len + 1);
 				labels.appendSliceAssumeCapacity(beam.labels.items);
 				labels.appendAssumeCapacity(class);
@@ -247,7 +314,7 @@ pub fn beamSearchWords(allocator: Allocator, logits: []const f32, frames: usize,
 					const word = words.trailingWord(beam.labels.items);
 					if (word.len > 0) extended.words = beam.words + words.wordScore(word, options);
 				};
-				try merge(arena, &next, extended, labels.items, neg_inf, from + log_probs[c]);
+				try merge(arena, &next, extended, labels.items, neg_inf, from + log_probs[class]);
 			}
 		}
 		beams.clearRetainingCapacity();
@@ -398,6 +465,58 @@ test "known words break visual ties, ignoring case, also at the end of a line" {
 		defer testing.allocator.free(guided);
 		try testing.expectEqual(@as(u32, 2), guided[1]);
 	}
+}
+
+/// Random logits with a few confident frames, like a recognizer's output.
+fn randomLogits(random: std.Random, out: []f32, classes: usize) void {
+	for (out, 0..) |*v, k| {
+		v.* = random.floatNorm(f32) * 2;
+		if (k % classes == random.uintLessThan(usize, classes)) v.* += 6;
+	}
+}
+
+test "a lattice of every class at every frame decodes exactly like the logits" {
+	const classes = 6;
+	const frames = 12;
+	var lm = NGram.init(3, classes);
+	defer lm.deinit(testing.allocator);
+	try lm.train(testing.allocator, &.{ 1, 2, 3, 4, 1, 2, 5, 4, 3, 2, 1 });
+	const letter = [_]bool{ false, true, true, true, false, true };
+	const fold = [_]u32{ 0, 1, 2, 3, 4, 5 };
+	var lexicon = Lexicon.init(&letter, &fold);
+	defer lexicon.deinit(testing.allocator);
+	try lexicon.addText(testing.allocator, &.{ 1, 2, 3, 4, 2, 5, 1 });
+	var prng = std.Random.DefaultPrng.init(7);
+	var logits: [frames * classes]f32 = undefined;
+	var entries: [frames * classes]Entry = undefined;
+	var ends: [frames]u32 = undefined;
+	for (0..50) |_| {
+		randomLogits(prng.random(), &logits, classes);
+		for (0..frames) |t| {
+			const row = logits[t * classes ..][0..classes];
+			var max: f64 = -std.math.inf(f64);
+			for (row) |v| max = @max(max, v);
+			var sum: f64 = 0;
+			for (row) |v| sum += @exp(@as(f64, v) - max);
+			for (row, 0..) |v, c| entries[t * classes + c] = .{ .class = @intCast(c), .log_prob = @floatCast(@as(f64, v) - max - @log(sum)) };
+			ends[t] = @intCast((t + 1) * classes);
+		}
+		const options: BeamOptions = .{ .width = 4, .lm_weight = 0.5, .insertion_bonus = 0.25, .word_bonus = 0.2, .unknown_penalty = 0.1, .min_word_length = 2, .prune = 0 };
+		const dense = try beamSearchWords(testing.allocator, &logits, frames, classes, &lm, &lexicon, options);
+		defer testing.allocator.free(dense);
+		const sparse = try beamSearchLattice(testing.allocator, .{ .entries = &entries, .ends = &ends }, classes, &lm, &lexicon, options);
+		defer testing.allocator.free(sparse);
+		try testing.expectEqualSlices(u32, dense, sparse);
+	}
+}
+
+test "classes missing from a lattice slot cannot be read there" {
+	// Two slots: "a" or blank, then "b" only. Dense logits would allow others.
+	const entries = [_]Entry{ .{ .class = 0, .log_prob = @log(0.4) }, .{ .class = 1, .log_prob = @log(0.6) }, .{ .class = 2, .log_prob = 0 } };
+	const ends = [_]u32{ 2, 3 };
+	const labels = try beamSearchLattice(testing.allocator, .{ .entries = &entries, .ends = &ends }, 4, null, null, .{ .lm_weight = 0 });
+	defer testing.allocator.free(labels);
+	try testing.expectEqualSlices(u32, &.{ 1, 2 }, labels);
 }
 
 test "word scores count letters: known words earn, unknown ones cost, short ones are ignored" {
