@@ -7,9 +7,20 @@ small OCR engine for CPUs and WebAssembly: the highest accuracy for a given
 model size and CPU time. It trains its own recognition model, with training and
 inference both in Zig.
 
-**Status: early development.** No recognition yet. What exists today is the
-project skeleton and the accuracy metrics used to measure ocrz against
-Tesseract.
+**Status: early development.** ocrz reads text lines and whole pages, but it
+is not yet as accurate as Tesseract on real scans. Trained models are not yet
+published.
+
+What works today:
+
+- A line recognizer (about 1M parameters, 4 MB) trained in Zig on synthetic
+  lines rendered from public-domain books and open fonts, then degraded to look
+  like real scans: aged paper, coffee stains, water damage, show-through,
+  book-spine curl, skew, blur, noise and low resolution.
+- Page reading: Otsu binarization and recursive XY-cut layout analysis find
+  columns and lines in reading order.
+- The same recognition code runs natively and in the WebAssembly module, and
+  a test requires both to produce identical text.
 
 ## Design
 
@@ -27,6 +38,33 @@ words). Corpus error rates sum the edits and the reference lengths across
 pages instead of averaging per-page ratios. Claims about beating other engines
 will come from a differential harness run on fixed evaluation sets whose ground
 truth is independent of ocrz.
+
+## Using it
+
+```bash
+ocrz read-line --model MODEL.ocrz line.pgm   # one text line
+ocrz read-page --model MODEL.ocrz page.pgm   # every line on a page
+ocrz score truth.txt output.txt              # character and word error rates
+```
+
+Images are binary PGM or PPM; `-` reads from stdin. The C API in
+`include/ocrz.h` offers the same operations (`ocrz_model_load`,
+`ocrz_read_line`, `ocrz_read_page`).
+
+## Training
+
+```bash
+tools/fetch-text-corpus                              # public-domain books
+nix build .#training-fonts                           # pinned open fonts
+zig build tools
+zig-out/bin/ocrz-train --fonts $(nix build .#training-fonts --print-out-paths) \
+  --corpus corpus/cache/gutenberg --out model.ocrz --threads 64
+```
+
+Fonts and books are split into training and held-out sets by a hash of the
+file name, so evaluation uses fonts and texts the model never saw.
+`tools/compare-tesseract` runs ocrz and Tesseract 5.5.3 (default and
+`tessdata_best` models) on the same images and reports error rates and time.
 
 ## Building and testing
 
