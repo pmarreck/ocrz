@@ -10,7 +10,7 @@
 - [ ] BDFN decision: ship a character language model (12.3% -> 7.8% test CER) as an optional per-language data file? (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Corrected Tesseract on BnL test (eng+deu+fra): best 4.89%, default 6.29% CER (done 2026-10-21 04:22 EDT)
 - [x] Run 3 stopped at step 5000 (val 19.4%: the framed lineage) instead of continuing (done 2026-10-21 03:56 EDT)
-- [ ] GPU kernel speed: GEMMs are 67% of kernel time (64-row tiles waste half on 32-channel layers); try 32x128 tiles or implicit-GEMM conv (profile with --gpu-profile true)
+- [ ] GPU kernel speed: GEMMs are 67% of kernel time but the small-K ones are memory-bound, so smaller tiles will not help; try fused implicit-GEMM convolution (profile with --gpu-profile true)
 - [ ] Benchmark gates via the performance-profiling contract (./bm) for CTC, GEMM and trainer throughput
 - [ ] Speed: GEMM efficiency on small-K convolutions (CPU)
 - [x] Layout: headings spanning columns, including ones set close above them; speed measured fine (219 ms per 9-Mpixel page) (done 2026-10-21 03:10 EDT)
