@@ -1,6 +1,8 @@
 # PLAN
 
-- [ ] BDFN decision: train on BnL antiqua (CC0) and move headline real benchmark to NOD Old Books, or keep BnL test-only
+- [x] Repo made private (BDFN, 2026-10-21 09:07 EDT) (done 2026-10-21 09:10 EDT)
+- [ ] BDFN decision: replace the MIT license with all rights reserved?
+- [ ] Train on real lines (BDFN: train on anything licensed for it): BnL antiqua+fraktur except the validation and test residues, then GT4HistOCR; trainer needs a real-line source mixed with synthetic
 - [x] Architecture 2 vs 1: no accuracy or doubled-letter difference, 1.5x slower training; architecture 1 stays (done 2026-10-21 06:50 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Architecture 3 (third temporal layer) vs 1 from scratch: better on synthetic, not on real lines; architecture 1 stays (done 2026-10-21 07:50 EDT)
 - [ ] Run 5: architecture 1 from scratch to step 16500 (unframed recipe, Fraktur fonts), compare with run4-final on validation
@@ -10,7 +12,6 @@
 - [x] Ablation v6, full recipe framed: 16.8% vs 7.7% unframed, framing stays off (done 2026-10-21 06:59 EDT)
 - [ ] BDFN decision: ship a character language model (12.3% -> 7.8% test CER) as an optional per-language data file? (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Corrected Tesseract on BnL test (eng+deu+fra): best 4.89%, default 6.29% CER (done 2026-10-21 04:22 EDT)
-- [x] Run 3 stopped at step 5000 (val 19.4%: the framed lineage) instead of continuing (done 2026-10-21 03:56 EDT)
 - [ ] GPU kernel speed: GEMMs are 67% of kernel time but the small-K ones are memory-bound, so smaller tiles will not help; try fused implicit-GEMM convolution (profile with --gpu-profile true)
 - [ ] Benchmark gates via the performance-profiling contract (./bm) for CTC, GEMM and trainer throughput
 - [ ] Speed: GEMM efficiency on small-K convolutions (CPU)
