@@ -3,18 +3,16 @@
 - [ ] BDFN decision: train on BnL antiqua (CC0) and move headline real benchmark to NOD Old Books, or keep BnL test-only
 - [ ] Train v2 warm-started from v1 and compare doubled-character loss (18% of pairs at v1 step 1000)
 - [x] Simulate 1-bit (bilevel) scans in training; `--set` sample-option overrides for ablations (done 2026-10-21 02:42 EDT, 7b0c115)
-- [ ] Find why run2 reads real scans worse than run1 (val 19.9% vs 17.5%): five GPU ablations queued for 04:45 (results: corpus/cache/models/ablations/results.txt)
+- [x] Found why run2 read real scans worse: training-time framing (val 19.0% framed vs 8.8% unframed); framing now off (done 2026-10-21 04:31 EDT, 08f1b63) (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Run 4: unframed recipe to step 16500 on the GPU with Fraktur fonts, prior-corrected, then one test-set measurement with and without the LM
 - [x] Label-prior correction tool; first model 15.6% -> 12.3% test CER (done 2026-10-21 03:30 EDT, c3cb524) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Fix scoring of a final newline (inflated all reported CERs by about 2.4 points) (done 2026-10-21 03:38 EDT, fb87ccb)
 - [ ] BDFN decision: ship a character language model (12.3% -> 7.8% test CER) as an optional per-language data file? (context: docs/plan_context/real-scan-accuracy.md)
-- [ ] Corrected Tesseract CER on the BnL test set (running)
-- [x] GPU training: `ocrz-train --device gpu`, packed micro-batches, split-K weight gradients, pipelined rendering; ~1,300 lines/s at 16 threads vs ~600 CPU at 64 (done 2026-10-21 02:17 EDT, 18e6bef)
-- [ ] At 04:45 EDT: stop paused CPU run 3, resume it from run3.ocrz with --device gpu at idle priority
-- [x] CTC on the GPU: 2,300 lines/s with 16 render threads (done 2026-10-21 02:24 EDT, 74480d8)
+- [x] Corrected Tesseract on BnL test (eng+deu+fra): best 4.89%, default 6.29% CER (done 2026-10-21 04:22 EDT)
+- [x] Run 3 stopped at step 5000 (val 19.4%: the framed lineage) instead of continuing (done 2026-10-21 03:56 EDT)
 - [ ] GPU kernel speed: GEMMs are 67% of kernel time (64-row tiles waste half on 32-channel layers); try 32x128 tiles or implicit-GEMM conv (profile with --gpu-profile true)
 - [ ] Benchmark gates via the performance-profiling contract (./bm) for CTC, GEMM and trainer throughput
 - [ ] Speed: GEMM efficiency on small-K convolutions (CPU)
-- [x] Layout: deskew (private page 16.3% -> 14.4% CER) and Sauvola binarization (done 2026-10-21 02:33 EDT, d19ae18)
 - [x] Layout: headings spanning columns, including ones set close above them; speed measured fine (219 ms per 9-Mpixel page) (done 2026-10-21 03:10 EDT)
 - [x] Non-text bands (halftones, photos, solid blocks) are not read as text (done 2026-10-21 02:49 EDT, 43ba3ab)
 - [x] Layout: erase rules, bars and picture-sized components before XY-cut (done 2026-10-21 04:15 EDT, db1811b)

@@ -24,3 +24,6 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [PLAN] Email BDFN #2: BnL real-scan results (ocrz 17.9% vs Tesseract best 7.3% CER), Mac disk nearly full (2026-10-21 01:29 EDT)
 - [x] [PLAN] GPU spike: Zig kernel -> PTX -> CUDA driver API runs correctly on the 3080 Ti; docs/gpu.md (2026-10-21 01:15 EDT)
 - [x] [PLAN] CTC on rescaled probabilities: 5.5 -> 2.4 ms per 300-frame line (done 2026-10-21 02:12 EDT, 0590dab)
+- [x] [PLAN] GPU training: `ocrz-train --device gpu`, packed micro-batches, split-K weight gradients, pipelined rendering; ~1,300 lines/s at 16 threads vs ~600 CPU at 64 (done 2026-10-21 02:17 EDT, 18e6bef)
+- [x] [PLAN] CTC on the GPU: 2,300 lines/s with 16 render threads (done 2026-10-21 02:24 EDT, 74480d8)
+- [x] [PLAN] Layout: deskew (private page 16.3% -> 14.4% CER) and Sauvola binarization (done 2026-10-21 02:33 EDT, d19ae18)
