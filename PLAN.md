@@ -1,6 +1,5 @@
 # PLAN
 
-- [x] Real-scan eval: BnL antiqua 1,015 lines; Tesseract best 7.27% / default 8.67% / ocrz run1 17.91% CER (2026-10-21 01:15 EDT)
 - [x] Email BDFN #2: BnL real-scan results (ocrz 17.9% vs Tesseract best 7.3% CER), Mac disk nearly full (2026-10-21 01:29 EDT)
 - [ ] BDFN decision: train on BnL antiqua (CC0) and move headline real benchmark to NOD Old Books, or keep BnL test-only
 - [ ] Train v2 warm-started from v1 and compare doubled-character loss (18% of pairs at v1 step 1000)
@@ -15,7 +14,7 @@
 - [ ] Benchmark gates via the performance-profiling contract (./bm) for CTC, GEMM and trainer throughput
 - [ ] Speed: GEMM efficiency on small-K convolutions (CPU)
 - [x] Layout: deskew (private page 16.3% -> 14.4% CER) and Sauvola binarization (done 2026-10-21 02:33 EDT, d19ae18)
-- [ ] Layout: headings spanning columns (speed measured fine: 219 ms per 9-Mpixel page, 165 ms of it Sauvola)
+- [x] Layout: headings spanning columns, including ones set close above them; speed measured fine (219 ms per 9-Mpixel page) (done 2026-10-21 03:10 EDT)
 - [x] Non-text bands (halftones, photos, solid blocks) are not read as text (done 2026-10-21 02:49 EDT, 43ba3ab)
 - [ ] Non-text: line art and pictures whose bands pass the height/density rules
 - [ ] Page dewarping (book-spine curvature) as OCR preprocessing; saving corrected images is out of scope
