@@ -35,6 +35,9 @@ pub const Options = struct {
 	/// and bottom margins (descenders above, ascenders below), as tight crops of
 	/// real pages capture them.
 	neighbor_lines: f32 = 0.4,
+	/// Frame lines with paper margins as inference does (recognize.frameLine);
+	/// off only for ablations.
+	frame: bool = true,
 };
 
 pub const Sample = struct {
@@ -187,9 +190,9 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 		}
 		const final_line = cropped orelse line;
 		// Frame exactly as inference does, so training and recognition see one pipeline.
-		const framed = try ocrz.recognize.frameLine(allocator, final_line);
-		defer framed.deinit(allocator);
-		const normalized = try ocrz.image.resizeToHeight(allocator, framed, ocrz.recognize.line_height);
+		const framed = if (options.frame) try ocrz.recognize.frameLine(allocator, final_line) else null;
+		defer if (framed) |fr| fr.deinit(allocator);
+		const normalized = try ocrz.image.resizeToHeight(allocator, framed orelse final_line, ocrz.recognize.line_height);
 		defer normalized.deinit(allocator);
 		if (normalized.width > options.max_width) continue;
 		if (ctcFrames(normalized.width) < requiredFrames(labels)) continue;
@@ -309,4 +312,35 @@ test "neighbor-line fragments put ink in the margins without changing the label"
 		if (edge_ink) with_margin_ink += 1;
 	}
 	try testing.expect(with_margin_ink >= 15);
+}
+
+test "framing can be switched off: framed lines keep paper above and below the text" {
+	var fonts: [1]render.Font = undefined;
+	const source = try testSource(&fonts);
+	const h = ocrz.recognize.line_height;
+	const edge_rows = 4;
+	var bare_edge_ink: usize = 0;
+	for (0..10) |seed| {
+		var a = Random.DefaultPrng.init(seed);
+		var b = Random.DefaultPrng.init(seed);
+		const plain: Options = .{ .tight_crop = 1, .neighbor_lines = 0, .profile = policy.Profile.none };
+		var unframed = plain;
+		unframed.frame = false;
+		const framed = try make(testing.allocator, a.random(), source, plain);
+		defer framed.deinit(testing.allocator);
+		const bare = try make(testing.allocator, b.random(), source, unframed);
+		defer bare.deinit(testing.allocator);
+		try testing.expectEqualStrings(framed.text, bare.text);
+		// Framing pads 20% of the line height above and below (about 5 rows at
+		// the model height), so its edge rows hold no ink.
+		const top = framed.pixels[0 .. edge_rows * framed.width];
+		const bottom = framed.pixels[(h - edge_rows) * framed.width ..];
+		try testing.expect(std.mem.max(f32, top) < 0.05 and std.mem.max(f32, bottom) < 0.05);
+		const bare_top = bare.pixels[0 .. edge_rows * bare.width];
+		const bare_bottom = bare.pixels[(h - edge_rows) * bare.width ..];
+		if (@max(std.mem.max(f32, bare_top), std.mem.max(f32, bare_bottom)) > 0.5) bare_edge_ink += 1;
+	}
+	// Unframed tight crops put descenders (or ascenders) in the edge rows of
+	// many lines; 4 of these 10 seeds do with the test font.
+	try testing.expect(bare_edge_ink >= 3);
 }
