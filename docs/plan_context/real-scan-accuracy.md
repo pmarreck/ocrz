@@ -140,3 +140,25 @@ blank, but doubled-letter counts in the prior-corrected outputs are the same for
 both (reference / a1 / a2: ss 168/152/151, tt 69/64/64, ff 49/41/41, ll
 155/168/165, nn 85/79/80, mm 72/69/64). The losses on doubles are not a frame-rate
 limit. Architecture 1 stays the default: it trains 1.5x faster and reads faster.
+
+## Private-scan valid-word comparison (tools/adjudicate-scans)
+
+Ten scanned book pages from BDFN's own library (evaluation only; never trained
+on, never committed). Each engine's output is scored by the share of its words
+found in a lexicon built from the Gutenberg corpus, with Tesseract `eng` and the
+scan's existing text layer as references. All rows use run4-final.
+
+| Layout version | ocrz | Tesseract | text layer |
+|---|---|---|---|
+| before the line-height fix | 88.6% of 2,303 words | 90.4% of 3,306 | 88.6% of 3,389 |
+| line height from strips, components relative to it | 90.0% of 3,308 | 90.4% of 3,306 | 88.6% of 3,389 |
+
+Two pages lost nearly all their text before: a narrow column beside full-height
+engravings (9 words read; now 255), and a dense reference sheet (322; now 1,136
+at Tesseract's valid-word rate). The page-wide line-height estimate (median
+height of ink-row runs) was 177 px on the first page, whose lines are about 30
+px: the engravings fill every row and merge the column's lines into one run.
+Their hatching, thousands of tiny strokes, also set the median component height
+that large-component erasure used as a character size, so text could be erased
+as "large". Now line height is the median of row runs within 16 vertical strips,
+and components are erased when taller than 4 lines or wider than 18 lines.

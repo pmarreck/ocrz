@@ -155,12 +155,11 @@ fn removeRules(allocator: Allocator, ink: []bool, width: u32, height: u32) Alloc
 	}
 }
 
-/// Components this many times taller than the median component (a character),
-/// or this many times wider, are pictures, frames or connected line art.
-const max_component_height_multiple = 5;
-const max_component_width_multiple = 25;
-/// Components shorter than this are specks and do not set the median.
-const min_character_height = 3;
+/// Components this many times taller than a text line, or this many times
+/// wider, are pictures, frames or connected line art. (The median component is
+/// no measure of a character: an engraving's hatching is thousands of strokes.)
+const max_component_line_multiple = 4;
+const max_component_width_line_multiple = 18;
 
 fn findRoot(parent: []u32, label: u32) u32 {
 	var root = label;
@@ -175,10 +174,10 @@ fn findRoot(parent: []u32, label: u32) u32 {
 }
 
 /// Erases ink components (8-connected, two-pass union-find labeling) far
-/// larger than a character: picture frames, engravings whose hatching
-/// connects, large solid shapes. Their extent otherwise sets the line-height
-/// estimate and hides the gutters between pictures and text.
-fn removeLargeComponents(allocator: Allocator, ink: []bool, width: u32, height: u32) Allocator.Error!void {
+/// larger than a text line: picture frames, engravings whose hatching
+/// connects, large solid shapes, which otherwise hide the gutters between
+/// pictures and text.
+fn removeLargeComponents(allocator: Allocator, ink: []bool, width: u32, height: u32, line_height: u32) Allocator.Error!void {
 	const labels = try allocator.alloc(u32, ink.len);
 	defer allocator.free(labels);
 	var parent: std.ArrayList(u32) = .empty;
@@ -231,20 +230,10 @@ fn removeLargeComponents(allocator: Allocator, ink: []bool, width: u32, height: 
 		b.x1 = @max(b.x1, x + 1);
 		b.y1 = @max(b.y1, y + 1);
 	}
-	var heights: std.ArrayList(u32) = .empty;
-	defer heights.deinit(allocator);
-	for (bounds[1..], 1..) |b, l| {
-		if (parent.items[l] != l or b.y1 == 0) continue;
-		const hgt = b.y1 - b.y0;
-		if (hgt >= min_character_height) try heights.append(allocator, hgt);
-	}
-	if (heights.items.len == 0) return;
-	std.mem.sort(u32, heights.items, {}, std.sort.asc(u32));
-	const character = heights.items[heights.items.len / 2];
 	for (ink, labels) |*i, l| {
 		if (l == 0) continue;
 		const b = bounds[l];
-		if (b.y1 - b.y0 > max_component_height_multiple * character or b.x1 - b.x0 > max_component_width_multiple * character) i.* = false;
+		if (b.y1 - b.y0 > max_component_line_multiple * line_height or b.x1 - b.x0 > max_component_width_line_multiple * line_height) i.* = false;
 	}
 }
 
@@ -320,7 +309,8 @@ const Analyzer = struct {
 	/// the region's line bands.
 	fn cut(self: *Analyzer, region: Region) Allocator.Error!void {
 		const r = self.trim(region) orelse return;
-		const column_gap = self.line_height * 3 / 2;
+		// A gutter of one line height is still about three word spaces.
+		const column_gap = self.line_height;
 		const block_gap = self.line_height * 3 / 2;
 		const v = self.widestGap(r, true);
 		const h = self.widestGap(r, false);
@@ -399,16 +389,28 @@ const Analyzer = struct {
 	}
 };
 
-/// Median height of the page's text-row runs, an estimate of the line height.
+const line_height_strips = 16;
+const min_strip_width = 64;
+
+/// Median height of text-row runs, an estimate of the line height. Runs are
+/// measured in vertical strips: across the whole page, a picture beside a
+/// column fills every row and merges the column's lines into one run, while
+/// within strips the picture adds a few long runs and the text many short ones.
 fn estimateLineHeight(allocator: Allocator, analyzer: *const Analyzer, page: Region) Allocator.Error!u32 {
 	var runs: std.ArrayList(u32) = .empty;
 	defer runs.deinit(allocator);
-	var y = page.y0;
-	while (y < page.y1) {
-		while (y < page.y1 and analyzer.rowCount(page, y) < Analyzer.minCount(page.x1 - page.x0)) y += 1;
-		const start = y;
-		while (y < page.y1 and analyzer.rowCount(page, y) >= Analyzer.minCount(page.x1 - page.x0)) y += 1;
-		if (y - start >= 3) try runs.append(allocator, y - start);
+	const strip_width = @max(min_strip_width, (page.x1 - page.x0) / line_height_strips);
+	var x0 = page.x0;
+	while (x0 < page.x1) : (x0 += strip_width) {
+		const strip: Region = .{ .x0 = x0, .y0 = page.y0, .x1 = @min(x0 + strip_width, page.x1), .y1 = page.y1 };
+		const min_count = Analyzer.minCount(strip.x1 - strip.x0);
+		var y = strip.y0;
+		while (y < strip.y1) {
+			while (y < strip.y1 and analyzer.rowCount(strip, y) < min_count) y += 1;
+			const start = y;
+			while (y < strip.y1 and analyzer.rowCount(strip, y) >= min_count) y += 1;
+			if (y - start >= 3) try runs.append(allocator, y - start);
+		}
 	}
 	if (runs.items.len == 0) return 0;
 	std.mem.sort(u32, runs.items, {}, std.sort.asc(u32));
@@ -423,10 +425,13 @@ pub fn findLines(allocator: Allocator, page: Gray) Allocator.Error![]Box {
 	const ink = try inkMask(allocator, page);
 	defer allocator.free(ink);
 	try removeRules(allocator, ink, page.width, page.height);
-	try removeLargeComponents(allocator, ink, page.width, page.height);
 	var analyzer: Analyzer = .{ .allocator = allocator, .width = page.width, .ink = ink, .line_height = 0 };
 	errdefer analyzer.lines.deinit(allocator);
 	const whole: Region = .{ .x0 = 0, .y0 = 0, .x1 = page.width, .y1 = page.height };
+	// Erase what is far larger than a line, then measure lines again without it.
+	const first_estimate = try estimateLineHeight(allocator, &analyzer, whole);
+	if (first_estimate == 0) return allocator.alloc(Box, 0);
+	try removeLargeComponents(allocator, ink, page.width, page.height, first_estimate);
 	analyzer.line_height = try estimateLineHeight(allocator, &analyzer, whole);
 	if (analyzer.line_height == 0) return allocator.alloc(Box, 0);
 	try analyzer.cut(whole);
@@ -655,6 +660,30 @@ test "a framed engraving beside a text column does not swallow the column" {
 	for (lines[text.len..]) |l| try testing.expect(l.width <= 20 and l.height <= 20);
 }
 
+
+test "an engraving of fine disconnected strokes beside a text column does not hide the column" {
+	// Real engravings are mostly separate short hatching strokes, not one
+	// component, so they survive component erasure. Spanning most rows of the
+	// page, they must not stand in for the line height.
+	const page = try blankPage(testing.allocator, 1200, 700);
+	defer page.deinit(testing.allocator);
+	var text: [16]Box = undefined;
+	for (&text, 0..) |*b, i| {
+		b.* = .{ .x = 20, .y = @intCast(40 + 36 * i), .width = @intCast(200 + (i % 3) * 10), .height = 22 };
+		drawLine(page, b.*);
+	}
+	for (20..680) |y| for (300..1180) |x| {
+		// Strokes in 4x4 cells with 2 px gaps, staggered by column so every row
+		// holds ink while no stroke joins its neighbors.
+		const cell_x = x % 6;
+		const cell_y = (y + 3 * (x / 6)) % 6;
+		if (cell_x < 4 and cell_y < 4 and (cell_x + cell_y) % 3 == 0) page.pixels[y * page.width + x] = 25;
+	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expect(lines.len >= text.len);
+	for (text, lines[0..text.len]) |t, l| try expectNear(t, l, 6);
+}
 test "a dashed column rule does not merge the columns" {
 	const page = try blankPage(testing.allocator, 700, 300);
 	defer page.deinit(testing.allocator);

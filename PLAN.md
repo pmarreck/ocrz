@@ -14,11 +14,10 @@
 - [ ] GPU kernel speed: GEMMs are 67% of kernel time but the small-K ones are memory-bound, so smaller tiles will not help; try fused implicit-GEMM convolution (profile with --gpu-profile true)
 - [ ] Benchmark gates via the performance-profiling contract (./bm) for CTC, GEMM and trainer throughput
 - [ ] Speed: GEMM efficiency on small-K convolutions (CPU)
-- [x] Layout: headings spanning columns, including ones set close above them; speed measured fine (219 ms per 9-Mpixel page) (done 2026-10-21 03:10 EDT)
 - [x] Layout: erase rules, bars and picture-sized components before XY-cut (done 2026-10-21 04:15 EDT, db1811b)
-- [ ] Layout: columns still merge on a dense reference sheet; cause not isolated (a dashed-rule test passes)
+- [x] Layout: line height from vertical strips and component erasure relative to it; engraving page 9 -> 255 words, dense reference sheet 322 -> 1136 (done 2026-10-21 06:52 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Layout: texture-based text/picture segmentation (engraving strokes next to a text column are character-sized)
-- [ ] Adjudication on private scans (tools/adjudicate-scans): ocrz 77% vs Tesseract 90% valid words over 10 pages; grow to all local scans
+- [ ] Adjudication on private scans (tools/adjudicate-scans): ocrz 90.0% vs Tesseract 90.4% valid words over 10 pages, equal word counts; grow to all local scans
 - [ ] Page dewarping (book-spine curvature) as OCR preprocessing; saving corrected images is out of scope
 - [ ] Strip-and-re-OCR comparison on private scans; adjudicate disagreements by lexicon validity, BDFN for the rest
 - [ ] Ground-truth review page for BDFN to judge close calls
