@@ -164,6 +164,9 @@ test "read_page through the C ABI returns one line per detected text line" {
 	defer testing.allocator.free(params);
 	var prng = std.Random.DefaultPrng.init(6);
 	core.model.initParameters(f32, arch, prng.random(), params);
+	// A dominant output bias makes the model confident (it reads runs of "x"),
+	// so page reading keeps both lines.
+	params[params.len - core.charset.class_count + core.charset.classOf('x').?] += 30;
 	const bytes = try core.weights.encode(testing.allocator, .{ .architecture = 1, .classes = core.charset.class_count, .steps = 0 }, params);
 	defer testing.allocator.free(bytes);
 	var handle: ?*Model = null;

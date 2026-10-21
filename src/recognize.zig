@@ -122,10 +122,21 @@ pub fn frameLine(allocator: Allocator, line: Gray) Allocator.Error!Gray {
 const layout = @import("layout.zig");
 const deskew = @import("deskew.zig");
 
+pub const PageOptions = struct {
+	/// Lines whose lineConfidence falls below this are dropped: pictures and
+	/// ornaments that layout analysis mistook for text read as confident-looking
+	/// junk otherwise. Real BnL newspaper lines: 1st percentile 0.78.
+	min_confidence: f64 = 0.6,
+};
+
 /// Read a whole page: level its skew (deskew.zig), find its text lines in
-/// reading order (layout.findLines), read each, and join them with newlines.
-/// Returns UTF-8 (caller owns).
+/// reading order (layout.findLines), read each, and join them with newlines,
+/// dropping lines read with low confidence (PageOptions). UTF-8, caller owns.
 pub fn readPage(allocator: Allocator, architecture: []const model.Layer, params: []const f32, page: Gray) ReadError![]u8 {
+	return readPageWith(allocator, architecture, params, page, .{});
+}
+
+pub fn readPageWith(allocator: Allocator, architecture: []const model.Layer, params: []const f32, page: Gray, options: PageOptions) ReadError![]u8 {
 	if (params.len != model.parameterCount(architecture)) return error.InvalidModel;
 	const level = try deskew.deskew(allocator, page);
 	defer level.deinit(allocator);
@@ -133,18 +144,49 @@ pub fn readPage(allocator: Allocator, architecture: []const model.Layer, params:
 	defer allocator.free(boxes);
 	var out: std.ArrayList(u8) = .empty;
 	errdefer out.deinit(allocator);
-	for (boxes, 0..) |box, i| {
+	var lines: usize = 0;
+	for (boxes) |box| {
 		const line = image_mod.cropBox(allocator, level, box.x, box.y, box.width, box.height) catch |err| switch (err) {
 			error.OutOfMemory => return error.OutOfMemory,
 			error.OutOfBounds => unreachable,
 		};
 		defer line.deinit(allocator);
-		const text = try readLine(allocator, architecture, params, line);
+		const lg = try lineLogits(allocator, architecture, params, line);
+		defer allocator.free(lg.scores);
+		if (lineConfidence(lg) < options.min_confidence) continue;
+		const decoded = try ctc.greedyDecode(allocator, f32, lg.scores, lg.frames, lg.classes);
+		defer allocator.free(decoded);
+		const text = charset.decode(allocator, decoded) catch |err| switch (err) {
+			error.OutOfMemory => return error.OutOfMemory,
+			error.Unsupported => return error.InvalidModel,
+		};
 		defer allocator.free(text);
-		if (i > 0) try out.append(allocator, '\n');
+		if (lines > 0) try out.append(allocator, '\n');
 		try out.appendSlice(allocator, text);
+		lines += 1;
 	}
 	return out.toOwnedSlice(allocator);
+}
+
+/// How sure the recognizer is of a line: the mean probability of the best
+/// class over frames whose best class is not blank (0 when every frame is
+/// blank). Softmax per frame, computed from the logits.
+pub fn lineConfidence(lg: Logits) f64 {
+	var sum: f64 = 0;
+	var counted: usize = 0;
+	for (0..lg.frames) |t| {
+		const row = lg.scores[t * lg.classes ..][0..lg.classes];
+		var best: usize = 0;
+		for (row, 0..) |v, k| {
+			if (v > row[best]) best = k;
+		}
+		if (best == ctc.blank) continue;
+		var z: f64 = 0;
+		for (row) |v| z += @exp(@as(f64, v) - @as(f64, row[best]));
+		sum += 1 / z;
+		counted += 1;
+	}
+	return if (counted == 0) 0 else sum / @as(f64, @floatFromInt(counted));
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
@@ -249,7 +291,7 @@ test "readPage returns one newline-separated entry per detected line" {
 	for ([_]u32{ 20, 70, 120 }) |top| for (top..top + 28) |y| for (30..430) |x| {
 		if (x % 7 < 2) page.pixels[y * page.width + x] = 25;
 	};
-	const text = try readPage(testing.allocator, &default_architecture, params, page);
+	const text = try readPageWith(testing.allocator, &default_architecture, params, page, .{ .min_confidence = 0 });
 	defer testing.allocator.free(text);
 	try testing.expectEqual(@as(usize, 2), std.mem.count(u8, text, "\n"));
 	try testing.expect(std.unicode.utf8ValidateSlice(text));
@@ -272,7 +314,7 @@ test "readPage levels a tilted page before finding lines" {
 		const shift: usize = @intFromFloat(@round(@as(f32, @floatFromInt(dx)) * slope));
 		for (0..22) |dy| page.pixels[(100 + i * 48 + dy + shift) * page.width + 80 + dx] = 30;
 	};
-	const text = try readPage(testing.allocator, &default_architecture, params, page);
+	const text = try readPageWith(testing.allocator, &default_architecture, params, page, .{ .min_confidence = 0 });
 	defer testing.allocator.free(text);
 	try testing.expectEqual(@as(usize, 7), std.mem.count(u8, text, "\n"));
 }
@@ -280,4 +322,36 @@ test "readPage levels a tilted page before finding lines" {
 test "architecture id 2 resolves to the dense-frame recognizer" {
 	const arch = architectureFor(2) orelse return error.TestExpectedArchitecture;
 	try testing.expectEqual(model.parameterCount(&default_architecture), model.parameterCount(arch));
+}
+
+test "line confidence is the mean best-class probability over non-blank frames" {
+	const classes = 4;
+	// Frame 0 blank (ignored), frame 1 certain class 2, frame 2 uniform.
+	var scores = [_]f32{ 9, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0 };
+	const lg: Logits = .{ .scores = &scores, .frames = 3, .classes = classes };
+	// Frame 2 is a tie; the first maximal class (blank) wins, so it is ignored too.
+	try testing.expectApproxEqAbs(@as(f64, 1), lineConfidence(lg), 1e-6);
+	var uniform_letter = [_]f32{ 0, 1, 1, 1 };
+	const one: Logits = .{ .scores = &uniform_letter, .frames = 1, .classes = classes };
+	try testing.expectApproxEqAbs(std.math.e / (1 + 3 * std.math.e), lineConfidence(one), 1e-6);
+	var all_blank = [_]f32{ 5, 0, 0, 0 };
+	try testing.expectEqual(@as(f64, 0), lineConfidence(.{ .scores = &all_blank, .frames = 1, .classes = classes }));
+}
+
+test "page reading drops lines the recognizer is unsure of, unless asked not to" {
+	const params = try testParams(testing.allocator);
+	defer testing.allocator.free(params);
+	const page = try Gray.init(testing.allocator, 500, 200);
+	defer page.deinit(testing.allocator);
+	@memset(page.pixels, 235);
+	for ([_]u32{ 20, 70, 120 }) |top| for (top..top + 28) |y| for (30..430) |x| {
+		if (x % 7 < 2) page.pixels[y * page.width + x] = 25;
+	};
+	// An untrained model is unsure of everything.
+	const filtered = try readPage(testing.allocator, &default_architecture, params, page);
+	defer testing.allocator.free(filtered);
+	try testing.expectEqualStrings("", filtered);
+	const all = try readPageWith(testing.allocator, &default_architecture, params, page, .{ .min_confidence = 0 });
+	defer testing.allocator.free(all);
+	try testing.expectEqual(@as(usize, 2), std.mem.count(u8, all, "\n"));
 }
