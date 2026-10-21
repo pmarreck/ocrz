@@ -38,6 +38,16 @@ ocrz_status ocrz_character_score(const uint8_t *reference, size_t reference_leng
 ocrz_status ocrz_word_score(const uint8_t *reference, size_t reference_length,
 	const uint8_t *hypothesis, size_t hypothesis_length, ocrz_score *out);
 
+/*
+ * The same scores after folding quotation marks on both sides, for answer
+ * keys that mix quote styles: ‘ ’ ‚ ‛ ′ become ', “ ” „ ‟ ″ become ".
+ * Guillemets are kept. Same buffer contract as above.
+ */
+ocrz_status ocrz_character_score_folded(const uint8_t *reference, size_t reference_length,
+	const uint8_t *hypothesis, size_t hypothesis_length, ocrz_score *out);
+ocrz_status ocrz_word_score_folded(const uint8_t *reference, size_t reference_length,
+	const uint8_t *hypothesis, size_t hypothesis_length, ocrz_score *out);
+
 /* A loaded recognition model. Opaque; create with ocrz_model_load. */
 typedef struct ocrz_model ocrz_model;
 

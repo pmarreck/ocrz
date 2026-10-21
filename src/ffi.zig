@@ -62,6 +62,26 @@ export fn ocrz_word_score(
 	return abi.wordScore(std.heap.c_allocator, reference, reference_length, hypothesis, hypothesis_length, out);
 }
 
+export fn ocrz_character_score_folded(
+	reference: ?[*]const u8,
+	reference_length: usize,
+	hypothesis: ?[*]const u8,
+	hypothesis_length: usize,
+	out: ?*Score,
+) Status {
+	return abi.characterScoreFolded(std.heap.c_allocator, reference, reference_length, hypothesis, hypothesis_length, out);
+}
+
+export fn ocrz_word_score_folded(
+	reference: ?[*]const u8,
+	reference_length: usize,
+	hypothesis: ?[*]const u8,
+	hypothesis_length: usize,
+	out: ?*Score,
+) Status {
+	return abi.wordScoreFolded(std.heap.c_allocator, reference, reference_length, hypothesis, hypothesis_length, out);
+}
+
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;
@@ -184,4 +204,16 @@ test "read_page through the C ABI returns one line per detected text line" {
 	defer ocrz_text_free(text, len);
 	try testing.expect(len > 0);
 	try testing.expectEqual(@as(usize, 1), std.mem.count(u8, text.?[0..len], "\n"));
+}
+
+test "quote-folded scores through the C ABI" {
+	var out: Score = undefined;
+	const ref = "\u{201E}Haus\u{201C} it\u{2019}s";
+	const hyp = "\"Haus\" it's";
+	try testing.expectEqual(Status.ok, ocrz_character_score_folded(ref.ptr, ref.len, hyp.ptr, hyp.len, &out));
+	try testing.expectEqual(Score{ .edits = 0, .reference_length = 11 }, out);
+	try testing.expectEqual(Status.ok, ocrz_word_score_folded(ref.ptr, ref.len, hyp.ptr, hyp.len, &out));
+	try testing.expectEqual(Score{ .edits = 0, .reference_length = 2 }, out);
+	try testing.expectEqual(Status.invalid_utf8, ocrz_character_score_folded("\xff", 1, "a", 1, &out));
+	try testing.expectEqual(Status.invalid_argument, ocrz_word_score_folded(null, 1, "a", 1, &out));
 }

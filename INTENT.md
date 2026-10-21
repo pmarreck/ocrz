@@ -97,6 +97,12 @@ capable of."
   browning and yellowing of old books and newspapers.
 - Non-text imagery (newspaper halftones, photos, line art) must be detected
   and not recognized as text.
+- Keep evidence (BDFN, 2026-10-21): to the extent it makes sense, no layer
+  discards information a later layer or a later investigation could use.
+  Output keeps what was printed (quotation-mark styles, line geometry,
+  hyphens); normalized forms are added views, never replacements. Where
+  evidence is trimmed for size, a compact summary remains and the full
+  record can be regenerated deterministically in debug mode.
 
 ## Related documents
 

@@ -87,6 +87,47 @@ pub fn wordScore(allocator: Allocator, reference: []const u8, hypothesis: []cons
 	};
 }
 
+/// Quotation-mark folding for lenient scoring against inconsistent answer
+/// keys: typographic single quotes, the apostrophe and the prime become ',
+/// double quotes (German low-9 included) and the double prime become ".
+/// Guillemets are kept, so « read as << still counts as an error.
+pub fn foldQuote(cp: u21) u21 {
+	return switch (cp) {
+		0x2018, 0x2019, 0x201A, 0x201B, 0x2032 => '\'',
+		0x201C, 0x201D, 0x201E, 0x201F, 0x2033 => '"',
+		else => cp,
+	};
+}
+
+/// UTF-8 text with every quotation mark folded by foldQuote. Never longer
+/// than the input, since each fold replaces a 3-byte mark with one byte.
+/// The caller owns the result.
+pub fn foldQuotes(allocator: Allocator, text: []const u8) Error![]u8 {
+	const view = std.unicode.Utf8View.init(text) catch return error.InvalidUtf8;
+	const out = try allocator.alloc(u8, text.len);
+	var len: usize = 0;
+	var it = view.iterator();
+	while (it.nextCodepoint()) |cp| len += std.unicode.utf8Encode(foldQuote(cp), out[len..]) catch unreachable;
+	return allocator.realloc(out, len) catch out[0..len];
+}
+
+fn withFoldedQuotes(comptime score: fn (Allocator, []const u8, []const u8) Error!Score) fn (Allocator, []const u8, []const u8) Error!Score {
+	return struct {
+		fn run(allocator: Allocator, reference: []const u8, hypothesis: []const u8) Error!Score {
+			const ref = try foldQuotes(allocator, reference);
+			defer allocator.free(ref);
+			const hyp = try foldQuotes(allocator, hypothesis);
+			defer allocator.free(hyp);
+			return score(allocator, ref, hyp);
+		}
+	}.run;
+}
+
+/// characterScore after folding quotation marks on both sides (foldQuote).
+pub const characterScoreFolded = withFoldedQuotes(characterScore);
+/// wordScore after folding quotation marks on both sides (foldQuote).
+pub const wordScoreFolded = withFoldedQuotes(wordScore);
+
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;
@@ -193,4 +234,49 @@ test "wordScore splits on whitespace runs and ignores leading/trailing space" {
 	try testing.expectEqual(Score{ .edits = 2, .reference_length = 2 }, try wordScore(testing.allocator, "hello world", ""));
 	// A merged word is one substitution plus one deletion.
 	try testing.expectEqual(Score{ .edits = 2, .reference_length = 2 }, try wordScore(testing.allocator, "hello world", "helloworld"));
+}
+
+test "foldQuote classifies every Unicode scalar: exactly the listed marks fold" {
+	// Independent listing of the fold table (docs/plan_context/layered-pipeline.md).
+	const to_single = [_]u21{ '\'', 0x2018, 0x2019, 0x201A, 0x201B, 0x2032 };
+	const to_double = [_]u21{ '"', 0x201C, 0x201D, 0x201E, 0x201F, 0x2033 };
+	var single: usize = 0;
+	var double: usize = 0;
+	var cp: u32 = 0;
+	while (cp <= 0x10FFFF) : (cp += 1) {
+		if (cp >= 0xD800 and cp <= 0xDFFF) continue;
+		const c: u21 = @intCast(cp);
+		const folded = foldQuote(c);
+		if (std.mem.indexOfScalar(u21, &to_single, c) != null) {
+			try testing.expectEqual(@as(u21, '\''), folded);
+			single += 1;
+		} else if (std.mem.indexOfScalar(u21, &to_double, c) != null) {
+			try testing.expectEqual(@as(u21, '"'), folded);
+			double += 1;
+		} else {
+			try testing.expectEqual(c, folded);
+		}
+	}
+	try testing.expectEqual(to_single.len, single);
+	try testing.expectEqual(to_double.len, double);
+}
+
+test "foldQuote keeps guillemets" {
+	for ([_]u21{ 0xAB, 0xBB, 0x2039, 0x203A }) |c| try testing.expectEqual(c, foldQuote(c));
+}
+
+test "foldQuotes rewrites text, never grows it, and keeps everything else" {
+	const folded = try foldQuotes(testing.allocator, "\u{201E}Haus\u{201C} it\u{2019}s \u{AB}oui\u{BB} a\x00b");
+	defer testing.allocator.free(folded);
+	try testing.expectEqualStrings("\"Haus\" it's \u{AB}oui\u{BB} a\x00b", folded);
+	try testing.expectError(error.InvalidUtf8, foldQuotes(testing.allocator, "\xff"));
+	const empty = try foldQuotes(testing.allocator, "");
+	defer testing.allocator.free(empty);
+	try testing.expectEqual(@as(usize, 0), empty.len);
+}
+
+test "quote-folded scores treat typographic and straight quotes as equal" {
+	try testing.expectEqual(Score{ .edits = 0, .reference_length = 6 }, try characterScoreFolded(testing.allocator, "\u{201E}Haus\u{201C}", "\"Haus\""));
+	try testing.expectEqual(Score{ .edits = 2, .reference_length = 6 }, try characterScore(testing.allocator, "\u{201E}Haus\u{201C}", "\"Haus\""));
+	try testing.expectEqual(Score{ .edits = 0, .reference_length = 1 }, try wordScoreFolded(testing.allocator, "it\u{2019}s", "it's"));
 }

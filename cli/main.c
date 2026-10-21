@@ -50,6 +50,9 @@ static const char USAGE[] =
 	"  --model FILE Recognition model (.ocrz) for read-line\n"
 	"  --json       Machine-readable output (score)\n"
 	"  --no-json    Human-readable output (default)\n"
+	"  --fold-quotes     Score typographic and straight quotation marks as\n"
+	"                    equal (score; for answer keys that mix them)\n"
+	"  --no-fold-quotes  Score quotation marks as printed (default)\n"
 	"  -h, --help   Show this help\n"
 	"  --about      Print a one-line description, version and platform\n"
 	"  --           Treat every later argument as a path\n";
@@ -156,7 +159,7 @@ static void drop_final_line_end(buffer *b) {
 	}
 }
 
-static int command_score(const char *reference_path, const char *hypothesis_path, int json) {
+static int command_score(const char *reference_path, const char *hypothesis_path, int json, int fold_quotes) {
 	if (is_stdin_path(reference_path) && is_stdin_path(hypothesis_path)) {
 		fprintf(stderr, "ocrz: score: only one of REFERENCE and HYPOTHESIS can be stdin\n");
 		return EXIT_USAGE;
@@ -169,8 +172,10 @@ static int command_score(const char *reference_path, const char *hypothesis_path
 	drop_final_line_end(&hypothesis);
 
 	ocrz_score characters, words;
-	ocrz_status status = ocrz_character_score(reference.data, reference.length, hypothesis.data, hypothesis.length, &characters);
-	if (status == OCRZ_OK) status = ocrz_word_score(reference.data, reference.length, hypothesis.data, hypothesis.length, &words);
+	ocrz_status (*character_score)(const uint8_t *, size_t, const uint8_t *, size_t, ocrz_score *) = fold_quotes ? ocrz_character_score_folded : ocrz_character_score;
+	ocrz_status (*word_score)(const uint8_t *, size_t, const uint8_t *, size_t, ocrz_score *) = fold_quotes ? ocrz_word_score_folded : ocrz_word_score;
+	ocrz_status status = character_score(reference.data, reference.length, hypothesis.data, hypothesis.length, &characters);
+	if (status == OCRZ_OK) status = word_score(reference.data, reference.length, hypothesis.data, hypothesis.length, &words);
 	if (status != OCRZ_OK) {
 		fprintf(stderr, "ocrz: score: %s\n", status_message(status));
 		goto done;
@@ -239,7 +244,7 @@ int main(int argc, char **argv) {
 		return EXIT_USAGE;
 	}
 	enum { ACTION_NONE, ACTION_HELP, ACTION_ABOUT } action = ACTION_NONE;
-	int json = 0, only_positionals = 0;
+	int json = 0, fold_quotes = 0, only_positionals = 0;
 	const char *model_path = NULL;
 	const char *positionals[3];
 	int positional_count = 0;
@@ -258,6 +263,10 @@ int main(int argc, char **argv) {
 			json = 1;
 		} else if (!only_positionals && is_flag(arg, "--no-json", "/no-json")) {
 			json = 0;
+		} else if (!only_positionals && is_flag(arg, "--fold-quotes", "/fold-quotes")) {
+			fold_quotes = 1;
+		} else if (!only_positionals && is_flag(arg, "--no-fold-quotes", "/no-fold-quotes")) {
+			fold_quotes = 0;
 		} else if (!only_positionals && is_flag(arg, "--model", "/model")) {
 			if (i + 1 >= argc) {
 				fprintf(stderr, "ocrz: --model needs a file path\n");
@@ -292,7 +301,7 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "ocrz: score needs REFERENCE and HYPOTHESIS\n");
 			return EXIT_USAGE;
 		}
-		return command_score(positionals[1], positionals[2], json);
+		return command_score(positionals[1], positionals[2], json, fold_quotes);
 	}
 	int is_line = strcmp(positionals[0], "read-line") == 0;
 	if (is_line || strcmp(positionals[0], "read-page") == 0) {

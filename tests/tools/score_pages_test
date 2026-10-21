@@ -10,11 +10,17 @@ mkdir -p "$work/gt" "$work/hyp"
 printf 'The birds were\nwhite as swans.\n' > "$work/gt/p1.txt"       # 30 chars normalized
 printf 'one two\n' > "$work/gt/p2.txt"                                # 7 chars
 printf 'The birds were white\nas swans.' > "$work/hyp/p1.txt"          # same text, other line breaks
+printf '\xe2\x80\x9cIt\xe2\x80\x99s\xe2\x80\x9d\n' > "$work/gt/p3.txt"        # 6 chars, curly quotes
+printf '"It'"'"'s"\n' > "$work/hyp/p3.txt"                                       # the same with straight quotes
 failures=0
 out="$(OCRZ_BIN="${OCRZ_BIN:-$ROOT/zig-out/bin/ocrz}" "$SCORE" --json "$work/gt" "$work/hyp" 2> "$work/err")"
 expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
-expect "pages" "$(jq -r .pages <<< "$out")" "2"
+expect "pages" "$(jq -r .pages <<< "$out")" "3"
 expect "missing pages counted" "$(jq -r .missing <<< "$out")" "1"
-expect "line breaks do not count as edits; the missing page counts in full" "$(jq -r '"\(.char_edits)/\(.reference_chars)"' <<< "$out")" "7/37"
+expect "line breaks do not count as edits; the missing page counts in full" "$(jq -r '"\(.char_edits)/\(.reference_chars)"' <<< "$out")" "10/43"
+expect "folded score: quote styles are equal" "$(jq -r '"\(.folded.char_edits)/\(.folded.reference_chars)"' <<< "$out")" "7/43"
+expect "folded rates reported" "$(jq -r '.folded | has("cer") and has("wer")' <<< "$out")" "true"
+human="$(OCRZ_BIN="${OCRZ_BIN:-$ROOT/zig-out/bin/ocrz}" "$SCORE" "$work/gt" "$work/hyp" 2> /dev/null)"
+expect "human output gives both scores" "$(grep -c 'quotes folded' <<< "$human")" "1"
 expect "missing ids reported on stderr" "$(cat "$work/err")" "no reading: p2"
 [[ $failures -eq 0 ]]

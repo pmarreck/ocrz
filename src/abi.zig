@@ -70,6 +70,29 @@ pub fn wordScore(
 	return scoreWith(core.metrics.wordScore, allocator, reference, reference_length, hypothesis, hypothesis_length, out);
 }
 
+/// characterScore and wordScore after quotation-mark folding (core.metrics.foldQuote).
+pub fn characterScoreFolded(
+	allocator: std.mem.Allocator,
+	reference: ?[*]const u8,
+	reference_length: usize,
+	hypothesis: ?[*]const u8,
+	hypothesis_length: usize,
+	out: ?*Score,
+) Status {
+	return scoreWith(core.metrics.characterScoreFolded, allocator, reference, reference_length, hypothesis, hypothesis_length, out);
+}
+
+pub fn wordScoreFolded(
+	allocator: std.mem.Allocator,
+	reference: ?[*]const u8,
+	reference_length: usize,
+	hypothesis: ?[*]const u8,
+	hypothesis_length: usize,
+	out: ?*Score,
+) Status {
+	return scoreWith(core.metrics.wordScoreFolded, allocator, reference, reference_length, hypothesis, hypothesis_length, out);
+}
+
 /// Opaque model handle behind ocrz_model.
 pub const Model = struct {
 	architecture: []const core.model.Layer,
