@@ -17,6 +17,7 @@ run "private data gate" "$ROOT/tests/repo/private_data_gate"
 run "zig unit tests (ReleaseSafe)" in_nix zig build test -Doptimize=ReleaseSafe
 run "build CLI (ReleaseSafe)" in_nix zig build -Doptimize=ReleaseSafe
 run "build CLI (Debug)" in_nix zig build -Doptimize=Debug --prefix zig-out/debug
+run "build developer tools" in_nix zig build tools -Doptimize=ReleaseSafe
 run "CLI contract" "$ROOT/tests/cli/cli_test"
 run "build WASM module" in_nix zig build wasm
 run "WASM contract" in_nix node "$ROOT/tests/wasm/wasm_test.mjs" "$ROOT/zig-out/wasm/ocrz.wasm"

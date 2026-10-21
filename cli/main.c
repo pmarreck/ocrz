@@ -41,8 +41,11 @@ static const char USAGE[] =
 	"  score REFERENCE HYPOTHESIS   Character and word error counts of HYPOTHESIS\n"
 	"                               against REFERENCE (UTF-8 text files; - or\n"
 	"                               @stdin reads one of them from stdin)\n"
+	"  read-line IMAGE              Recognize one text line in a PGM/PPM image\n"
+	"                               (- or @stdin reads it from stdin); needs --model\n"
 	"\n"
 	"Options:\n"
+	"  --model FILE Recognition model (.ocrz) for read-line\n"
 	"  --json       Machine-readable output (score)\n"
 	"  --no-json    Human-readable output (default)\n"
 	"  -h, --help   Show this help\n"
@@ -112,6 +115,8 @@ static const char *status_message(ocrz_status status) {
 	case OCRZ_ERR_INVALID_ARGUMENT: return "invalid argument";
 	case OCRZ_ERR_INVALID_UTF8: return "invalid UTF-8 in input";
 	case OCRZ_ERR_OUT_OF_MEMORY: return "out of memory";
+	case OCRZ_ERR_INVALID_MODEL: return "invalid model";
+	case OCRZ_ERR_INVALID_IMAGE: return "invalid image";
 	}
 	return "unknown error";
 }
@@ -174,6 +179,42 @@ done:
 	return exit_code;
 }
 
+static int command_read_line(const char *model_path, const char *image_path) {
+	buffer model_bytes = {0}, image_bytes = {0};
+	ocrz_model *model = NULL;
+	ocrz_image image = {0};
+	uint8_t *text = NULL;
+	size_t text_length = 0;
+	int exit_code = EXIT_RUNTIME;
+	if (read_input(model_path, &model_bytes) != 0) goto done;
+	if (read_input(image_path, &image_bytes) != 0) goto done;
+	ocrz_status status = ocrz_model_load(model_bytes.data, model_bytes.length, &model);
+	if (status != OCRZ_OK) {
+		fprintf(stderr, "ocrz: %s: %s\n", model_path, status_message(status));
+		goto done;
+	}
+	status = ocrz_image_decode_pnm(image_bytes.data, image_bytes.length, &image);
+	if (status != OCRZ_OK) {
+		fprintf(stderr, "ocrz: %s: %s\n", image_path, status_message(status));
+		goto done;
+	}
+	status = ocrz_read_line(model, image.pixels, image.width, image.height, image.width, &text, &text_length);
+	if (status != OCRZ_OK) {
+		fprintf(stderr, "ocrz: read-line: %s\n", status_message(status));
+		goto done;
+	}
+	fwrite(text, 1, text_length, stdout);
+	putchar('\n');
+	exit_code = 0;
+done:
+	ocrz_text_free(text, text_length);
+	ocrz_image_free(&image);
+	ocrz_model_free(model);
+	free(model_bytes.data);
+	free(image_bytes.data);
+	return exit_code;
+}
+
 int main(int argc, char **argv) {
 #ifdef OCRZ_DEBUG_BUILD
 	if (!getenv("MUTE_DEBUG_STATUS")) fputs("\033[33mDEBUG BUILD!\033[0m\n", stderr);
@@ -184,6 +225,7 @@ int main(int argc, char **argv) {
 	}
 	enum { ACTION_NONE, ACTION_HELP, ACTION_ABOUT } action = ACTION_NONE;
 	int json = 0, only_positionals = 0;
+	const char *model_path = NULL;
 	const char *positionals[3];
 	int positional_count = 0;
 	for (int i = 1; i < argc; i++) {
@@ -201,6 +243,12 @@ int main(int argc, char **argv) {
 			json = 1;
 		} else if (!only_positionals && is_flag(arg, "--no-json", "/no-json")) {
 			json = 0;
+		} else if (!only_positionals && is_flag(arg, "--model", "/model")) {
+			if (i + 1 >= argc) {
+				fprintf(stderr, "ocrz: --model needs a file path\n");
+				return EXIT_USAGE;
+			}
+			model_path = argv[++i];
 		} else if (is_option) {
 			fprintf(stderr, "ocrz: unknown argument: %s\n", arg);
 			return EXIT_USAGE;
@@ -230,6 +278,17 @@ int main(int argc, char **argv) {
 			return EXIT_USAGE;
 		}
 		return command_score(positionals[1], positionals[2], json);
+	}
+	if (strcmp(positionals[0], "read-line") == 0) {
+		if (positional_count != 2) {
+			fprintf(stderr, "ocrz: read-line needs one IMAGE\n");
+			return EXIT_USAGE;
+		}
+		if (!model_path) {
+			fprintf(stderr, "ocrz: read-line needs --model FILE\n");
+			return EXIT_USAGE;
+		}
+		return command_read_line(model_path, positionals[1]);
 	}
 	fprintf(stderr, "ocrz: unknown command: %s\n", positionals[0]);
 	return EXIT_USAGE;

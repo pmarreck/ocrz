@@ -103,6 +103,39 @@ expect_eq "score needs two files" 2 "$rc"
 capture "$OCRZ" score -- "$work/hyp.txt" "$work/hyp.txt"
 expect_eq "score after -- treats args as paths" 0 "$rc"
 
+# ── read-line ─────────────────────────────────────────────────────────
+RANDOM_MODEL_TOOL="${OCRZ_RANDOM_MODEL_BIN:-$ROOT/zig-out/bin/ocrz-random-model}"
+model="$work/dir with spaces/random.ocrz"
+if "$RANDOM_MODEL_TOOL" "$model" 7; then
+	printf 'P5\n12 4\n255\n' > "$work/line.pgm"
+	head -c 48 /dev/zero | tr '\0' '\377' >> "$work/line.pgm"
+
+	capture "$OCRZ" read-line --model "$model" "$work/line.pgm"
+	expect_eq "read-line exit" 0 "$rc"
+	expect_eq "read-line stderr" "" "$err"
+	if printf '%s' "$out" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then pass; else fail "read-line output is not UTF-8"; fi
+
+	capture bash -c '"$1" read-line --model "$2" - < "$3"' _ "$OCRZ" "$model" "$work/line.pgm"
+	expect_eq "read-line from stdin" 0 "$rc"
+
+	capture "$OCRZ" read-line "$work/line.pgm"
+	expect_eq "read-line without --model is a usage error" 2 "$rc"
+	expect_match "read-line names --model" '--model' "$err"
+
+	capture "$OCRZ" read-line --model "$work/hyp.txt" "$work/line.pgm"
+	expect_eq "invalid model file exit" 1 "$rc"
+	expect_match "invalid model message" 'invalid model' "$err"
+
+	capture "$OCRZ" read-line --model "$model" "$work/hyp.txt"
+	expect_eq "invalid image exit" 1 "$rc"
+	expect_match "invalid image message" 'invalid image' "$err"
+
+	capture "$OCRZ" read-line --model
+	expect_eq "--model without a value is a usage error" 2 "$rc"
+else
+	fail "could not create a random model with $RANDOM_MODEL_TOOL"
+fi
+
 OCRZ_DEBUG="${OCRZ_DEBUG_BIN:-$ROOT/zig-out/debug/bin/ocrz}"
 if [[ -x "$OCRZ_DEBUG" ]]; then
 	unset MUTE_DEBUG_STATUS

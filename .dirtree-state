@@ -40,6 +40,7 @@ annotate=[
 	tests/repo/private_data_gate = Gate: no private scans or unlisted images/PDFs tracked
 	tests/wasm/wasm_test.mjs = Node WASM contract test
 	tools/fetch-text-corpus = Fetch PD Gutenberg texts into corpus/cache with SHA-256 verification
+	tools/random_model.zig = Dev tool: write a deterministic random-initialized model (CLI tests)
 	tools/synth_sample.zig = Dev tool: render one degraded synthetic line to PGM
 	tools/text_corpus.manifest = Pinned Gutenberg ids + hashes for training text
 	tools/train.zig = Dev tool: data-parallel CTC trainer (threads, Adam, cosine LR, held-out CER eval, atomic checkpoints)

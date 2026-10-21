@@ -20,6 +20,49 @@ pub fn inkFromGray(comptime T: type, image: Gray, out: []T) void {
 	for (image.pixels, out[0..image.pixels.len]) |p, *o| o.* = @as(T, @floatFromInt(lightest - p)) / range;
 }
 
+const image_mod = @import("image.zig");
+const model = @import("nn/model.zig");
+const ctc = @import("nn/ctc.zig");
+const charset = @import("charset.zig");
+const Allocator = std.mem.Allocator;
+
+/// Architecture id 1: the default 32-pixel recognizer over the current alphabet.
+pub const default_architecture = model.defaultArchitecture(charset.class_count);
+pub const default_architecture_id: u16 = 1;
+
+pub fn architectureFor(id: u16) ?[]const model.Layer {
+	return if (id == default_architecture_id) &default_architecture else null;
+}
+
+pub const ReadError = Allocator.Error || error{InvalidModel};
+
+/// Read one text line: resize to the model height, convert to ink, run the
+/// network, best-path CTC decode, and return UTF-8 text (caller owns).
+/// Lines too narrow to yield a CTC frame read as empty.
+pub fn readLine(allocator: Allocator, architecture: []const model.Layer, params: []const f32, line: Gray) ReadError![]u8 {
+	if (params.len != model.parameterCount(architecture)) return error.InvalidModel;
+	const resized = try image_mod.resizeToHeight(allocator, line, line_height);
+	defer resized.deinit(allocator);
+	const shape = model.outputShape(architecture, .{ .channels = 1, .height = line_height, .width = resized.width }) catch return allocator.alloc(u8, 0);
+	if (shape.width == 0) return allocator.alloc(u8, 0);
+	const ink = try allocator.alloc(f32, resized.pixels.len);
+	defer allocator.free(ink);
+	inkFromGray(f32, resized, ink);
+	var trace = model.forward(f32, allocator, architecture, params, ink, line_height, resized.width) catch |err| switch (err) {
+		error.OutOfMemory => return error.OutOfMemory,
+		error.InvalidShape => return error.InvalidModel,
+	};
+	defer trace.deinit();
+	const scores = try model.logits(f32, allocator, &trace);
+	defer allocator.free(scores);
+	const decoded = try ctc.greedyDecode(allocator, f32, scores, shape.width, shape.channels);
+	defer allocator.free(decoded);
+	return charset.decode(allocator, decoded) catch |err| switch (err) {
+		error.OutOfMemory => return error.OutOfMemory,
+		error.Unsupported => return error.InvalidModel,
+	};
+}
+
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;
@@ -36,4 +79,53 @@ test "a flat image has no ink" {
 	var out: [3]f32 = undefined;
 	inkFromGray(f32, .{ .width = 3, .height = 1, .pixels = &pixels }, &out);
 	try testing.expectEqualSlices(f32, &.{ 0, 0, 0 }, &out);
+}
+
+fn testParams(allocator: Allocator) ![]f32 {
+	const params = try allocator.alloc(f32, model.parameterCount(&default_architecture));
+	var prng = std.Random.DefaultPrng.init(3);
+	model.initParameters(f32, &default_architecture, prng.random(), params);
+	return params;
+}
+
+fn stripes(allocator: Allocator, width: u32, height: u32) !Gray {
+	const img = try Gray.init(allocator, width, height);
+	for (0..height) |y| for (0..width) |x| {
+		img.pixels[y * width + x] = if (x % 7 < 2 and y > height / 4 and y < 3 * height / 4) 20 else 235;
+	};
+	return img;
+}
+
+test "readLine returns deterministic valid UTF-8 for any input height" {
+	const params = try testParams(testing.allocator);
+	defer testing.allocator.free(params);
+	for ([_]u32{ 16, 32, 57 }) |h| {
+		const img = try stripes(testing.allocator, 300, h);
+		defer img.deinit(testing.allocator);
+		const a = try readLine(testing.allocator, &default_architecture, params, img);
+		defer testing.allocator.free(a);
+		const b = try readLine(testing.allocator, &default_architecture, params, img);
+		defer testing.allocator.free(b);
+		try testing.expectEqualStrings(a, b);
+		try testing.expect(std.unicode.utf8ValidateSlice(a));
+	}
+}
+
+test "readLine rejects a parameter count that does not match the architecture" {
+	const img = try stripes(testing.allocator, 100, 32);
+	defer img.deinit(testing.allocator);
+	const params = [_]f32{0} ** 10;
+	try testing.expectError(error.InvalidModel, readLine(testing.allocator, &default_architecture, &params, img));
+}
+
+test "a line too narrow for one CTC frame reads as empty" {
+	const params = try testParams(testing.allocator);
+	defer testing.allocator.free(params);
+	const img = try stripes(testing.allocator, 3, 32);
+	defer img.deinit(testing.allocator);
+	const text = try readLine(testing.allocator, &default_architecture, params, img);
+	defer testing.allocator.free(text);
+	try testing.expectEqualStrings("", text);
+	try testing.expect(architectureFor(1) != null);
+	try testing.expect(architectureFor(2) == null);
 }

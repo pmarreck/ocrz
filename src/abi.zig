@@ -9,6 +9,8 @@ pub const Status = enum(c_int) {
 	invalid_argument = 1,
 	invalid_utf8 = 2,
 	out_of_memory = 3,
+	invalid_model = 4,
+	invalid_image = 5,
 };
 
 pub const Score = extern struct {

@@ -13,7 +13,9 @@ typedef enum {
 	OCRZ_OK = 0,
 	OCRZ_ERR_INVALID_ARGUMENT = 1, /* NULL output, or NULL buffer with nonzero length */
 	OCRZ_ERR_INVALID_UTF8 = 2,
-	OCRZ_ERR_OUT_OF_MEMORY = 3
+	OCRZ_ERR_OUT_OF_MEMORY = 3,
+	OCRZ_ERR_INVALID_MODEL = 4,
+	OCRZ_ERR_INVALID_IMAGE = 5
 } ocrz_status;
 
 /* Edit count against a reference. Corpus rate = sum(edits) / sum(reference_length). */
@@ -35,6 +37,37 @@ ocrz_status ocrz_character_score(const uint8_t *reference, size_t reference_leng
 	const uint8_t *hypothesis, size_t hypothesis_length, ocrz_score *out);
 ocrz_status ocrz_word_score(const uint8_t *reference, size_t reference_length,
 	const uint8_t *hypothesis, size_t hypothesis_length, ocrz_score *out);
+
+/* A loaded recognition model. Opaque; create with ocrz_model_load. */
+typedef struct ocrz_model ocrz_model;
+
+/*
+ * Load a model from the bytes of an .ocrz file. The bytes are copied, so the
+ * buffer may be freed after the call. Free the model with ocrz_model_free.
+ */
+ocrz_status ocrz_model_load(const uint8_t *bytes, size_t length, ocrz_model **out);
+void ocrz_model_free(ocrz_model *model);
+
+/* An 8-bit grayscale image (0 = black), rows of `width` bytes. */
+typedef struct {
+	uint32_t width;
+	uint32_t height;
+	uint8_t *pixels;
+} ocrz_image;
+
+/* Decode binary PGM or PPM (P5/P6) bytes. Free with ocrz_image_free. */
+ocrz_status ocrz_image_decode_pnm(const uint8_t *bytes, size_t length, ocrz_image *out);
+void ocrz_image_free(ocrz_image *image);
+
+/*
+ * Recognize one text line in a grayscale image of `width` x `height` pixels
+ * whose rows start `stride` bytes apart (stride >= width). On success *text
+ * receives library-owned UTF-8 (not NUL-terminated) of *text_length bytes;
+ * free it with ocrz_text_free.
+ */
+ocrz_status ocrz_read_line(const ocrz_model *model, const uint8_t *pixels, uint32_t width, uint32_t height,
+	size_t stride, uint8_t **text, size_t *text_length);
+void ocrz_text_free(uint8_t *text, size_t text_length);
 
 #ifdef __cplusplus
 }
