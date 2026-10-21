@@ -68,41 +68,26 @@ pub const Engine = struct {
 	split_workspace: Buffer,
 	factor: u32,
 
-	/// Host threads for the per-sample CTC between the forward and backward passes.
-	ctc_threads: usize = 1,
-	/// One scratch arena per CTC thread, kept across steps to avoid mmap churn.
-	ctc_arenas: std.ArrayList(std.heap.ArenaAllocator) = .empty,
+	/// CTC on the device: frames x classes logit gradients, per-sample
+	/// descriptors and losses, plus labels and lattice workspace (grown on demand).
+	ctc_grad: Buffer,
+	ctc_desc: Buffer,
+	ctc_losses: Buffer,
+	ctc_labels: Buffer = .{ .ptr = 0, .len = 0 },
+	ctc_work: Buffer = .{ .ptr = 0, .len = 0 },
 
-	/// Per-sample CTC loss and logit gradients over the downloaded classes x
-	/// frames map, striped across threads; each sample writes only its own frames.
-	const CtcJob = struct {
-		samples: []const Sample,
-		starts: []const u32,
-		factor: u32,
-		frames: usize,
-		map: []const f32,
-		grad_map: []f32,
-		losses: []f64,
-		arenas: []std.heap.ArenaAllocator,
-		failed: std.atomic.Value(bool) = .init(false),
+	/// Most samples one packed batch of `capacity` columns can hold.
+	fn maxSamples(capacity: u32, factor: u32) u32 {
+		return capacity / (separator + factor) + 1;
+	}
 
-		fn run(self: *CtcJob, first: usize, stride: usize) void {
-			var i = first;
-			while (i < self.samples.len) : (i += stride) {
-				self.lossOne(self.arenas[first].allocator(), i) catch self.failed.store(true, .monotonic);
-				_ = self.arenas[first].reset(.retain_capacity);
-			}
-		}
-
-		fn lossOne(self: *CtcJob, gpa: Allocator, i: usize) !void {
-			const classes = ocrz.charset.class_count;
-			const f0 = self.starts[i] / self.factor;
-			const n = self.samples[i].width / self.factor;
-			const scores = self.map[f0 * classes ..][0 .. n * classes];
-			const grad_scores = self.grad_map[f0 * classes ..][0 .. n * classes];
-			self.losses[i] = try ocrz.ctc.loss(f32, gpa, scores, n, classes, self.samples[i].labels, grad_scores);
-		}
-	};
+	/// Replaces `buffer` with a larger one when it holds fewer than `len` floats.
+	fn ensure(self: *Engine, buffer: *Buffer, len: usize) !void {
+		if (buffer.len >= len) return;
+		if (buffer.ptr != 0) self.ctx.free(buffer.*);
+		buffer.* = .{ .ptr = 0, .len = 0 };
+		buffer.* = try self.ctx.alloc(len + len / 2);
+	}
 
 	fn shapeAt(architecture: []const Layer, layers: usize, width: u32) model.Shape {
 		return model.outputShape(architecture[0..layers], .{ .channels = 1, .height = ocrz.recognize.line_height, .width = width }) catch unreachable;
@@ -133,6 +118,9 @@ pub const Engine = struct {
 			.grad_b = undefined,
 			.grad_cols = undefined,
 			.split_workspace = undefined,
+			.ctc_grad = undefined,
+			.ctc_desc = undefined,
+			.ctc_losses = undefined,
 			.factor = factor,
 		};
 		errdefer self.deinit(allocator);
@@ -173,6 +161,10 @@ pub const Engine = struct {
 			else => {},
 		};
 		self.split_workspace = try self.own(allocator, max_splits * max_weight);
+		self.ctc_grad = try self.own(allocator, ocrz.charset.class_count * (self.capacity / factor));
+		const samples_max = maxSamples(self.capacity, factor);
+		self.ctc_desc = try self.own(allocator, 5 * samples_max);
+		self.ctc_losses = try self.own(allocator, samples_max);
 		return self;
 	}
 
@@ -184,8 +176,7 @@ pub const Engine = struct {
 		allocator.free(self.cols);
 		allocator.free(self.argmax);
 		allocator.free(self.masks);
-		for (self.ctc_arenas.items) |*a| a.deinit();
-		self.ctc_arenas.deinit(allocator);
+		for ([_]Buffer{ self.ctc_labels, self.ctc_work }) |b| if (b.ptr != 0) self.ctx.free(b);
 	}
 
 	pub fn uploadParams(self: *Engine, params: []const f32) !void {
@@ -277,37 +268,47 @@ pub const Engine = struct {
 			}
 		}
 
-		// Logits back to the host, transposed on the device from classes x frames
-		// to frames x classes so each sample's CTC reads one contiguous slice.
+		// CTC on the device: logits transposed from classes x frames to frames x
+		// classes, one thread block per sample, gradients transposed back.
 		const frames = width / self.factor;
-		const map = try allocator.alloc(f32, classes * frames);
-		defer allocator.free(map);
-		try self.ctx.launch(.transpose, @intCast(map.len), .{ self.activations[self.architecture.len], self.grad_b, @as(u32, classes), frames });
-		try self.ctx.synchronize();
-		try self.ctx.download(at(self.grad_b, 0, map.len), map);
-		const grad_map = try allocator.alloc(f32, map.len);
-		defer allocator.free(grad_map);
-		@memset(grad_map, 0);
-		const losses = try allocator.alloc(f64, samples.len);
-		defer allocator.free(losses);
-		const workers = @max(1, @min(self.ctc_threads, samples.len));
-		while (self.ctc_arenas.items.len < workers) try self.ctc_arenas.append(allocator, .init(std.heap.page_allocator));
-		var ctc: CtcJob = .{ .samples = samples, .starts = starts, .factor = self.factor, .frames = frames, .map = map, .grad_map = grad_map, .losses = losses, .arenas = self.ctc_arenas.items };
-		const threads = try allocator.alloc(std.Thread, workers - 1);
-		defer allocator.free(threads);
-		for (threads, 1..) |*t, w| t.* = try std.Thread.spawn(.{}, CtcJob.run, .{ &ctc, w, workers });
-		ctc.run(0, workers);
-		for (threads) |t| t.join();
-		if (ctc.failed.load(.monotonic)) return error.CtcFailed;
-		// Summed in sample order so the result does not depend on scheduling.
-		var total: f64 = 0;
-		for (losses) |l| total += l;
-
-		// Backward.
+		const map_len: u32 = @intCast(classes * frames);
+		const desc = try allocator.alloc(u32, 5 * samples.len);
+		defer allocator.free(desc);
+		var label_count: usize = 0;
+		for (samples) |s| label_count += s.labels.len;
+		const labels = try allocator.alloc(u32, label_count);
+		defer allocator.free(labels);
+		var label_at: u32 = 0;
+		var work: u32 = 0;
+		for (samples, starts, 0..) |s, start, si| {
+			const n = s.width / self.factor;
+			desc[si * 5 ..][0..5].* = .{ start / self.factor, n, label_at, @intCast(s.labels.len), work };
+			@memcpy(labels[label_at..][0..s.labels.len], s.labels);
+			label_at += @intCast(s.labels.len);
+			work += cuda.ctcWorkspace(classes, n, @intCast(s.labels.len));
+		}
+		try self.ensure(&self.ctc_labels, labels.len);
+		try self.ensure(&self.ctc_work, work);
+		try self.ctx.upload(self.ctc_desc, desc);
+		try self.ctx.upload(self.ctc_labels, labels);
+		try self.ctx.launch(.transpose, map_len, .{ self.activations[self.architecture.len], self.grad_b, @as(u32, classes), frames });
+		try self.ctx.zero(at(self.ctc_grad, 0, map_len));
+		try self.ctx.launchBlocks(.ctc_loss, @intCast(samples.len), 256, .{ self.grad_b, self.ctc_grad, @as(u32, classes), self.ctc_desc, self.ctc_labels, self.ctc_work, self.ctc_losses });
 		var grad = self.grad_a;
 		var spare = self.grad_b;
-		try self.ctx.upload(at(spare, 0, grad_map.len), grad_map);
-		try self.ctx.launch(.transpose, @intCast(grad_map.len), .{ spare, grad, frames, @as(u32, classes) });
+		try self.ctx.launch(.transpose, map_len, .{ self.ctc_grad, grad, frames, @as(u32, classes) });
+		const losses = try allocator.alloc(f32, samples.len);
+		defer allocator.free(losses);
+		try self.ctx.synchronize();
+		try self.ctx.download(self.ctc_losses, losses);
+		// Summed in sample order so the result does not depend on scheduling.
+		var total: f64 = 0;
+		for (losses) |l| {
+			if (!std.math.isFinite(l)) return error.CtcFailed;
+			total += l;
+		}
+
+		// Backward.
 		var i = self.architecture.len;
 		while (i > 0) {
 			i -= 1;
@@ -396,7 +397,6 @@ test "packed GPU batch reproduces the summed CPU loss and gradients" {
 
 		var engine = try Engine.init(allocator, &ctx, architecture, 64 * factor + 8 * separator);
 		defer engine.deinit(allocator);
-		engine.ctc_threads = 2;
 		try engine.uploadParams(params);
 		try engine.zeroGrads();
 		const gpu_loss = try engine.step(allocator, &samples);

@@ -17,10 +17,6 @@ pub const Device = struct {
 		return error.GpuNotBuilt;
 	}
 
-	pub fn setHostThreads(self: *Device, threads: usize) void {
-		_ = .{ self, threads };
-	}
-
 	pub fn batchGradients(self: *Device, allocator: std.mem.Allocator, params: []const f32, lines: []const Line, grads: []f32) !f64 {
 		_ = .{ self, allocator, params, lines, grads };
 		unreachable;

@@ -128,6 +128,75 @@ test "transpose swaps rows and columns of awkward shapes" {
 	}
 }
 
+test "GPU CTC matches the CPU loss and gradients for packed samples" {
+	var ctx = try openOrSkip();
+	defer ctx.deinit();
+	const allocator = testing.allocator;
+	const classes: u32 = ocrz.charset.class_count;
+	var prng = std.Random.DefaultPrng.init(0xc7c);
+	const random = prng.random();
+	// Frame counts and labels, including a repeat (needs a blank between) and an empty label.
+	const counts = [_]u32{ 9, 40, 5, 120 };
+	const label_sets = [_][]const u32{ &.{ 4, 4, 7 }, &.{ 10, 11, 12, 13, 14, 15, 16, 17, 18, 19 }, &.{}, &.{ 3, 9, 9, 9, 22, 40, 41, 42 } };
+	const gap = 2; // separator frames before, between and after samples
+	var total_frames: u32 = gap;
+	for (counts) |n| total_frames += n + gap;
+	const map = try allocator.alloc(f32, total_frames * classes);
+	defer allocator.free(map);
+	for (map) |*v| v.* = random.float(f32) * 10 - 5;
+
+	var desc: std.ArrayList(u32) = .empty;
+	defer desc.deinit(allocator);
+	var labels: std.ArrayList(u32) = .empty;
+	defer labels.deinit(allocator);
+	var f0: u32 = gap;
+	var work: u32 = 0;
+	for (counts, label_sets) |n, l| {
+		try desc.appendSlice(allocator, &.{ f0, n, @intCast(labels.items.len), @intCast(l.len), work });
+		try labels.appendSlice(allocator, l);
+		work += cuda.ctcWorkspace(classes, n, @intCast(l.len));
+		f0 += n + gap;
+	}
+	const d_map = try ctx.alloc(map.len);
+	defer ctx.free(d_map);
+	const d_grad = try ctx.alloc(map.len);
+	defer ctx.free(d_grad);
+	const d_desc = try ctx.alloc(desc.items.len);
+	defer ctx.free(d_desc);
+	const d_labels = try ctx.alloc(labels.items.len);
+	defer ctx.free(d_labels);
+	const d_work = try ctx.alloc(work);
+	defer ctx.free(d_work);
+	const d_losses = try ctx.alloc(counts.len);
+	defer ctx.free(d_losses);
+	try ctx.upload(d_map, map);
+	try ctx.zero(d_grad);
+	try ctx.upload(d_desc, desc.items);
+	try ctx.upload(d_labels, labels.items);
+	try ctx.launchBlocks(.ctc_loss, counts.len, 256, .{ d_map, d_grad, classes, d_desc, d_labels, d_work, d_losses });
+	try ctx.synchronize();
+	const grad = try allocator.alloc(f32, map.len);
+	defer allocator.free(grad);
+	try ctx.download(d_grad, grad);
+	var losses: [counts.len]f32 = undefined;
+	try ctx.download(d_losses, &losses);
+
+	const expected_grad = try allocator.alloc(f32, map.len);
+	defer allocator.free(expected_grad);
+	@memset(expected_grad, 0);
+	f0 = gap;
+	for (counts, label_sets, losses) |n, l, gpu_loss| {
+		const slice = f0 * classes;
+		const cpu_loss = try ocrz.ctc.loss(f32, allocator, map[slice..][0 .. n * classes], n, classes, l, expected_grad[slice..][0 .. n * classes]);
+		try testing.expectApproxEqRel(cpu_loss, gpu_loss, 1e-4);
+		f0 += n + gap;
+	}
+	// The kernel works in f32 log space (the CPU reference in f64): gradients are
+	// exp(a + b - log p) with each term in the hundreds, so f32 rounding of the
+	// exponent gives absolute errors near 1e-4 on the longest sample.
+	for (expected_grad, grad) |e, g| try testing.expectApproxEqAbs(e, g, 5e-4);
+}
+
 const layers = ocrz.layers;
 
 fn openOrSkip() !cuda.Context {

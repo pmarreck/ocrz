@@ -30,13 +30,19 @@ fn check(r: Result) Error!void {
 }
 
 /// A device buffer of f32 values.
+/// Floats of workspace the ctc_loss kernel needs for one sample of `frames`
+/// frames and `labels` labels: log-softmax plus alpha and beta lattices.
+pub fn ctcWorkspace(classes: u32, frames: u32, labels: u32) u32 {
+	return frames * (classes + 2 * (2 * labels + 1));
+}
+
 pub const Buffer = struct {
 	ptr: u64,
 	len: usize,
 };
 
 /// Elementwise and layout kernels exported by tools/gpu/kernels.zig.
-pub const Kernel = enum(u8) { im2col, col2im, fill_bias, relu, relu_backward, mask_columns, max_pool, max_pool_backward, channel_sums, sum_slices, transpose };
+pub const Kernel = enum(u8) { im2col, col2im, fill_bias, relu, relu_backward, mask_columns, max_pool, max_pool_backward, channel_sums, sum_slices, transpose, ctc_loss };
 const kernel_names = blk: {
 	const fields = @typeInfo(Kernel).@"enum".fields;
 	var names: [fields.len][:0]const u8 = undefined;
@@ -90,7 +96,9 @@ pub const Context = struct {
 		_ = self.api.cuMemFree_v2(buffer.ptr);
 	}
 
-	pub fn upload(self: *Context, buffer: Buffer, data: []const f32) Error!void {
+	/// `data` is a slice of any 4-byte element type (f32 or u32).
+	pub fn upload(self: *Context, buffer: Buffer, data: anytype) Error!void {
+		comptime std.debug.assert(@sizeOf(@typeInfo(@TypeOf(data)).pointer.child) == 4);
 		std.debug.assert(data.len <= buffer.len);
 		if (data.len > 0) try check(self.api.cuMemcpyHtoD_v2(buffer.ptr, data.ptr, data.len * 4));
 	}

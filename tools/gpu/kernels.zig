@@ -241,3 +241,125 @@ fn transpose(src: [*]addrspace(.global) const f32, dst: [*]addrspace(.global) f3
 comptime {
 	@export(&transpose, .{ .name = "transpose" });
 }
+
+// ── CTC loss (log space, one thread block per sample) ───────────────────────
+
+const neg_inf = -@import("std").math.inf(f32);
+const log2_e: f32 = 1.4426950408889634;
+const ln_2: f32 = 0.6931471805599453;
+
+/// e^x and ln(x) from the hardware ex2/lg2 approximations (NVPTX has no libm).
+inline fn expf(x: f32) f32 {
+	return asm ("ex2.approx.ftz.f32 %[r], %[x];"
+		: [r] "=f" (-> f32),
+		: [x] "f" (x * log2_e),
+	);
+}
+
+inline fn lnf(x: f32) f32 {
+	const l = asm ("lg2.approx.ftz.f32 %[r], %[x];"
+		: [r] "=f" (-> f32),
+		: [x] "f" (x),
+	);
+	return l * ln_2;
+}
+
+inline fn logAdd(a: f32, b: f32) f32 {
+	if (a == neg_inf) return b;
+	if (b == neg_inf) return a;
+	const hi = @max(a, b);
+	return hi + lnf(1 + expf(@min(a, b) - hi));
+}
+
+/// Per-sample CTC loss and logit gradients for a packed line. `map` and `grad`
+/// are frames x classes; `desc` holds five words per sample (first frame,
+/// frame count, first label, label count, workspace offset); the workspace
+/// holds log-softmax, alpha and beta (see cuda.ctcWorkspace). Threads split
+/// frames for the softmax and gradient and lattice positions for alpha/beta,
+/// with a barrier per frame. Gradients of frames outside samples are untouched.
+fn ctc_loss(map: [*]addrspace(.global) const f32, grad: [*]addrspace(.global) f32, classes: u32, desc: [*]addrspace(.global) const u32, labels: [*]addrspace(.global) const u32, work: [*]addrspace(.global) f32, losses: [*]addrspace(.global) f32) callconv(.kernel) void {
+	const sample = @workGroupId(0);
+	const tid = @workItemId(0);
+	const threads = @workGroupSize(0);
+	const f0 = desc[sample * 5];
+	const n = desc[sample * 5 + 1];
+	const lbl = labels + desc[sample * 5 + 2];
+	const label_count = desc[sample * 5 + 3];
+	const s_len = 2 * label_count + 1;
+	const log_y = work + desc[sample * 5 + 4];
+	const alpha = log_y + n * classes;
+	const beta = alpha + n * s_len;
+
+	var t: u32 = tid;
+	while (t < n) : (t += threads) {
+		const row = map + (f0 + t) * classes;
+		var max: f32 = neg_inf;
+		for (0..classes) |k| max = @max(max, row[k]);
+		var sum: f32 = 0;
+		for (0..classes) |k| sum += expf(row[k] - max);
+		const log_sum = max + lnf(sum);
+		for (0..classes) |k| log_y[t * classes + k] = row[k] - log_sum;
+	}
+	barrier();
+
+	var s: u32 = tid;
+	while (s < s_len) : (s += threads) alpha[s] = if (s < 2) log_y[extAt(lbl, s)] else neg_inf;
+	barrier();
+	t = 1;
+	while (t < n) : (t += 1) {
+		s = tid;
+		while (s < s_len) : (s += threads) {
+			const prev = alpha + (t - 1) * s_len;
+			var acc = prev[s];
+			if (s >= 1) acc = logAdd(acc, prev[s - 1]);
+			if (canSkip(lbl, s)) acc = logAdd(acc, prev[s - 2]);
+			alpha[t * s_len + s] = if (acc == neg_inf) neg_inf else acc + log_y[t * classes + extAt(lbl, s)];
+		}
+		barrier();
+	}
+
+	const last = (n - 1) * s_len;
+	s = tid;
+	while (s < s_len) : (s += threads) beta[last + s] = if (s + 2 >= s_len) log_y[(n - 1) * classes + extAt(lbl, s)] else neg_inf;
+	barrier();
+	t = n - 1;
+	while (t > 0) {
+		t -= 1;
+		s = tid;
+		while (s < s_len) : (s += threads) {
+			const next = beta + (t + 1) * s_len;
+			var acc = next[s];
+			if (s + 1 < s_len) acc = logAdd(acc, next[s + 1]);
+			if (s + 2 < s_len and canSkip(lbl, s + 2)) acc = logAdd(acc, next[s + 2]);
+			beta[t * s_len + s] = if (acc == neg_inf) neg_inf else acc + log_y[t * classes + extAt(lbl, s)];
+		}
+		barrier();
+	}
+
+	const log_p = if (s_len > 1) logAdd(alpha[last + s_len - 1], alpha[last + s_len - 2]) else alpha[last];
+	t = tid;
+	while (t < n) : (t += threads) {
+		const g = grad + (f0 + t) * classes;
+		const ly = log_y + t * classes;
+		for (0..classes) |k| g[k] = expf(ly[k]);
+		for (0..s_len) |si| {
+			const k = extAt(lbl, @intCast(si));
+			const ab = alpha[t * s_len + si] + beta[t * s_len + si];
+			if (ab != neg_inf) g[k] -= expf(ab - ly[k] - log_p);
+		}
+	}
+	if (tid == 0) losses[sample] = -log_p;
+}
+
+inline fn extAt(lbl: [*]addrspace(.global) const u32, s: u32) u32 {
+	return if (s % 2 == 0) 0 else lbl[s / 2];
+}
+
+/// The skip transition s-2 -> s is allowed between distinct non-blank labels.
+inline fn canSkip(lbl: [*]addrspace(.global) const u32, s: u32) bool {
+	return s >= 2 and s % 2 == 1 and lbl[s / 2] != lbl[s / 2 - 1];
+}
+
+comptime {
+	@export(&ctc_loss, .{ .name = "ctc_loss" });
+}

@@ -35,10 +35,6 @@ pub const Device = struct {
 		return self;
 	}
 
-	pub fn setHostThreads(self: *Device, threads: usize) void {
-		self.engine.ctc_threads = threads;
-	}
-
 	pub fn destroy(self: *Device, allocator: Allocator) void {
 		self.engine.deinit(allocator);
 		self.ctx.deinit();

@@ -354,7 +354,6 @@ pub fn main(init: std.process.Init) !void {
 	if (config.device == .gpu) {
 		if (!gpu_device.available) std.debug.print("--device gpu needs a build with -Dgpu=true\n", .{});
 		device = try gpu_device.Device.create(gpa, architecture, config.gpu_columns);
-		device.?.setHostThreads(config.threads);
 		var pair: [2][]?sample.Sample = undefined;
 		for (&pair) |*slots| {
 			slots.* = try gpa.alloc(?sample.Sample, config.batch);
