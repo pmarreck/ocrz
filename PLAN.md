@@ -1,7 +1,7 @@
 # PLAN
 
 - [ ] BDFN decision: train on BnL antiqua (CC0) and move headline real benchmark to NOD Old Books, or keep BnL test-only
-- [ ] Train v2 warm-started from v1 and compare doubled-character loss (18% of pairs at v1 step 1000)
+- [ ] Architecture 2 (dense frames) on the unframed recipe vs architecture 1; v1 keeps most real doubles (ss -11%, tt -13%, ff -19% vs references)
 - [x] Simulate 1-bit (bilevel) scans in training; `--set` sample-option overrides for ablations (done 2026-10-21 02:42 EDT, 7b0c115)
 - [x] Found why run2 read real scans worse: training-time framing (val 19.0% framed vs 8.8% unframed); framing now off (done 2026-10-21 04:31 EDT, 08f1b63) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Run 4: unframed recipe to step 16500 on the GPU with Fraktur fonts, prior-corrected, then one test-set measurement with and without the LM
