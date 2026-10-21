@@ -15,7 +15,9 @@
 - [ ] Email BDFN: run1 results, real-scan comparison, Mac data volume nearly full (112 MiB free)
 - [ ] Doubled characters lost (18% of pairs at step 1000): test a 2-pixel CTC frame rate (architecture v2)
 - [ ] Export ocrz_read_line from the WASM module (zero imports) with a Node contract test
-- [ ] Speed: GEMM efficiency on small-K convolutions; CUDA path for the 3080 Ti
+- [x] GPU spike: Zig kernel -> PTX -> CUDA driver API runs correctly on the 3080 Ti; docs/gpu.md (2026-10-21 01:15 EDT)
+- [ ] GPU training: tiled SGEMM kernel vs CPU reference, device-resident activations, conv/pool/ReLU kernels
+- [ ] Speed: GEMM efficiency on small-K convolutions (CPU)
 - [ ] Line segmentation and page layout analysis: columns, lines, reading order
 - [ ] Non-text region detection (halftones, photos, line art) so imagery is never read as text
 - [ ] Page dewarping (book-spine curvature) as OCR preprocessing; saving corrected images is out of scope
