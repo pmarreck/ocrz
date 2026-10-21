@@ -399,6 +399,57 @@ scores about 2% CER (the oracle), while the word layer picks readings scoring
 3.73%, and about 20% of lines contain no exact path to the reference. Better
 word-layer search and scoring could recover up to about 1.7 points on these
 lines.
+## Word-layer error analysis (2026-10-21)
+
+Where do the 1.75 points between the pick (3.73%) and the lattice oracle
+(1.97%, scorer-trimmed) go? Same setup as the lattice arm at beam 5.
+`ocrz-lm-eval --diagnose-widths W,... --diagnose-out FILE` writes one row per
+configuration and line: the beam's pick and the oracle reading, each scored
+under the decoder's own objective by `lm.pathTerms` (CTC forward sum over the
+lattice, LM log probability, length, known and unknown word letters). The
+oracle reading is `lattice.oraclePath`: a fewest-edit reading, ties broken
+toward the most probable single path; on reachable lines it equals the
+reference. Tests: with no pruning, the beam's pick matches a brute-force
+argmax over all readings and its terms match pathTerms within 1e-9.
+
+A gap line (oracle fewer edits than the pick) is a search error when the
+oracle reading scores higher than the pick, and a scoring error otherwise.
+
+| width 16 | lines | gap edits | points |
+|---|---|---|---|
+| reachable, search error | 0 | 0 | 0 |
+| reachable, scoring error | 178 | 307 | 0.74 |
+| unreachable, search error | 0 | 0 | 0 |
+| unreachable, scoring error | 129 | 424 | 1.02 |
+
+No search errors. Wider beams barely move: CER 3.729% (16), 3.729% (32),
+3.727% (64), 3.720% (128); width 128 changes 18 picks, all to readings with a
+higher objective, 6 with fewer edits and 5 with more.
+
+Scoring errors (307 lines), unweighted preference of recognizer and LM:
+both prefer the pick 143 lines (438 edits); recognizer prefers the pick, LM
+the oracle 104 (203); recognizer the oracle, LM the pick 59 (89). The
+objective margin is large: median 3.9 nats, p25 1.7. Of the reachable gap
+lines, 28 are the reference plus extra characters at the line's end (62
+edits, for example "la ville. T").
+
+Unreachable lines (222): the nearest reading still needs 822 edits. 25
+lines begin or end with an unmatched run of 3 or more characters (410 of the
+822), nearly all references that transcribe only part of the printed line
+(the reference-audit item); there the oracle earns part of its lead by
+dropping letters from untranscribed text ("repentnt" against the pick's
+"repentant"), so about 64 gap edits there are not real. The other 397
+edits are mostly letter substitutions on Fraktur lines (d->b 21, h->d,
+s->f), "-" in the reference where the print has an em dash (32), and „ read
+as a comma (16).
+
+Re-weighting, 320 configurations (LM 0.15-0.5, bonus 0-0.75, word 0-0.6,
+unknown 0-0.4), tuned on one half of the lines by name and scored on the
+other: tune on the first half, the held-out half goes from 3.912% to 3.874%;
+tune on the second half, the other goes from 3.547% to 3.537%. In-sample
+best over all lines: 3.669% (LM 0.30, bonus 0, word 0.4, unknown 0).
+Re-weighting does not recover the gap.
+
 ## Handoff experiment, top-k arm (2026-10-21)
 
 Question: what does the word layer lose when it reads a compact handoff from

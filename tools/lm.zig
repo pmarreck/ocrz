@@ -148,6 +148,14 @@ pub const Lexicon = struct {
 		return if (self.containsWord(word)) letters * options.word_bonus else -letters * options.unknown_penalty;
 	}
 
+	/// Letters of one completed word that count as known / unknown (both 0
+	/// below min_word_length): wordScore is known*word_bonus - unknown*unknown_penalty.
+	fn wordCounts(self: *const Lexicon, word: []const u32, options: BeamOptions) struct { known: f64, unknown: f64 } {
+		if (word.len < options.min_word_length) return .{ .known = 0, .unknown = 0 };
+		const letters: f64 = @floatFromInt(word.len);
+		return if (self.containsWord(word)) .{ .known = letters, .unknown = 0 } else .{ .known = 0, .unknown = letters };
+	}
+
 	/// The letter run ending `labels` (empty when the last label is not a letter).
 	fn trailingWord(self: *const Lexicon, labels: []const u32) []const u32 {
 		var start = labels.len;
@@ -177,13 +185,36 @@ const Beam = struct {
 	blank: f64,
 	label: f64,
 	lm: f64,
-	/// Sum of Lexicon.wordScore over completed words.
-	words: f64 = 0,
+	/// Letters of completed words that are known / unknown (Lexicon.wordCounts).
+	known: f64 = 0,
+	unknown: f64 = 0,
 
 	fn ctc(self: Beam) f64 {
 		return logAdd(self.blank, self.label);
 	}
 };
+
+/// The terms of the decoder's objective for one reading; total() combines them
+/// with the weights in BeamOptions, as the beam ranks prefixes.
+pub const Terms = struct {
+	/// log P_ctc: log of the summed probability of every alignment (lattice
+	/// path) that collapses to the reading, not just the best one.
+	ctc: f64,
+	/// log P_lm of the reading (0 without a model).
+	lm: f64,
+	/// Labels in the reading (insertion bonus count).
+	length: f64,
+	/// Letters of completed words that are in / not in the lexicon.
+	known: f64,
+	unknown: f64,
+
+	pub fn total(self: Terms, options: BeamOptions) f64 {
+		return self.ctc + options.lm_weight * self.lm + options.insertion_bonus * self.length + options.word_bonus * self.known - options.unknown_penalty * self.unknown;
+	}
+};
+
+/// A decoded reading and the terms the beam scored it with.
+pub const Scored = struct { labels: []u32, terms: Terms };
 
 fn logAdd(a: f64, b: f64) f64 {
 	if (a == -std.math.inf(f64)) return b;
@@ -226,7 +257,7 @@ pub fn beamSearchWords(allocator: Allocator, logits: []const f32, frames: usize,
 			}
 		}
 	};
-	return searchCore(allocator, Dense{ .logits = logits, .classes = classes, .prune = options.prune }, frames, classes, lm, lexicon, options);
+	return (try searchCore(allocator, Dense{ .logits = logits, .classes = classes, .prune = options.prune }, frames, classes, lm, lexicon, options)).labels;
 }
 
 /// One alternative in a lattice slot: a class (0 = blank) and its log score.
@@ -256,6 +287,12 @@ pub const Slots = struct {
 /// search with LM and word scores, where a class absent from a slot has log
 /// probability -inf there. No further pruning is applied (the lattice is the prune).
 pub fn beamSearchLattice(allocator: Allocator, slots: Slots, classes: usize, lm: ?*const NGram, lexicon: ?*const Lexicon, options: BeamOptions) Allocator.Error![]u32 {
+	return (try beamSearchLatticeScored(allocator, slots, classes, lm, lexicon, options)).labels;
+}
+
+/// beamSearchLattice that also returns the objective's terms for its pick, as
+/// the beam computed them (its ctc term only counts alignments the beam kept).
+pub fn beamSearchLatticeScored(allocator: Allocator, slots: Slots, classes: usize, lm: ?*const NGram, lexicon: ?*const Lexicon, options: BeamOptions) Allocator.Error!Scored {
 	const Sparse = struct {
 		slots: Slots,
 		/// Resets the previous slot's classes to -inf, then writes this slot's.
@@ -277,7 +314,7 @@ pub fn beamSearchLattice(allocator: Allocator, slots: Slots, classes: usize, lm:
 
 /// CTC prefix beam search shared by the dense and lattice decoders: `source`
 /// supplies each step's log probabilities and its candidate extensions.
-fn searchCore(allocator: Allocator, source: anytype, frames: usize, classes: usize, lm: ?*const NGram, lexicon: ?*const Lexicon, options: BeamOptions) Allocator.Error![]u32 {
+fn searchCore(allocator: Allocator, source: anytype, frames: usize, classes: usize, lm: ?*const NGram, lexicon: ?*const Lexicon, options: BeamOptions) Allocator.Error!Scored {
 	var arena_state = std.heap.ArenaAllocator.init(allocator);
 	defer arena_state.deinit();
 	const arena = arena_state.allocator();
@@ -312,7 +349,11 @@ fn searchCore(allocator: Allocator, source: anytype, frames: usize, classes: usi
 				if (lm) |model| extended.lm = beam.lm + @log(model.probability(beam.labels.items, class));
 				if (lexicon) |words| if (!words.letter[class]) {
 					const word = words.trailingWord(beam.labels.items);
-					if (word.len > 0) extended.words = beam.words + words.wordScore(word, options);
+					if (word.len > 0) {
+						const counts = words.wordCounts(word, options);
+						extended.known = beam.known + counts.known;
+						extended.unknown = beam.unknown + counts.unknown;
+					}
 				};
 				try merge(arena, &next, extended, labels.items, neg_inf, from + log_probs[class]);
 			}
@@ -332,17 +373,89 @@ fn searchCore(allocator: Allocator, source: anytype, frames: usize, classes: usi
 	// A word that ends the line counts too.
 	if (lexicon) |words| for (beams.items) |*b| {
 		const word = words.trailingWord(b.labels.items);
-		if (word.len > 0) b.words += words.wordScore(word, options);
+		if (word.len > 0) {
+			const counts = words.wordCounts(word, options);
+			b.known += counts.known;
+			b.unknown += counts.unknown;
+		}
 	};
 	var best = beams.items[0];
 	for (beams.items[1..]) |b| if (score(b, options) > score(best, options)) {
 		best = b;
 	};
-	return allocator.dupe(u32, best.labels.items);
+	return .{ .labels = try allocator.dupe(u32, best.labels.items), .terms = beamTerms(best) };
+}
+
+fn beamTerms(beam: Beam) Terms {
+	return .{ .ctc = beam.ctc(), .lm = beam.lm, .length = @floatFromInt(beam.labels.items.len), .known = beam.known, .unknown = beam.unknown };
 }
 
 fn score(beam: Beam, options: BeamOptions) f64 {
-	return beam.ctc() + options.lm_weight * beam.lm + options.insertion_bonus * @as(f64, @floatFromInt(beam.labels.items.len)) + beam.words;
+	return beamTerms(beam).total(options);
+}
+
+/// Forced scoring: the decoder's objective for a given reading over a lattice,
+/// so readings the beam never kept (the reference, an oracle path) can be
+/// compared with its pick. The ctc term is the CTC forward algorithm over the
+/// slots (blank-interleaved label states); LM and word terms are computed
+/// exactly as the beam accumulates them.
+pub fn pathTerms(allocator: Allocator, slots: Slots, labels: []const u32, lm: ?*const NGram, lexicon: ?*const Lexicon, options: BeamOptions) Allocator.Error!Terms {
+	var terms: Terms = .{ .ctc = try forwardScore(allocator, slots, labels), .lm = 0, .length = @floatFromInt(labels.len), .known = 0, .unknown = 0 };
+	if (lm) |model| for (labels, 0..) |class, i| {
+		terms.lm += @log(model.probability(labels[0..i], class));
+	};
+	if (lexicon) |words| {
+		var start: usize = 0;
+		for (0..labels.len + 1) |i| {
+			if (i < labels.len and words.letter[labels[i]]) continue;
+			if (i > start) {
+				const counts = words.wordCounts(labels[start..i], options);
+				terms.known += counts.known;
+				terms.unknown += counts.unknown;
+			}
+			start = i + 1;
+		}
+	}
+	return terms;
+}
+
+fn slotLogProb(slot: []const Entry, class: u32) f64 {
+	for (slot) |e| if (e.class == class) return e.log_prob;
+	return -std.math.inf(f64);
+}
+
+/// log of the summed probability of all lattice paths collapsing to `labels`
+/// (CTC forward recursion; classes outside every slot give -inf).
+fn forwardScore(allocator: Allocator, slots: Slots, labels: []const u32) Allocator.Error!f64 {
+	const neg_inf = -std.math.inf(f64);
+	if (slots.count() == 0) return if (labels.len == 0) 0 else neg_inf;
+	const n = 2 * labels.len + 1;
+	const alpha = try allocator.alloc(f64, n);
+	defer allocator.free(alpha);
+	const next = try allocator.alloc(f64, n);
+	defer allocator.free(next);
+	const State = struct {
+		labels: []const u32,
+		fn class(self: @This(), s: usize) u32 {
+			return if (s % 2 == 0) 0 else self.labels[s / 2];
+		}
+	};
+	const st: State = .{ .labels = labels };
+	@memset(alpha, neg_inf);
+	alpha[0] = slotLogProb(slots.slot(0), 0);
+	if (n > 1) alpha[1] = slotLogProb(slots.slot(0), st.class(1));
+	for (1..slots.count()) |t| {
+		const slot = slots.slot(t);
+		for (0..n) |s| {
+			var v = alpha[s];
+			if (s >= 1) v = logAdd(v, alpha[s - 1]);
+			const c = st.class(s);
+			if (s >= 2 and c != 0 and c != st.class(s - 2)) v = logAdd(v, alpha[s - 2]);
+			next[s] = if (v == neg_inf) neg_inf else v + slotLogProb(slot, c);
+		}
+		@memcpy(alpha, next);
+	}
+	return if (n > 1) logAdd(alpha[n - 1], alpha[n - 2]) else alpha[0];
 }
 
 /// Adds probability mass to the beam for `labels`, creating it if new.
@@ -530,4 +643,123 @@ test "word scores count letters: known words earn, unknown ones cost, short ones
 	try testing.expectEqual(@as(f64, 3), lexicon.wordScore(&.{ 1, 2, 1 }, options));
 	try testing.expectEqual(@as(f64, -1.5), lexicon.wordScore(&.{ 1, 3, 1 }, options));
 	try testing.expectEqual(@as(f64, 0), lexicon.wordScore(&.{ 3, 1 }, options));
+}
+
+/// A random lattice of up to 6 slots, each 1-3 distinct classes (of `classes`)
+/// with random log scores; fills `entries`/`ends` and returns the view.
+fn randomSlots(random: std.Random, entries: []Entry, ends: []u32, classes: usize) Slots {
+	const n_slots = 1 + random.uintLessThan(usize, 6);
+	var n: u32 = 0;
+	for (0..n_slots) |s| {
+		const first = n;
+		for (0..classes) |c| if (random.uintLessThan(u8, 3) == 0) {
+			entries[n] = .{ .class = @intCast(c), .log_prob = -random.float(f32) * 3 };
+			n += 1;
+		};
+		if (n == first or n - first > 3) {
+			n = first;
+			entries[n] = .{ .class = @intCast(s % classes), .log_prob = -random.float(f32) };
+			n += 1;
+		}
+		ends[s] = n;
+	}
+	return .{ .entries = entries[0..n], .ends = ends[0..n_slots] };
+}
+
+/// Every reading of `slots` with its total path probability (log), by brute
+/// force over every choice of one entry per slot.
+const Reading = struct { labels: []u32, ctc: f64 };
+
+fn bruteReadings(arena: Allocator, slots: Slots) !std.AutoHashMapUnmanaged(u64, Reading) {
+	var out: std.AutoHashMapUnmanaged(u64, Reading) = .empty;
+	var choice = [_]usize{0} ** 8;
+	while (true) {
+		var labels: std.ArrayList(u32) = .empty;
+		var log_p: f64 = 0;
+		var previous: u32 = std.math.maxInt(u32);
+		for (0..slots.count()) |s| {
+			const e = slots.slot(s)[choice[s]];
+			log_p += e.log_prob;
+			if (e.class != 0 and e.class != previous) try labels.append(arena, e.class);
+			previous = e.class;
+		}
+		const entry = try out.getOrPut(arena, labelsHash(labels.items));
+		if (entry.found_existing) entry.value_ptr.ctc = logAdd(entry.value_ptr.ctc, log_p) else entry.value_ptr.* = .{ .labels = labels.items, .ctc = log_p };
+		var s: usize = 0;
+		while (s < slots.count()) : (s += 1) {
+			choice[s] += 1;
+			if (choice[s] < slots.slot(s).len) break;
+			choice[s] = 0;
+		}
+		if (s == slots.count()) break;
+	}
+	return out;
+}
+
+test "a reading's forward score sums every lattice path that collapses to it" {
+	var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+	defer arena_state.deinit();
+	const arena = arena_state.allocator();
+	var prng = std.Random.DefaultPrng.init(21);
+	var entries: [32]Entry = undefined;
+	var ends: [8]u32 = undefined;
+	for (0..200) |_| {
+		const slots = randomSlots(prng.random(), &entries, &ends, 4);
+		var readings = try bruteReadings(arena, slots);
+		var it = readings.valueIterator();
+		while (it.next()) |r| {
+			const terms = try pathTerms(testing.allocator, slots, r.labels, null, null, .{});
+			try testing.expectApproxEqAbs(r.ctc, terms.ctc, 1e-9);
+			try testing.expectEqual(@as(f64, @floatFromInt(r.labels.len)), terms.length);
+		}
+	}
+	// A reading the lattice cannot produce scores -inf.
+	const one = [_]Entry{.{ .class = 1, .log_prob = 0 }};
+	const one_end = [_]u32{1};
+	const absent = try pathTerms(testing.allocator, .{ .entries = &one, .ends = &one_end }, &.{2}, null, null, .{});
+	try testing.expectEqual(-std.math.inf(f64), absent.ctc);
+}
+
+test "with no pruning the beam picks the brute-force best reading and reports its exact terms" {
+	var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+	defer arena_state.deinit();
+	const arena = arena_state.allocator();
+	const classes = 5;
+	var model = NGram.init(3, classes);
+	defer model.deinit(testing.allocator);
+	try model.train(testing.allocator, &.{ 1, 2, 3, 4, 1, 2, 4, 3, 2, 1, 1, 2 });
+	// Classes 1-3 are letters, 4 a space.
+	const letter = [_]bool{ false, true, true, true, false };
+	const fold = [_]u32{ 0, 1, 2, 3, 4 };
+	var lexicon = Lexicon.init(&letter, &fold);
+	defer lexicon.deinit(testing.allocator);
+	try lexicon.addText(testing.allocator, &.{ 1, 2, 4, 2, 3, 1, 4, 3, 4 });
+	const options: BeamOptions = .{ .width = 1 << 20, .lm_weight = 0.4, .insertion_bonus = 0.3, .word_bonus = 0.5, .unknown_penalty = 0.2, .min_word_length = 2 };
+	var prng = std.Random.DefaultPrng.init(23);
+	var entries: [32]Entry = undefined;
+	var ends: [8]u32 = undefined;
+	for (0..200) |_| {
+		const slots = randomSlots(prng.random(), &entries, &ends, classes);
+		var readings = try bruteReadings(arena, slots);
+		var best: f64 = -std.math.inf(f64);
+		var it = readings.valueIterator();
+		while (it.next()) |r| best = @max(best, (try pathTerms(testing.allocator, slots, r.labels, &model, &lexicon, options)).total(options));
+		const picked = try beamSearchLatticeScored(testing.allocator, slots, classes, &model, &lexicon, options);
+		defer testing.allocator.free(picked.labels);
+		try testing.expectApproxEqAbs(best, picked.terms.total(options), 1e-9);
+		const forced = try pathTerms(testing.allocator, slots, picked.labels, &model, &lexicon, options);
+		try testing.expectApproxEqAbs(forced.ctc, picked.terms.ctc, 1e-9);
+		try testing.expectEqual(forced.lm, picked.terms.lm);
+		try testing.expectEqual(forced.length, picked.terms.length);
+		try testing.expectEqual(forced.known, picked.terms.known);
+		try testing.expectEqual(forced.unknown, picked.terms.unknown);
+		// A narrow beam may lose alignments, never invent them.
+		var narrow = options;
+		narrow.width = 2;
+		const cheap = try beamSearchLatticeScored(testing.allocator, slots, classes, &model, &lexicon, narrow);
+		defer testing.allocator.free(cheap.labels);
+		const cheap_forced = try pathTerms(testing.allocator, slots, cheap.labels, &model, &lexicon, narrow);
+		try testing.expect(cheap.terms.ctc <= cheap_forced.ctc + 1e-9);
+		try testing.expect(cheap_forced.total(narrow) <= best + 1e-9);
+	}
 }
