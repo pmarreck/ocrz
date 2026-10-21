@@ -122,6 +122,40 @@ pub fn renderLine(allocator: Allocator, font: *const Font, text: []const u8, sty
 	return img;
 }
 
+/// Pen advance of `text` in pixels (advance widths plus kern pairs), laid out
+/// exactly as renderLine's first pass, so page composers can measure words.
+pub fn textAdvance(font: *const Font, text: []const u8, pixel_height: f32) error{InvalidUtf8}!f32 {
+	const view = std.unicode.Utf8View.init(text) catch return error.InvalidUtf8;
+	const scale = c.stbtt_ScaleForPixelHeight(&font.info, pixel_height);
+	var it = view.iterator();
+	var pen: f32 = 0;
+	var previous: ?u21 = null;
+	while (it.nextCodepoint()) |cp| {
+		if (previous) |p| pen += @as(f32, @floatFromInt(c.stbtt_GetCodepointKernAdvance(&font.info, @intCast(p), @intCast(cp)))) * scale;
+		var advance: c_int = 0;
+		var bearing: c_int = 0;
+		c.stbtt_GetCodepointHMetrics(&font.info, @intCast(cp), &advance, &bearing);
+		pen += @as(f32, @floatFromInt(advance)) * scale;
+		previous = cp;
+	}
+	return pen;
+}
+
+/// Advance of one space at `pixel_height`.
+pub fn spaceAdvance(font: *const Font, pixel_height: f32) f32 {
+	return textAdvance(font, " ", pixel_height) catch unreachable;
+}
+
+/// Row of the baseline in a renderLine image, counted below the top padding.
+pub fn baselineOffset(font: *const Font, pixel_height: f32) u32 {
+	const scale = c.stbtt_ScaleForPixelHeight(&font.info, pixel_height);
+	var ascent: c_int = 0;
+	var descent: c_int = 0;
+	var line_gap: c_int = 0;
+	c.stbtt_GetFontVMetrics(&font.info, &ascent, &descent, &line_gap);
+	return @intFromFloat(@ceil(@as(f32, @floatFromInt(ascent)) * scale));
+}
+
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;
@@ -192,4 +226,24 @@ test "text whose glyphs the font lacks is an error, never a silent label mismatc
 	try testing.expectError(error.MissingGlyph, renderLine(testing.allocator, &font, "A中", .{}));
 	try testing.expectError(error.EmptyText, renderLine(testing.allocator, &font, "", .{}));
 	try testing.expectError(error.InvalidUtf8, renderLine(testing.allocator, &font, "\xff", .{}));
+}
+
+test "textAdvance predicts renderLine's canvas width; baselineOffset is where ink rests" {
+	const font = try testFont();
+	const style: LineStyle = .{ .pixel_height = 30, .padding = 5 };
+	for ([_][]const u8{ "x", "Hello", "AVA Wolf", "café, naïve" }) |t| {
+		const img = try renderLine(testing.allocator, &font, t, style);
+		defer img.deinit(testing.allocator);
+		const advance = try textAdvance(&font, t, style.pixel_height);
+		try testing.expectEqual(img.width, @as(u32, @intFromFloat(@ceil(advance))) + 2 * style.padding + 1);
+	}
+	// "x" has no descender: its lowest ink row is the one just above the baseline.
+	const img = try renderLine(testing.allocator, &font, "x", style);
+	defer img.deinit(testing.allocator);
+	var lowest: u32 = 0;
+	for (0..img.height) |y| for (0..img.width) |x| {
+		if (img.at(@intCast(x), @intCast(y)) < 200) lowest = @intCast(y);
+	};
+	try testing.expectEqual(style.padding + baselineOffset(&font, style.pixel_height) - 1, lowest);
+	try testing.expect(spaceAdvance(&font, 30) > 3 and spaceAdvance(&font, 30) < 15);
 }

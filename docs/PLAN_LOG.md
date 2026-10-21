@@ -42,3 +42,6 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [PLAN] Architecture 2 vs 1: no accuracy or doubled-letter difference, 1.5x slower training; architecture 1 stays (done 2026-10-21 06:50 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] [PLAN] Layout: line height from vertical strips and component erasure relative to it; engraving page 9 -> 255 words, dense reference sheet 322 -> 1136 (done 2026-10-21 06:52 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] [PLAN] Ablation v6, full recipe framed: 16.8% vs 7.7% unframed, framing stays off (done 2026-10-21 06:59 EDT)
+- [x] [PLAN] Repo made private (BDFN, 2026-10-21 09:07 EDT) (done 2026-10-21 09:10 EDT)
+- [x] [PLAN] License: all rights reserved (BDFN) (done 2026-10-21 09:20 EDT)
+- [x] [PLAN] Architecture 3 (third temporal layer) vs 1 from scratch: better on synthetic, not on real lines; architecture 1 stays (done 2026-10-21 07:50 EDT)

@@ -12,15 +12,21 @@
 - [ ] Reader marks, procedural (BDFN): stroke and ink models per instrument in src/synth/marks.zig; BDFN judges side by side against the vetted reference images and the code is refined from his notes; generated images stay out of training
 - [ ] Seeded generation via the sibling random project (BDFN): its Zig core gives bit-identical streams across OSes and CPUs, so training data regenerates identically on every machine; swap it in behind the injected std.Random where float math is also checked for cross-machine equality
 - [ ] Smartphone photos of sheets among real objects (desk items, pens, wood, tile), perspective and lighting (BDFN) (context: docs/plan_context/synthetic-pages.md)
+- [x] Synthetic pages step 1 + damage part 1: src/synth/page.zig, page_damage.zig, ocrz-synth-pages, ocrz-page-eval, truth format docs/synthetic-page-truth.md (done 2026-10-21 17:30 EDT)
+- [ ] Layout baseline on 200 held-out synthetic pages (text weights): clean P 0.59 R 0.89 at IoU 0.5 (proportional P 0.88 R 0.97, monospace P 0.15 R 0.51); default damage P 0.50 R 0.78; read-page CER 4.6% clean, 28.0% damaged
+- [ ] Layout: monospaced single-column pages split at every word gap by XY-cut (typewritten legal pages are monospaced); fix the vertical-cut threshold relative to line height
+- [ ] Layout: thin weights (Thin, Hairline, Fira Two/Four) give zero lines on some pages; decide whether they belong in page training data
+- [ ] Deskew: level multi-column pages with unaligned baselines estimate up to 0.8 degrees of skew; mean error 0.33 degrees on damaged pages
+- [ ] Damaged-page CER is dominated by line order and omissions, not misreads (one page inspected); measure order separately from character errors
+- [ ] Synthetic pages: some clean pages look far too loosely leaded (about 1.7x the type size by eye; drawn 1.15-1.45x, the ink-clearance push-down suspected); measure from truth and fix
+- [ ] Synthetic text: Gutenberg ASCII "--" becomes an em dash (and similar typesetting conventions) when rendered as print, for lines and pages
+- [ ] Synthetic pages next: illegible marking for destructive damage (tears, staples), reader marks, print processes, structure (drop caps, TOC leaders, mixed scripts)
 - [ ] Word layer next: end-of-line junk (28 lines), recognizer+LM both wrong (143 lines, 438 edits) need new evidence (word-shape layer), not weights
 - [ ] Decode scaling: lattice decode is 1.5 ms/line on one thread but about 14 ms/line per thread at 32 threads (load average ~11); find the contention (allocator? arena per call?) before parallel decoding in read-page
 - [x] Handoff format by experiment: tie on validation (3.73% both); lattice chosen as the more general container (test gap unconfirmed) (done 2026-10-21 14:05 EDT, aa9a640)
 - [ ] Layered pipeline (BDFN): layout -> glyph lattice -> word layer -> ordering -> line joiner -> dehyphenator -> output with provenance; each layer separately tested, pluggable, weighted; LM decoder goes into read-page as the word layer (context: docs/plan_context/layered-pipeline.md)
 - [ ] Confusable pairs: measured, a small share (4-5% of error regions; biggest is old-style 1 read as I, 220 on NOD); low priority: targeted synthetic lines plus a tracking (tight letter spacing) augmentation (context: docs/plan_context/layered-pipeline.md)
-- [x] Repo made private (BDFN, 2026-10-21 09:07 EDT) (done 2026-10-21 09:10 EDT)
-- [x] License: all rights reserved (BDFN) (done 2026-10-21 09:20 EDT)
 - [ ] Train on real lines (BDFN: train on anything licensed for it): BnL antiqua+fraktur except the validation and test residues, then GT4HistOCR; trainer needs a real-line source mixed with synthetic
-- [x] Architecture 3 (third temporal layer) vs 1 from scratch: better on synthetic, not on real lines; architecture 1 stays (done 2026-10-21 07:50 EDT)
 - [ ] Run 5: architecture 1 from scratch to step 16500 (unframed recipe, Fraktur fonts), compare with run4-final on validation
 - [ ] Language model (BDFN: whole-word and context layers): multilingual Romance+Germanic character LM plus word lexicon bonus in beam search; measure on BnL validation and private scans; ship as an optional data file (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Word layer in the reader: core lattice/beam/LM file, ocrz_lm_load + read_*_with, `--lm`, WASM; BnL val 5.24% -> 3.70%, NOD 3.22% -> 2.68% strict (p < 1e-4) (done 2026-10-21 18:10 EDT) (context: docs/plan_context/real-scan-accuracy.md)
