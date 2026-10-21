@@ -10,7 +10,7 @@
 - [x] CTC on rescaled probabilities: 5.5 -> 2.4 ms per 300-frame line (done 2026-10-21 02:12 EDT, 0590dab)
 - [ ] At 04:45 EDT: stop paused CPU run 3, resume it from run3.ocrz with --device gpu at idle priority
 - [x] CTC on the GPU: 2,300 lines/s with 16 render threads (done 2026-10-21 02:24 EDT, 74480d8)
-- [ ] GPU kernel speed: im2col+GEMM efficiency (GPU is now ~85% busy), fused conv kernels
+- [ ] GPU kernel speed: GEMMs are 67% of kernel time (64-row tiles waste half on 32-channel layers); try 32x128 tiles or implicit-GEMM conv (profile with --gpu-profile true)
 - [ ] Benchmark gates via the performance-profiling contract (./bm) for CTC, GEMM and trainer throughput
 - [ ] Speed: GEMM efficiency on small-K convolutions (CPU)
 - [x] Layout: deskew (private page 16.3% -> 14.4% CER) and Sauvola binarization (done 2026-10-21 02:33 EDT, d19ae18)
