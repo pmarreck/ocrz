@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Compare ocrz, Tesseract and a scan's existing text layer without ground
+# truth: render one page per scanned PDF, read it with each engine, and score
+# each output by the share of its words found in a lexicon built from the text
+# corpus ("valid words"). An engine that reads more real words from the same
+# page read more of it correctly. The measure is crude: names, numbers and
+# other languages lower every engine alike.
+#
+# Usage: [OCRZ_BIN=path] [LIMIT=20] [HOST=thelio] [TESSERACT_LANGS=eng]
+#        tools/adjudicate-scans INVENTORY.json MODEL OUT_DIR
+# INVENTORY.json is a scan inventory (records with path, pages, host,
+# classification); OUT_DIR receives page images and outputs and should be
+# private (it holds scanned pages).
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+INVENTORY="${1:?usage: adjudicate-scans INVENTORY.json MODEL OUT_DIR}"
+MODEL="${2:?usage: adjudicate-scans INVENTORY.json MODEL OUT_DIR}"
+OUT="${3:?usage: adjudicate-scans INVENTORY.json MODEL OUT_DIR}"
+OCRZ="${OCRZ_BIN:-$ROOT/zig-out/bin/ocrz}"
+LANGS="${TESSERACT_LANGS:-eng}"
+mkdir -p "$OUT"
+
+lexicon="$OUT/lexicon.txt"
+if [[ ! -s "$lexicon" ]]; then
+	find "$ROOT/corpus/cache/gutenberg" -name '*.txt' -print0 | xargs -0 cat |
+		LC_ALL=C.UTF-8 gawk '{ n = split(tolower($0), w, /[^[:alpha:]]+/); for (i = 1; i <= n; i++) if (length(w[i]) >= 2) c[w[i]]++ }
+			END { for (k in c) if (c[k] >= 2) print k }' | sort > "$lexicon"
+fi
+
+# Share of 2+-letter words in a text file that are in the lexicon, and their count.
+valid_words() {
+	LC_ALL=C.UTF-8 gawk -v lex="$lexicon" 'BEGIN { while ((getline word < lex) > 0) ok[word] = 1 }
+		{ n = split(tolower($0), w, /[^[:alpha:]]+/); for (i = 1; i <= n; i++) if (length(w[i]) >= 2) { t++; v += (w[i] in ok) } }
+		END { printf "%d %d\n", v, t }' "$1"
+}
+
+declare -A valid total
+for e in ocrz tesseract layer; do valid[$e]=0; total[$e]=0; done
+printf '%-40s %14s %14s %14s\n' page ocrz tesseract layer
+jq -r --arg host "${HOST:-thelio}" '[.[] | select(.host == $host and .classification == "scan_with_text")] | unique_by(.path | split("/") | last) | .[] | "\(.pages)\t\(.path)"' "$INVENTORY" |
+	head -n "${LIMIT:-20}" > "$OUT/selection.tsv"
+while IFS=$'\t' read -r pages pdf; do
+	page=$(( (pages + 1) / 2 ))
+	id="$(printf '%s:%s' "$pdf" "$page" | sha256sum | cut -c1-12)"
+	dir="$OUT/$id"
+	mkdir -p "$dir"
+	[[ -s "$dir/page.pgm" ]] || pdftoppm -f "$page" -l "$page" -r 300 -gray -singlefile "$pdf" "$dir/page" >/dev/null 2>&1
+	[[ -s "$dir/page.pgm" ]] || continue
+	[[ -s "$dir/layer.txt" ]] || pdftotext -f "$page" -l "$page" -layout "$pdf" "$dir/layer.txt" 2>/dev/null
+	"$OCRZ" read-page --model "$MODEL" "$dir/page.pgm" > "$dir/ocrz.txt" 2>/dev/null
+	[[ -s "$dir/tesseract.txt" ]] || tesseract "$dir/page.pgm" stdout -l "$LANGS" 2>/dev/null > "$dir/tesseract.txt"
+	printf "%-40s" "$(basename "$pdf" | cut -c1-33) p$page"
+	for e in ocrz tesseract layer; do
+		read -r v t < <(valid_words "$dir/$e.txt")
+		valid[$e]=$(( ${valid[$e]} + v )); total[$e]=$(( ${total[$e]} + t ))
+		awk -v v="$v" -v t="$t" 'BEGIN { printf " %5.1f%% of %5d", t ? 100 * v / t : 0, t }'
+	done
+	echo
+done < "$OUT/selection.tsv"
+printf '%-40s' "all pages"
+for e in ocrz tesseract layer; do awk -v v="${valid[$e]}" -v t="${total[$e]}" 'BEGIN { printf " %5.1f%% of %5d", t ? 100 * v / t : 0, t }'; done
+echo

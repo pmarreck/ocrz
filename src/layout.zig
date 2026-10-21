@@ -98,6 +98,63 @@ fn boxSum(table: []const u64, stride: usize, x0: usize, y0: usize, x1: usize, y1
 	return table[y1 * stride + x1] + table[y0 * stride + x0] - table[y0 * stride + x1] - table[y1 * stride + x0];
 }
 
+/// Rules (thin lines between columns or under headings), banner bars and
+/// edge bars are ink that no text produces: runs far longer than a stroke.
+/// Erasing them lets XY-cut see the gutters they cross. Thresholds scale with
+/// the median vertical ink run (text strokes, on most pages), with floors
+/// proportional to the page size.
+const rule_vertical_multiple = 6;
+const rule_horizontal_multiple = 12;
+
+fn removeRules(allocator: Allocator, ink: []bool, width: u32, height: u32) Allocator.Error!void {
+	var runs: std.ArrayList(u32) = .empty;
+	defer runs.deinit(allocator);
+	for (0..width) |x| {
+		var y: usize = 0;
+		while (y < height) {
+			while (y < height and !ink[y * width + x]) y += 1;
+			const start = y;
+			while (y < height and ink[y * width + x]) y += 1;
+			if (y > start) try runs.append(allocator, @intCast(y - start));
+		}
+	}
+	if (runs.items.len == 0) return;
+	std.mem.sort(u32, runs.items, {}, std.sort.asc(u32));
+	const stroke = @max(1, runs.items[runs.items.len / 2]);
+	// Page-proportional floors keep halftone dots, which drag the median down,
+	// from shrinking the thresholds below real strokes.
+	const long_vertical = @max(stroke * rule_vertical_multiple, height / 12);
+	const long_horizontal = @max(stroke * rule_horizontal_multiple, width / 6);
+	// Mark both directions before erasing, so a rule's crossing is not split.
+	const doomed = try allocator.alloc(bool, ink.len);
+	defer allocator.free(doomed);
+	@memset(doomed, false);
+	for (0..width) |x| {
+		var y: usize = 0;
+		while (y < height) {
+			while (y < height and !ink[y * width + x]) y += 1;
+			const start = y;
+			while (y < height and ink[y * width + x]) y += 1;
+			if (y - start > long_vertical) for (start..y) |yy| {
+				doomed[yy * width + x] = true;
+			};
+		}
+	}
+	for (0..height) |y| {
+		const row = ink[y * width ..][0..width];
+		var x: usize = 0;
+		while (x < width) {
+			while (x < width and !row[x]) x += 1;
+			const start = x;
+			while (x < width and row[x]) x += 1;
+			if (x - start > long_horizontal) @memset(doomed[y * width + start ..][0 .. x - start], true);
+		}
+	}
+	for (ink, doomed) |*i, d| {
+		if (d) i.* = false;
+	}
+}
+
 /// Minimum gray-level spread for a page to contain any ink at all.
 pub const min_contrast = 48;
 
@@ -272,6 +329,7 @@ pub fn findLines(allocator: Allocator, page: Gray) Allocator.Error![]Box {
 	if (std.mem.max(u8, page.pixels) - std.mem.min(u8, page.pixels) < min_contrast) return allocator.alloc(Box, 0);
 	const ink = try inkMask(allocator, page);
 	defer allocator.free(ink);
+	try removeRules(allocator, ink, page.width, page.height);
 	var analyzer: Analyzer = .{ .allocator = allocator, .width = page.width, .ink = ink, .line_height = 0 };
 	errdefer analyzer.lines.deinit(allocator);
 	const whole: Region = .{ .x0 = 0, .y0 = 0, .x1 = page.width, .y1 = page.height };
@@ -455,4 +513,29 @@ test "a heading close above two columns still lets the columns separate" {
 	try expectNear(heading, lines[0], 6);
 	for (left, lines[1..4]) |t, l| try expectNear(t, l, 6);
 	for (right, lines[4..7]) |t, l| try expectNear(t, l, 6);
+}
+
+test "column rules, banner bars and edge bars do not hide the columns" {
+	const page = try blankPage(testing.allocator, 760, 420);
+	defer page.deinit(testing.allocator);
+	const left = [_]Box{ .{ .x = 20, .y = 80, .width = 300, .height = 20 }, .{ .x = 20, .y = 112, .width = 300, .height = 20 }, .{ .x = 20, .y = 144, .width = 260, .height = 20 } };
+	const right = [_]Box{ .{ .x = 380, .y = 80, .width = 300, .height = 20 }, .{ .x = 380, .y = 112, .width = 280, .height = 20 } };
+	for (left) |b| drawLine(page, b);
+	for (right) |b| drawLine(page, b);
+	// A thin rule between the columns, a solid banner across the top and a
+	// thick bar down the right edge, as on reference sheets and newspapers.
+	for (60..400) |y| for (349..351) |x| {
+		page.pixels[y * page.width + x] = 20;
+	};
+	for (20..50) |y| for (10..700) |x| {
+		page.pixels[y * page.width + x] = 15;
+	};
+	for (0..420) |y| for (720..750) |x| {
+		page.pixels[y * page.width + x] = 15;
+	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 5), lines.len);
+	for (left, lines[0..3]) |t, l| try expectNear(t, l, 6);
+	for (right, lines[3..5]) |t, l| try expectNear(t, l, 6);
 }
