@@ -36,3 +36,5 @@ unsettled; the ledger exists so that what any model saw can be answered later.
 | BnL antiqua test and validation residues (lines 1 and 10 mod 19) | CC0-1.0 | Test and tuning sets |
 | BDFN's private scans (corpus/private, never committed) | Private | Valid-word comparison against Tesseract |
 | Tesseract 5.5.3 with tessdata_best eng, deu, fra | Apache-2.0 | Reference engine |
+| Noisy OCR Dataset (NOD), Old Books: clean color and bilevel pages with ground truth (zenodo.org/records/5068735) | CC-BY-4.0 (attribution if results or data are published) | Out-of-source page-level test set |
+| Apple Vision (macOS 26 Vision framework, run on BDFN's Mac) | Apple software license; used only to produce comparison readings | Reference engine |
