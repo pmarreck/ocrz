@@ -164,3 +164,24 @@ Their hatching, thousands of tiny strokes, also set the median component height
 that large-component erasure used as a character size, so text could be erased
 as "large". Now line height is the median of row runs within 16 vertical strips,
 and components are erased when taller than 4 lines or wider than 18 lines.
+
+### All local scans, and touching lines (2026-10-21)
+
+One page from each of the 145 distinct scanned PDFs with a text layer on the
+development machine. "Valid" is the number of words found in the lexicon.
+
+| Layout version | ocrz | Tesseract | text layer |
+|---|---|---|---|
+| strips (above) | 89.8% of 41,263 (37,054 valid) | 91.5% of 43,083 (39,421) | 91.0% of 42,776 |
+| + bands cut at deep row-profile valleys | 87.3% of 44,094 (38,494) | | |
+| + a cut needs a line body on both sides | 88.4% of 43,689 (38,621) | | |
+
+The largest loss was a low-resolution page (about 14-px lines) of tightly set
+text whose ascenders and descenders touch, so no blank row separates lines:
+several lines formed one band, read as garbage or rejected as a picture. Bands
+taller than 1.5 lines are now cut where the row ink count falls below 0.3 of
+the band's median (text dips between lines; picture texture does not). The
+first version also cut large headings at their sparse ascender rows; requiring
+dense rows on both sides of a cut removed most of those losses. Against the
+version before valley cuts, 30 pages gain more than five valid words and 3 lose
+more than five (at most 10).

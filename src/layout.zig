@@ -383,9 +383,67 @@ const Analyzer = struct {
 			while (y < r.y1 and self.rowCount(r, y) >= minCount(r.x1 - r.x0)) y += 1;
 			if (y - start < min_band) continue;
 			const band = self.trim(.{ .x0 = r.x0, .y0 = start, .x1 = r.x1, .y1 = y }) orelse continue;
-			if (!self.looksLikeText(band)) continue;
-			try self.lines.append(self.allocator, .{ .x = band.x0, .y = band.y0, .width = band.x1 - band.x0, .height = band.y1 - band.y0 });
+			try self.emitBand(band);
 		}
+	}
+
+	/// A band from rows of tightly set lines whose ascenders and descenders
+	/// touch spans several lines. Its row profile still dips deeply between
+	/// lines (only those strokes cross), unlike a picture's even texture, so it
+	/// is cut at the lowest row of each deep valley at least half a line inside
+	/// that has a line body (dense rows) on both sides; a large heading's
+	/// sparse ascender or descender rows have none on one side.
+	fn emitBand(self: *Analyzer, band: Region) Allocator.Error!void {
+		const height = band.y1 - band.y0;
+		if (height * 2 > self.line_height * 3) {
+			const counts = try self.allocator.alloc(u32, height);
+			defer self.allocator.free(counts);
+			for (counts, band.y0..) |*c, y| c.* = self.rowCount(band, @intCast(y));
+			const sorted = try self.allocator.dupe(u32, counts);
+			defer self.allocator.free(sorted);
+			std.mem.sort(u32, sorted, {}, std.sort.asc(u32));
+			const valley = @as(f32, @floatFromInt(sorted[sorted.len / 2])) * max_valley_fraction;
+			const margin = self.line_height / 2;
+			// dense_before[k]: rows above the valley threshold among the first k.
+			const dense_before = try self.allocator.alloc(u32, height + 1);
+			defer self.allocator.free(dense_before);
+			dense_before[0] = 0;
+			for (counts, 0..) |c, k| dense_before[k + 1] = dense_before[k] + @intFromBool(@as(f32, @floatFromInt(c)) > valley);
+			const min_body = @max(1, self.line_height / 4);
+			var top = band.y0;
+			var i: u32 = margin;
+			while (i + margin < height) {
+				if (@as(f32, @floatFromInt(counts[i])) > valley) {
+					i += 1;
+					continue;
+				}
+				// The middle of the valley's lowest rows.
+				const run_start = i;
+				var lowest = counts[i];
+				while (i < height and @as(f32, @floatFromInt(counts[i])) <= valley) : (i += 1) lowest = @min(lowest, counts[i]);
+				var first = run_start;
+				while (counts[first] != lowest) first += 1;
+				var last = i - 1;
+				while (counts[last] != lowest) last -= 1;
+				const cut_at = band.y0 + (first + last + 1) / 2;
+				const above = dense_before[cut_at - band.y0] - dense_before[top - band.y0];
+				const below = dense_before[height] - dense_before[cut_at - band.y0];
+				if (cut_at - top >= margin and above >= min_body and below >= min_body) {
+					try self.emitText(.{ .x0 = band.x0, .y0 = top, .x1 = band.x1, .y1 = cut_at });
+					top = cut_at;
+				}
+			}
+			if (top != band.y0) return self.emitText(.{ .x0 = band.x0, .y0 = top, .x1 = band.x1, .y1 = band.y1 });
+		}
+		try self.emitText(band);
+	}
+
+	const max_valley_fraction = 0.3;
+
+	fn emitText(self: *Analyzer, region: Region) Allocator.Error!void {
+		const band = self.trim(region) orelse return;
+		if (!self.looksLikeText(band)) return;
+		try self.lines.append(self.allocator, .{ .x = band.x0, .y = band.y0, .width = band.x1 - band.x0, .height = band.y1 - band.y0 });
 	}
 };
 
@@ -683,6 +741,54 @@ test "an engraving of fine disconnected strokes beside a text column does not hi
 	defer testing.allocator.free(lines);
 	try testing.expect(lines.len >= text.len);
 	for (text, lines[0..text.len]) |t, l| try expectNear(t, l, 6);
+}
+
+test "lines set so tightly that ascenders and descenders touch are still separated" {
+	// Each 20-px line has a dense core (x-height) and sparse ascender and
+	// descender rows; with no blank row between lines they form one band whose
+	// row profile still dips deeply between lines. A normally leaded paragraph
+	// below gives the line height.
+	const page = try blankPage(testing.allocator, 600, 420);
+	defer page.deinit(testing.allocator);
+	var text: [11]Box = undefined;
+	for (&text, 0..) |*b, i| {
+		const top: u32 = if (i < 7) @intCast(40 + 20 * i) else @intCast(240 + 32 * (i - 7));
+		b.* = .{ .x = 30, .y = top, .width = 500, .height = 20 };
+		for (b.y..b.y + b.height) |y| for (b.x..b.x + b.width) |x| {
+			const row = y - b.y;
+			const core = row >= 4 and row < 16;
+			const stroke = (x - b.x) % 6 < 2;
+			const tall = (x - b.x + 18 * i) % 42 < 2;
+			if (stroke and (core or tall)) page.pixels[y * page.width + x] = 30;
+		};
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(text.len, lines.len);
+	for (text, lines) |t, l| try expectNear(t, l, 5);
+}
+
+test "a large heading whose ascender rows are sparse stays one line" {
+	// A 60-px heading over 20-px body lines: its top third holds only the
+	// ascenders and its bottom sixth only descenders, both well below the
+	// valley threshold, but neither side of such a cut holds a line body.
+	const page = try blankPage(testing.allocator, 700, 300);
+	defer page.deinit(testing.allocator);
+	const heading: Box = .{ .x = 30, .y = 30, .width = 605, .height = 60 };
+	for (heading.y..heading.y + heading.height) |y| for (heading.x..heading.x + heading.width) |x| {
+		const row = y - heading.y;
+		const body = row >= 20 and row < 50;
+		const stroke = (x - heading.x) % 15 < 5;
+		const tall = (x - heading.x) % 90 < 5;
+		if (stroke and (body or tall)) page.pixels[y * page.width + x] = 30;
+	};
+	const body = [_]Box{ .{ .x = 30, .y = 130, .width = 600, .height = 20 }, .{ .x = 30, .y = 162, .width = 580, .height = 20 }, .{ .x = 30, .y = 194, .width = 600, .height = 20 }, .{ .x = 30, .y = 226, .width = 590, .height = 20 } };
+	for (body) |b| drawLine(page, b);
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 1 + body.len), lines.len);
+	try expectNear(heading, lines[0], 5);
+	for (body, lines[1..]) |b, l| try expectNear(b, l, 5);
 }
 test "a dashed column rule does not merge the columns" {
 	const page = try blankPage(testing.allocator, 700, 300);
