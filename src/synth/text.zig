@@ -4,7 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Random = std.Random;
-const charset = @import("charset");
+const charset = @import("ocrz").charset;
 
 /// The body of a Project Gutenberg plain-text file, between its START and END markers.
 pub fn stripGutenberg(text: []const u8) []const u8 {

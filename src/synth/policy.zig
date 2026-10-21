@@ -4,7 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Random = std.Random;
-const Gray = @import("image").Gray;
+const Gray = @import("ocrz").image.Gray;
 const degrade = @import("degrade");
 
 /// Probability of each effect and the range of its strength.

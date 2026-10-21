@@ -6,7 +6,7 @@
 const std = @import("std");
 const render = @import("render");
 const policy = @import("policy");
-const image = @import("image");
+const image = @import("ocrz").image;
 
 pub fn main(init: std.process.Init) !void {
 	const gpa = init.gpa;

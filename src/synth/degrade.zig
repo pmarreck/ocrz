@@ -5,7 +5,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Random = std.Random;
-const Gray = @import("image").Gray;
+const Gray = @import("ocrz").image.Gray;
 
 pub const Aging = struct {
 	/// Paper brightness after aging (255 = still white).

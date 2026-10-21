@@ -4,7 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("c");
-const Gray = @import("image").Gray;
+const Gray = @import("ocrz").image.Gray;
 
 pub const Font = struct {
 	info: c.stbtt_fontinfo,
