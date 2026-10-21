@@ -7,6 +7,11 @@
 //!                     [--wordfix true] [--fix-confidences a,b] [--fix-edits a,b]
 //!                     [--fix-bonuses a,b] [--fix-margins a,b] [--fix-lm a,b]
 //!                     (whole-word layer, tools/wordfix.zig, over the best path)
+//!                     [--lm-out FILE] [--value-bits N] [--lexicon-bits N] [--lm-verify true]
+//!                     (also write the model as a compact LM file, tools/lm_file.zig;
+//!                     verify compares its probabilities with the in-memory model)
+//!                     [--lm-file FILE]  (decode with a loaded LM file instead of
+//!                     training; without --model, only load, validate and time it)
 //! The n-gram model is trained on the corpus's training books with
 //! typographic quotes applied. Logits are computed once per line; each
 //! weight/bonus pair is then decoded and scored (CER over the whole set).
@@ -17,6 +22,7 @@ const corpus_split = @import("corpus_split");
 const lm = @import("lm");
 const wordfix = @import("wordfix");
 const lattice = @import("lattice");
+const lm_file = @import("lm_file");
 
 const Line = struct { logits: ocrz.recognize.Logits, truth: []const u8, name: []const u8 = "" };
 
@@ -34,7 +40,7 @@ fn parseList(arena: std.mem.Allocator, value: []const u8) ![]f32 {
 
 /// Trains on runs of known characters; an unknown character restarts context.
 /// The runs' words also go into `lexicon` (and `words`, if given).
-fn trainBook(gpa: std.mem.Allocator, model: *lm.NGram, lexicon: *lm.Lexicon, words: ?*wordfix.WordList, book: []const u8) !void {
+fn trainBook(gpa: std.mem.Allocator, model: *lm.NGram, lexicon: *lm.Lexicon, words: ?*wordfix.WordList, counts: ?*lm_file.Counts, book: []const u8) !void {
 	var run: std.ArrayList(u32) = .empty;
 	defer run.deinit(gpa);
 	var it = (std.unicode.Utf8View.init(book) catch return).iterator();
@@ -45,12 +51,14 @@ fn trainBook(gpa: std.mem.Allocator, model: *lm.NGram, lexicon: *lm.Lexicon, wor
 			try model.train(gpa, run.items);
 			try lexicon.addText(gpa, run.items);
 			if (words) |w| try w.addText(gpa, run.items);
+			if (counts) |c| try c.train(gpa, run.items);
 			run.clearRetainingCapacity();
 		}
 	}
 	try model.train(gpa, run.items);
 	try lexicon.addText(gpa, run.items);
 	if (words) |w| try w.addText(gpa, run.items);
+	if (counts) |c| try c.train(gpa, run.items);
 }
 
 /// Letters of the alphabet's scripts: Latin (with Latin-1, Extended-A/B and
@@ -184,6 +192,8 @@ const LatticeJob = struct {
 	lexicon: *const lm.Lexicon,
 	options: lm.BeamOptions,
 	beam: f32,
+	/// When set, decode with this loaded LM file instead of model and lexicon.
+	file: ?*const lm_file.Model = null,
 	next: *std.atomic.Value(usize),
 	bytes: []usize,
 	edits: u64 = 0,
@@ -210,7 +220,10 @@ const LatticeJob = struct {
 			var labels: []u32 = undefined;
 			if (self.beam < 0) {
 				const t0 = nowNs();
-				labels = try lm.beamSearchWords(gpa, lg.scores, lg.frames, lg.classes, self.model, self.lexicon, self.options);
+				labels = if (self.file) |file|
+					try lm.beamSearchWordsWith(gpa, lg.scores, lg.frames, lg.classes, @as(?*const lm_file.Model, file), @as(?*const lm_file.Model, file), self.options)
+				else
+					try lm.beamSearchWords(gpa, lg.scores, lg.frames, lg.classes, self.model, self.lexicon, self.options);
 				self.decode_ns += nowNs() - t0;
 				self.bytes[i] = lg.frames * lg.classes * @sizeOf(f32);
 			} else {
@@ -222,7 +235,10 @@ const LatticeJob = struct {
 				const t1 = nowNs();
 				const received = try lattice.decode(gpa, encoded);
 				defer received.deinit(gpa);
-				labels = try lm.beamSearchLattice(gpa, received.slots(), lg.classes, self.model, self.lexicon, self.options);
+				labels = if (self.file) |file|
+					try lm.beamSearchLatticeWith(gpa, received.slots(), lg.classes, @as(?*const lm_file.Model, file), @as(?*const lm_file.Model, file), self.options)
+				else
+					try lm.beamSearchLattice(gpa, received.slots(), lg.classes, self.model, self.lexicon, self.options);
 				const t2 = nowNs();
 				self.build_ns += t1 - t0;
 				self.decode_ns += t2 - t1;
@@ -349,7 +365,7 @@ fn diagnose(arena: std.mem.Allocator, io: std.Io, path: []const u8, lines: []Lin
 	try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = out.items });
 }
 
-fn latticeSweep(arena: std.mem.Allocator, lines: []const Line, model: *const lm.NGram, lexicon: *const lm.Lexicon, options: lm.BeamOptions, beams: []const f32, threads: usize) !void {
+fn latticeSweep(arena: std.mem.Allocator, lines: []const Line, model: *const lm.NGram, lexicon: *const lm.Lexicon, file: ?*const lm_file.Model, options: lm.BeamOptions, beams: []const f32, threads: usize) !void {
 	std.debug.print("lattice: beam | oracle CER | reachable lines | CER | bytes/line mean p95 | build ms/line | decode ms/line\n", .{});
 	const sizes = try arena.alloc(usize, lines.len);
 	for (beams) |beam| {
@@ -357,7 +373,7 @@ fn latticeSweep(arena: std.mem.Allocator, lines: []const Line, model: *const lm.
 		const jobs = try arena.alloc(LatticeJob, threads);
 		const handles = try arena.alloc(std.Thread, threads);
 		for (jobs, handles) |*j, *h| {
-			j.* = .{ .lines = lines, .model = model, .lexicon = lexicon, .options = options, .beam = beam, .next = &next, .bytes = sizes };
+			j.* = .{ .lines = lines, .model = model, .lexicon = lexicon, .file = file, .options = options, .beam = beam, .next = &next, .bytes = sizes };
 			h.* = try std.Thread.spawn(.{}, LatticeJob.run, .{j});
 		}
 		var sum: LatticeJob = .{ .lines = lines, .model = model, .lexicon = lexicon, .options = options, .beam = beam, .next = &next, .bytes = sizes };
@@ -413,29 +429,67 @@ pub fn main(init: std.process.Init) !void {
 	var lattice_beams: []const f32 = &.{};
 	var diagnose_widths: []const f32 = &.{};
 	var diagnose_out: ?[]const u8 = null;
+	var lm_out: ?[]const u8 = null;
+	var lm_in: ?[]const u8 = null;
+	var value_bits: u8 = 0;
+	var lexicon_bits: u8 = 16;
+	var lm_verify = false;
 	var i: usize = 1;
 	while (i + 1 < args.len) : (i += 2) {
 		const flag = args[i];
 		const v = args[i + 1];
-		if (std.mem.eql(u8, flag, "--corpus")) corpus_dir = v else if (std.mem.eql(u8, flag, "--model")) model_path = v else if (std.mem.eql(u8, flag, "--eval")) eval_dir = v else if (std.mem.eql(u8, flag, "--order")) order = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--width")) width = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--threads")) threads = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--weights")) weights = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--bonuses")) bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-count")) min_count = try std.fmt.parseInt(u32, v, 10) else if (std.mem.eql(u8, flag, "--word-bonuses")) word_bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--unknown-penalties")) unknown_penalties = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-word-lengths")) min_lengths = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--wordfix")) use_fix = std.mem.eql(u8, v, "true") else if (std.mem.eql(u8, flag, "--fix-over-beam")) fix_over_beam = std.mem.eql(u8, v, "true") else if (std.mem.eql(u8, flag, "--fix-confidences")) fix_confidences = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-edits")) fix_edits = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-bonuses")) fix_bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-margins")) fix_margins = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-lm")) fix_lm = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--lattice-beams")) lattice_beams = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--diagnose-widths")) diagnose_widths = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--diagnose-out")) diagnose_out = v else usage();
+		if (std.mem.eql(u8, flag, "--corpus")) corpus_dir = v else if (std.mem.eql(u8, flag, "--model")) model_path = v else if (std.mem.eql(u8, flag, "--eval")) eval_dir = v else if (std.mem.eql(u8, flag, "--order")) order = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--width")) width = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--threads")) threads = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--weights")) weights = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--bonuses")) bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-count")) min_count = try std.fmt.parseInt(u32, v, 10) else if (std.mem.eql(u8, flag, "--word-bonuses")) word_bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--unknown-penalties")) unknown_penalties = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-word-lengths")) min_lengths = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--wordfix")) use_fix = std.mem.eql(u8, v, "true") else if (std.mem.eql(u8, flag, "--fix-over-beam")) fix_over_beam = std.mem.eql(u8, v, "true") else if (std.mem.eql(u8, flag, "--fix-confidences")) fix_confidences = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-edits")) fix_edits = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-bonuses")) fix_bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-margins")) fix_margins = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-lm")) fix_lm = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--lattice-beams")) lattice_beams = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--lm-out")) lm_out = v else if (std.mem.eql(u8, flag, "--lm-file")) lm_in = v else if (std.mem.eql(u8, flag, "--value-bits")) value_bits = try std.fmt.parseInt(u8, v, 10) else if (std.mem.eql(u8, flag, "--lexicon-bits")) lexicon_bits = try std.fmt.parseInt(u8, v, 10) else if (std.mem.eql(u8, flag, "--lm-verify")) lm_verify = std.mem.eql(u8, v, "true") else if (std.mem.eql(u8, flag, "--diagnose-widths")) diagnose_widths = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--diagnose-out")) diagnose_out = v else usage();
 	}
-	if (i != args.len or corpus_dir == null or model_path == null or eval_dir == null) usage();
+	if (i != args.len) usage();
+	if (lm_in == null and corpus_dir == null) usage();
+	if (lm_in == null and (model_path == null or eval_dir == null) and lm_out == null) usage();
 
 	const classes = ocrz.charset.class_count;
 	var ngram = lm.NGram.init(order, classes);
 	const tables = try letterTables(arena);
 	var lexicon = lm.Lexicon.init(tables.letter, tables.fold);
 	var word_list = wordfix.WordList.init(tables.letter, tables.fold);
-	const corpus = try corpus_split.loadCorpus(arena, io, corpus_dir.?);
-	for (corpus.train.items) |book| {
-		const curly = try text.smartQuotes(gpa, book);
-		defer gpa.free(curly);
-		try trainBook(gpa, &ngram, &lexicon, if (use_fix) &word_list else null, curly);
+	var counts = lm_file.Counts.init(order, classes);
+	var file_model: ?lm_file.Model = null;
+	var file_bytes: []const u8 = &.{};
+	if (lm_in) |path| {
+		const t0 = nowNs();
+		file_bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 31));
+		const t1 = nowNs();
+		file_model = try lm_file.Model.load(file_bytes);
+		const t2 = nowNs();
+		std.debug.print("lm file: {d} bytes, {d}-gram, {d} n-grams, value bits {d}; read {d:.1} ms, validate {d:.1} ms\n", .{ file_bytes.len, file_model.?.order, file_model.?.entries(), file_model.?.value_bits, @as(f64, @floatFromInt(t1 - t0)) / 1e6, @as(f64, @floatFromInt(t2 - t1)) / 1e6 });
+		const s = file_model.?.sectionBytes();
+		std.debug.print("lm file sections: classes {d}, offsets {d}, values {d}, lexicon and tables {d} bytes\n", .{ s.classes, s.offsets, s.values, s.lexicon });
+		if (model_path == null or eval_dir == null) return;
+	} else {
+		const corpus = try corpus_split.loadCorpus(arena, io, corpus_dir.?);
+		for (corpus.train.items) |book| {
+			const curly = try text.smartQuotes(gpa, book);
+			defer gpa.free(curly);
+			try trainBook(gpa, &ngram, &lexicon, if (use_fix) &word_list else null, if (lm_out != null) &counts else null, curly);
+		}
+		std.debug.print("lexicon: {d} words\n", .{lexicon.words.count()});
+		const trained = ngram.entries();
+		if (min_count > 1) try ngram.prune(gpa, min_count);
+		std.debug.print("{d}-gram model: {d} n-grams ({d} before pruning below {d})\n", .{ order, ngram.entries(), trained, min_count });
 	}
-	std.debug.print("lexicon: {d} words\n", .{lexicon.words.count()});
-	const trained = ngram.entries();
-	if (min_count > 1) try ngram.prune(gpa, min_count);
-	std.debug.print("{d}-gram model: {d} n-grams ({d} before pruning below {d})\n", .{ order, ngram.entries(), trained, min_count });
+	if (lm_out) |path| {
+		if (min_count > 1) try counts.prune(gpa, min_count);
+		const hashes = try arena.alloc(u64, lexicon.words.count());
+		var hit = lexicon.words.keyIterator();
+		var h: usize = 0;
+		while (hit.next()) |key| : (h += 1) hashes[h] = key.*;
+		const t0 = nowNs();
+		const bytes = try lm_file.build(gpa, &counts, hashes, tables.letter, tables.fold, .{ .value_bits = value_bits, .remainder_bits = lexicon_bits });
+		const t1 = nowNs();
+		try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes });
+		std.debug.print("wrote {s}: {d} bytes (value bits {d}, lexicon bits {d}), built in {d:.0} ms\n", .{ path, bytes.len, value_bits, lexicon_bits, @as(f64, @floatFromInt(t1 - t0)) / 1e6 });
+		counts.deinit(gpa);
+		file_bytes = bytes;
+		file_model = try lm_file.Model.load(bytes);
+		if (model_path == null or eval_dir == null) return;
+	}
 
 	const bytes = try std.Io.Dir.cwd().readFileAlloc(io, model_path.?, gpa, .limited(1 << 30));
 	const model = try ocrz.weights.decode(gpa, bytes);
@@ -483,7 +537,9 @@ pub fn main(init: std.process.Init) !void {
 	}
 	if (lattice_beams.len > 0) {
 		if (configs.items.len < 2) usage();
-		return latticeSweep(arena, lines.items, &ngram, &lexicon, configs.items[1].beam.?, lattice_beams, threads);
+		if (lm_verify) try verifyFile(gpa, lines.items, &ngram, &lexicon, &file_model.?);
+		const use_file: ?*const lm_file.Model = if (file_model != null) &file_model.? else null;
+		return latticeSweep(arena, lines.items, &ngram, &lexicon, use_file, configs.items[1].beam.?, lattice_beams, threads);
 	}
 	for (configs.items) |config| {
 		const use_lm = config.beam != null;
@@ -509,6 +565,50 @@ pub fn main(init: std.process.Init) !void {
 		const cer = 100 * @as(f64, @floatFromInt(edits)) / @as(f64, @floatFromInt(@max(chars, 1)));
 		if (config.fix) |fo| std.debug.print("wordfix{s} conf={d:.2} edits={d} bonus={d:.2} margin={d:.2} lm={d:.2}: CER {d:.2}%\n", .{ if (use_lm) " over beam" else "", fo.word_confidence, fo.max_edits, fo.known_bonus, fo.margin, fo.lm_weight, cer }) else if (use_lm) std.debug.print("beam w={d} lm={d:.2} bonus={d:.2} word={d:.2} unknown={d:.2} min={d}: CER {d:.2}%\n", .{ width, options.lm_weight, options.insertion_bonus, options.word_bonus, options.unknown_penalty, options.min_word_length, cer }) else std.debug.print("best path: CER {d:.2}% ({d} lines scored, {d} failed, {d} reference characters)\n", .{ cer, scored, failed, chars });
 	}
+}
+
+/// Compares a loaded LM file with the in-memory model on every reference
+/// position of the evaluation lines (all classes, the full usable context) and
+/// on the lexicon's verdict for every reference word.
+fn verifyFile(gpa: std.mem.Allocator, lines: []const Line, model: *const lm.NGram, lexicon: *const lm.Lexicon, file: *const lm_file.Model) !void {
+	var queries: usize = 0;
+	var unequal: usize = 0;
+	var max_err: f64 = 0;
+	var sum_err: f64 = 0;
+	var word_disagree: usize = 0;
+	var words: usize = 0;
+	for (lines) |line| {
+		const ref = try referenceClasses(gpa, line.truth);
+		defer gpa.free(ref);
+		var start: usize = 0;
+		for (0..ref.len + 1) |p| {
+			const ok = p < ref.len and ref[p] != lattice.unmatched;
+			if (ok and lexicon.isLetter(ref[p])) continue;
+			if (p > start) {
+				words += 1;
+				if (lexicon.containsWord(ref[start..p]) != file.containsWord(ref[start..p])) word_disagree += 1;
+			}
+			start = p + 1;
+		}
+		var run_start: usize = 0;
+		for (ref, 0..) |c, p| {
+			if (c == lattice.unmatched) {
+				run_start = p + 1;
+				continue;
+			}
+			const ctx = ref[@max(run_start, p -| (model.order - 1))..p];
+			for (1..file.classes) |k| {
+				const a = model.probability(ctx, @intCast(k));
+				const b = file.probability(ctx, @intCast(k));
+				queries += 1;
+				if (@as(u64, @bitCast(a)) != @as(u64, @bitCast(b))) unequal += 1;
+				const err = @abs(@log(a) - @log(b));
+				max_err = @max(max_err, err);
+				sum_err += err;
+			}
+		}
+	}
+	std.debug.print("verify: {d} queries, {d} not bit-equal, log-prob error max {d:.5} mean {d:.6} nats; lexicon disagrees on {d} of {d} reference words\n", .{ queries, unequal, max_err, sum_err / @as(f64, @floatFromInt(@max(queries, 1))), word_disagree, words });
 }
 
 const testing = std.testing;

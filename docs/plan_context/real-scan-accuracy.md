@@ -498,3 +498,75 @@ letter position can split "m" into "rn"), so the format's structure costs
 almost nothing and the losses come from pruning. Test set, chosen level k = 5,
 threshold 1e-3 only: 4.66% (oracle 2.66%, 173.3 bytes mean, p95 294) against
 the frame beam's 4.52% and best path 6.22%.
+
+## Compact LM file (2026-10-21)
+
+`tools/lm_file.zig` stores the character n-gram model and the lexicon in one
+file that the decoder queries in place (one read, a memory map or a WASM
+fetch; no rebuild at load). The n-gram model is a bit-packed reversed-context
+trie: level k holds the contexts of length k sorted by (parent, prepended
+class), each with a contiguous child range one level down and a class-sorted
+range of next-class events. Exact files store counts and totals and give
+`lm.NGram.probability` bit for bit; quantized files store each event's share
+(c - D)/T and each context's weight D·distinct/T as q-bit codes into
+per-level codebooks (1-D Lloyd in log space). The lexicon is a quotient
+filter over the in-memory word hashes (16 remainder bits by default). Load
+checks a checksum and every structural invariant (O(size), no allocation), so
+any file that loads is safe to query.
+
+Built with `ocrz-lm-eval --lm-out F --order N --min-count M --value-bits Q
+--lexicon-bits L`, used with `--lm-file F`. Same model and decoder settings
+as the reference (run4 prior 1.0, lattice beam 5, width 16, LM weight 0.22,
+bonus 0.25, word +0.2/-0.1 per letter, min length 3). At 7-gram min-count 2
+exact, `--lm-verify true` found 14,032,343 of 14,032,343 queries bit-equal and
+the lexicon identical on all 7,375 reference words; CER 3.73% (lattice) and
+3.70% (full logits), as in memory.
+
+Sizes are measured; zstd -19 and gzip -9 stand in for a compressed WASM
+download. Load = read + validate (one thread); RSS is the load-only process.
+Validation has about 41.6k reference characters, so 0.01 points is about 4
+edits; there is no significance test yet.
+
+| order | min count | value bits | bytes | zstd | val CER | test CER | read + validate ms | RSS |
+|---|---|---|---|---|---|---|---|---|
+| in memory | 2 | | (1.27 GB RSS) | | 3.73% | 4.53% | ~60 s training | |
+| 7 | 2 | exact | 51.8 MB | 27.7 MB | 3.73% | 4.53% | 38 + 53 | 52 MB |
+| 7 | 2 | 8 | 38.4 MB | 27.3 MB | 3.74% | | 25 + 49 | 39 MB |
+| 7 | 2 | 4 | 32.5 MB | 23.3 MB | 3.74% | | 23 + 52 | 34 MB |
+| 7 | 3 | 4 | 23.8 MB | 17.1 MB | 3.75% | | 20 + 42 | 25 MB |
+| 7 | 5 | 4 | 16.8 MB | 12.2 MB | 3.74% | | 11 + 26 | 18 MB |
+| 7 | 10 | exact | 17.0 MB | 10.7 MB | 3.71% | | 11 + 19 | 17 MB |
+| 7 | 10 | 4 | 10.8 MB | 8.0 MB | 3.70% | 4.55% | 7 + 17 | 12 MB |
+| 7 | 10 | 2 | 9.9 MB | 7.0 MB | 3.71% | 4.56% | 7 + 17 | 11 MB |
+| 7 | 10 | 1 | 9.5 MB | 6.6 MB | 3.76% | | 7 + 16 | 11 MB |
+| 7 | 20 | 4 | 7.0 MB | 5.3 MB | 3.76% | 4.62% | 5 + 11 | 8 MB |
+| 7 | 50 | 4 | 3.9 MB | 3.0 MB | 3.89% | | 3 + 6 | 5 MB |
+| 7 | 100 | 4 | 2.6 MB | 2.1 MB | 3.99% | | 2 + 4 | 4 MB |
+| 7 | 200 | 4 | 1.8 MB | 1.5 MB | 4.11% | | 1 + 2 | 3 MB |
+| 6 | 2 | 4 | 13.0 MB | 9.3 MB | 3.80% | | 9 + 19 | 14 MB |
+| 6 | 5 | 4 | 7.8 MB | 5.8 MB | 3.80% | | 5 + 11 | 9 MB |
+| 6 | 10 | 4 | 5.6 MB | 4.2 MB | 3.74% | 4.65% | 4 + 8 | 7 MB |
+| 6 | 20 | 4 | 4.0 MB | 3.1 MB | 3.81% | | 3 + 6 | 5 MB |
+| 6 | 50 | 4 | 2.6 MB | 2.1 MB | 3.90% | | 2 + 4 | 4 MB |
+| 5 | 2 | 4 | 4.5 MB | 3.4 MB | 3.88% | | 3 + 6 | 6 MB |
+| 5 | 10 | 4 | 2.5 MB | 2.0 MB | 3.84% | 4.73% | 2 + 3 | 4 MB |
+| 5 | 20 | 4 | 2.1 MB | 1.7 MB | 3.85% | | 2 + 2 | 4 MB |
+| 5 | 50 | 4 | 1.6 MB | 1.4 MB | 3.96% | | 1 + 2 | 3 MB |
+
+8-bit and 4-bit values give the same CER within 0.01 points at 7-gram min
+count 2, 3, 5, 10 and 20. Lexicon remainder bits 64 / 16 / 12 / 8 at
+7-gram min 2, 8-bit: 2.41 / 0.84 / 0.65 / 0.45 MB of lexicon, CER 3.73 /
+3.74 / 3.74 / 3.72%. Decode, one thread, lattice beam 5, loaded machine:
+in memory 1.46 ms per line, exact file 1.64, 7/10/4 1.58, 6/10/4 1.55,
+5/10/4 1.56 ms.
+
+Pruning to count 10 costs nothing here (both sets), and quantization to 4 or
+even 2 bits costs nothing; below about 5 MB order and pruning start to cost.
+Where the bytes go at 7/10/4: classes 4.16 MB (9 bits each), offsets
+4.00 MB, values 1.85 MB, lexicon and tables 0.84 MB. Block-relative offsets
+and a remap to the classes actually seen would cut the first two (untested).
+
+Recommended: 7-gram, min count 10, 4-bit (10.8 MB, 8.0 MB zstd) as the
+default; 5-gram, min count 10, 4-bit (2.5 MB, 2.0 MB zstd) as the small
+option, 0.2 points worse on test and still below Tesseract-best's 4.89%.
+6-gram min 10 (5.6 MB, 4.2 MB zstd) sits between them.

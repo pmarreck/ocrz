@@ -63,6 +63,7 @@ annotate=[
 	tools/lattice.zig = Pruned CTC lattice: the recognizer-to-word-layer handoff (build, encode, oracle CER)
 	tools/lm.zig = Experimental CTC prefix beam search with an absolute-discounting character n-gram LM
 	tools/lm_eval.zig = Measures LM beam decoding vs best path on an eval dir (sweeps LM weight and insertion bonus)
+	tools/lm_file.zig = Compact loadable LM file: bit-packed reversed-context n-gram trie (exact or quantized) plus quotient-filter lexicon; build, validate-on-load, query
 	tools/normalize-page-text = LuaJIT: page text to one line, joining line-end hyphens before lowercase
 	tools/overrides.zig = --set path=value overrides of config structs by comptime reflection (training ablations)
 	tools/prior.zig = Label-prior correction math: alpha*log(p_real/p_train) per class, blank 0, clamped
