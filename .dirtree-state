@@ -16,6 +16,7 @@ annotate=[
 	include/ocrz.h = Public C header for the FFI (pointer+length buffers)
 	src/abi.zig = Shared ABI adapter: arg validation, status mapping, injected allocator
 	src/charset.zig = Alphabet bijection (ASCII, Latin-1, Latin Ext-A, typographic) with normalization; exhaustive round-trip tests
+	src/deskew.zig = Page skew estimate (projection-profile energy, coarse-to-fine) and bilinear rotation with paper fill
 	src/ffi.zig = C ABI exports (version, character/word score) with status mapping
 	src/image.zig = Gray image type; Netpbm P5/P6 decode (luma, maxval rescale, size cap) and P5 encode
 	src/layout.zig = Page layout: Otsu binarization, recursive XY-cut (columns/blocks), line bands in reading order

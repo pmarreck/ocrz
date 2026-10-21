@@ -42,7 +42,7 @@ pub fn otsuThreshold(image: Gray) u8 {
 }
 
 /// Minimum gray-level spread for a page to contain any ink at all.
-const min_contrast = 48;
+pub const min_contrast = 48;
 
 const Region = struct { x0: u32, y0: u32, x1: u32, y1: u32 };
 

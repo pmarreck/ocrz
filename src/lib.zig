@@ -6,6 +6,7 @@ pub const metrics = @import("metrics.zig");
 pub const charset = @import("charset.zig");
 pub const recognize = @import("recognize.zig");
 pub const layout = @import("layout.zig");
+pub const deskew = @import("deskew.zig");
 pub const image = @import("image.zig");
 pub const gemm = @import("nn/gemm.zig");
 pub const ctc = @import("nn/ctc.zig");

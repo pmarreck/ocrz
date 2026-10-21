@@ -105,17 +105,21 @@ pub fn frameLine(allocator: Allocator, line: Gray) Allocator.Error!Gray {
 }
 
 const layout = @import("layout.zig");
+const deskew = @import("deskew.zig");
 
-/// Read a whole page: find its text lines in reading order (layout.findLines),
+/// Read a whole page: level its skew (deskew.zig), find its text lines in
+/// reading order (layout.findLines),
 /// read each, and join them with newlines. Returns UTF-8 (caller owns).
 pub fn readPage(allocator: Allocator, architecture: []const model.Layer, params: []const f32, page: Gray) ReadError![]u8 {
 	if (params.len != model.parameterCount(architecture)) return error.InvalidModel;
-	const boxes = try layout.findLines(allocator, page);
+	const level = try deskew.deskew(allocator, page);
+	defer level.deinit(allocator);
+	const boxes = try layout.findLines(allocator, level);
 	defer allocator.free(boxes);
 	var out: std.ArrayList(u8) = .empty;
 	errdefer out.deinit(allocator);
 	for (boxes, 0..) |box, i| {
-		const line = image_mod.cropBox(allocator, page, box.x, box.y, box.width, box.height) catch |err| switch (err) {
+		const line = image_mod.cropBox(allocator, level, box.x, box.y, box.width, box.height) catch |err| switch (err) {
 			error.OutOfMemory => return error.OutOfMemory,
 			error.OutOfBounds => unreachable,
 		};
@@ -238,6 +242,24 @@ test "readPage returns one newline-separated entry per detected line" {
 	const blank = try readPage(testing.allocator, &default_architecture, params, page);
 	defer testing.allocator.free(blank);
 	try testing.expectEqualStrings("", blank);
+}
+
+test "readPage levels a tilted page before finding lines" {
+	const params = try testParams(testing.allocator);
+	defer testing.allocator.free(params);
+	const page = try Gray.init(testing.allocator, 900, 700);
+	defer page.deinit(testing.allocator);
+	@memset(page.pixels, 235);
+	// Eight lines descending 4 degrees: tilted bands overlap without deskewing.
+	const slope = @tan(@as(f32, 4) * std.math.pi / 180);
+	for (0..8) |i| for (0..700) |dx| {
+		if (dx % 6 >= 2) continue;
+		const shift: usize = @intFromFloat(@round(@as(f32, @floatFromInt(dx)) * slope));
+		for (0..22) |dy| page.pixels[(100 + i * 48 + dy + shift) * page.width + 80 + dx] = 30;
+	};
+	const text = try readPage(testing.allocator, &default_architecture, params, page);
+	defer testing.allocator.free(text);
+	try testing.expectEqual(@as(usize, 7), std.mem.count(u8, text, "\n"));
 }
 
 test "architecture id 2 resolves to the dense-frame recognizer" {
