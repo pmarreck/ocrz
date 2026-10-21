@@ -19,3 +19,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [PLAN] Architecture v2 (one CTC frame per 2 columns, same parameter shapes) implemented, --architecture 2 (2026-10-21 01:00 EDT)
 - [x] [PLAN] Inference framing with paper-colored margins: BnL 150 lines 66.9% -> 22.9% CER (2026-10-21 00:30 EDT)
 - [x] [PLAN] Layout v1: Otsu + recursive XY-cut, read_page in core/C ABI/WASM/CLI (2026-10-21 00:45 EDT)
+- [x] [PLAN] Training: four-sided tight crops, inference-identical framing, ASCII-weighted symbol soup; run2 at SCHED_IDLE (2026-10-21 01:08 EDT)

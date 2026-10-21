@@ -5,8 +5,7 @@
 - [ ] BDFN decision: train on BnL antiqua (CC0) and move headline real benchmark to NOD Old Books, or keep BnL test-only
 - [ ] Train v2 warm-started from v1 and compare doubled-character loss (18% of pairs at v1 step 1000)
 - [x] Simulate 1-bit (bilevel) scans in training; `--set` sample-option overrides for ablations (done 2026-10-21 02:42 EDT, 7b0c115)
-- [ ] Find why run2 reads real scans worse than run1 (BnL 20.1% vs 17.9%; private page 22.2% vs 16.3%): GPU ablations of tight crops, framing, symbol soup
-- [x] Training: four-sided tight crops, inference-identical framing, ASCII-weighted symbol soup; run2 at SCHED_IDLE (2026-10-21 01:08 EDT)
+- [ ] Find why run2 reads real scans worse than run1 (val 19.9% vs 17.5%): five GPU ablations queued for 04:45 (results: corpus/cache/models/ablations/results.txt)
 - [x] GPU spike: Zig kernel -> PTX -> CUDA driver API runs correctly on the 3080 Ti; docs/gpu.md (2026-10-21 01:15 EDT)
 - [x] GPU training: `ocrz-train --device gpu`, packed micro-batches, split-K weight gradients, pipelined rendering; ~1,300 lines/s at 16 threads vs ~600 CPU at 64 (done 2026-10-21 02:17 EDT, 18e6bef)
 - [x] CTC on rescaled probabilities: 5.5 -> 2.4 ms per 300-frame line (done 2026-10-21 02:12 EDT, 0590dab)
@@ -16,12 +15,12 @@
 - [ ] Benchmark gates via the performance-profiling contract (./bm) for CTC, GEMM and trainer throughput
 - [ ] Speed: GEMM efficiency on small-K convolutions (CPU)
 - [x] Layout: deskew (private page 16.3% -> 14.4% CER) and Sauvola binarization (done 2026-10-21 02:33 EDT, d19ae18)
-- [ ] Layout: speed (prefix sums for row/column counts), headings spanning columns
+- [ ] Layout: headings spanning columns (speed measured fine: 219 ms per 9-Mpixel page, 165 ms of it Sauvola)
 - [x] Non-text bands (halftones, photos, solid blocks) are not read as text (done 2026-10-21 02:49 EDT, 43ba3ab)
 - [ ] Non-text: line art and pictures whose bands pass the height/density rules
 - [ ] Page dewarping (book-spine curvature) as OCR preprocessing; saving corrected images is out of scope
 - [ ] Strip-and-re-OCR comparison on private scans; adjudicate disagreements by lexicon validity, BDFN for the rest
 - [ ] Ground-truth review page for BDFN to judge close calls
 - [ ] Tell BDFN "NEED MOAR DATA" when attic scans would help the verification set
-- [ ] Notify docscan when a stable recognition C FFI exists (ocrz_read_line exists; needs page-level API first)
+- [x] Notified docscan that ocrz_read_page exists, with accuracy caveats (done 2026-10-21 03:08 EDT)
 - [ ] Rename project to "orcz" (Optical Recognition of Characters in Zig): repo, binaries, C prefix, WASM, notify docscan and orchestrator (BDFN idea, deferred)
