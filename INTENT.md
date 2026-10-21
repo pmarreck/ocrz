@@ -70,7 +70,9 @@ capable of."
 - Training stack: all Zig, using SIMD on CPU and the local GPU (RTX 3080 Ti).
   Local hardware only, no paid compute. Long CPU-saturating runs are capped
   at 100 of 128 threads and announced to the machine's admin and
-  orchestration agents first.
+  orchestration agents first. They run at idle CPU priority
+  (`chrt --idle 0 nice -n 19`), so other projects' builds and CI keep
+  their normal speed.
 - License: MIT. CC BY-SA text and public-domain text (Project Gutenberg
   and similar) are acceptable training material.
 - Augmentation must model real-world paper damage: coffee stains, water
