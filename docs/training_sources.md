@@ -31,6 +31,7 @@ unsettled; the ledger exists so that what any model saw can be answered later.
 | run6b | As run6a, plus BnL antiqua training lines |
 | ft-current (2,000-step fine-tune of run6b, 2026-10-21) | As run6b (the 45 books, `training-fonts`, BnL antiqua lines); fonts in `ft-current.ocrz.fonts.tsv` |
 | ft-expanded (same fine-tune, expanded fonts) | As ft-current plus the font inventory selection (`--font-list`, 7,029 faces); fonts in `ft-expanded.ocrz.fonts.tsv` |
+| run7 (from scratch, 2026-10-21) | Expanded font selection (as ft-expanded), the 117 Gutenberg books, BnL antiqua training lines; fonts in `run7.ocrz.fonts.tsv` |
 | 7-gram character language model (experimental) | The 45 Gutenberg books |
 | Multilingual character language model and lexicon, and its compact files (src/lm_file.zig; read by `ocrz --lm`) | The 117 Gutenberg books (45 plus the 72 multilingual ones); training books only, per tools/corpus_split.zig |
 

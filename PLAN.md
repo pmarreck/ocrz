@@ -4,7 +4,8 @@
 - [x] Quotes: ocrz score --fold-quotes and both scores from score-pages; reader output keeps printed quotes (optional folding output layer deferred) (done 2026-10-21 13:58 EDT, 51fe766)
 - [x] Word layer gap analyzed: no search errors, all scoring errors; wider beams and re-weighting recover <0.05 pt held-out (done 2026-10-21 14:25 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Fonts: inventory of both machines (6,604 faces, none forbid training), selection 7,029 faces / 2,145 families with weight instances, --font-list + MODEL.fonts.tsv; matched fine-tune: NOD -0.24 pt (p < 1e-4), BnL val within noise (done 2026-10-21 17:00 EDT) (context: docs/plan_context/real-scan-accuracy.md)
-- [ ] Fonts next: full from-scratch run with the expanded fonts; measure run-to-run variance (second seed); tune category weights; small-caps detection beyond names (Copperplate-style faces)
+- [x] Run 7 (from scratch, expanded fonts + 117 books): BnL val 2.00% vs run6b 2.15% (-0.15, p = 0.004); NOD 3.08% vs 3.22% (p = 0.13), worse than ft-expanded 2.95% (done 2026-10-21 18:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Fonts next: separate fonts from books (run 7 with the 45 books, or run 6b recipe + 117 books); second seed for run-to-run variance; fine-tune run7 2,000 steps to compare with ft-expanded; tune category weights; small-caps detection beyond names
 - [ ] Synthetic pages (BDFN): page composer with exact layout truth, then page-level damage, print processes and structure (context: docs/plan_context/synthetic-pages.md)
 - [ ] Handwriting generators (BDFN): ScribbleSync and other AI generators as labeled handwriting for reader marks now and handwriting recognition later; survey how each is driven, output, variety, terms (context: docs/plan_context/synthetic-pages.md)
 - [x] Synthetic line review: BDFN looked through the 120-line sample and found it realistic (no per-line verdicts saved) (done 2026-10-21 16:00 EDT)
@@ -45,7 +46,6 @@
 - [ ] Human baseline for muddled text: ~100 badly degraded real lines (BnL plus worst private crops), a review page, BDFN transcribes blind; measure human CER vs ocrz
 - [x] Paired significance test: ocrz-paired (bootstrap CI + sign-flip p) over ocrz-lm-eval --lines-out; on validation only multilingual vs English LM is significant (+0.18 points, p < 1e-4); top-k, full logits, word scores and the LM file are within noise (done 2026-10-21 16:05 EDT)
 - [ ] Report ocrz-paired with every future decoder comparison; consider a page-level bootstrap once eval line ids carry page ids
-- [x] Apple Vision baseline: test 4.19% (correction on), validation 3.36% (after an ordering fix); ocrz + LM 4.68% test (done 2026-10-21 11:33 EDT)
 - [ ] Fair speed comparison on the Mac: ocrz native build vs Apple Vision, same lines, one process
 - [ ] Learned line detector: page composer for synthetic pages, small U-Net line-core map, compared with findLines on held-out synthetic pages and the 145-page valid-word check (context: docs/plan_context/learned-line-detection.md)
 - [ ] Run 6: run 5 (from scratch, seed 31, 16500 steps) plus polarity 0.5 in training lines (half full inversions, half seams); compare on validation as scanned, inverted, half and diagonal

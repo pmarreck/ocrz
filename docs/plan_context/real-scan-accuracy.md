@@ -706,3 +706,58 @@ then about 23 ms and 28 ms per line, so the word layer adds about 4-5 ms per
 line here (inferred by subtraction; earlier in-process decode timing was
 1.6 ms per line). A NOD page costs 1.12 s without and 1.19 s with the LM.
 A long-running reader would load the LM once; the CLI loads it per call.
+
+## Run 7: expanded fonts and the multilingual corpus, from scratch (2026-10-21)
+
+Run 6b's recipe (architecture 1, seed 31, 16,500 steps, batch 800, warmup
+200, peak learning rate 0.001 with cosine decay, polarity 0.5, real_fraction
+0.1 BnL antiqua training lines) with two changes: the expanded font
+selection at ft-expanded's weights, and all 117 Gutenberg books (45 English
+plus the 72 multilingual ones). Built from yolo at 6d870c6
+(`zig build tools -Dgpu=true -Doptimize=ReleaseFast --prefix zig-out/gpu`),
+run from the repository root, one GPU job at idle priority:
+
+```bash
+TF=$(nix build .#training-fonts --print-out-paths)
+build-budget --project ocrz -- chrt --idle 0 nice -n 19 zig-out/gpu/bin/ocrz-train \
+	--fonts "$TF" --font-list corpus/cache/models/fonts/selection-v1.tsv \
+	--font-weight dir=2 --font-weight text=2 --font-weight blackletter=2 \
+	--font-weight monospace=1 --font-weight display=1 --font-weight handwriting=1 \
+	--corpus corpus/cache/gutenberg --out corpus/cache/models/run7.ocrz \
+	--architecture 1 --threads 24 --batch 800 --steps 16500 --warmup 200 --lr 0.001 \
+	--eval-every 1500 --eval-size 400 --seed 31 --device gpu \
+	--set polarity=0.5 --set real_fraction=0.1 --real corpus/cache/real/bnl-antiqua-train \
+	> corpus/cache/models/run7.log 2>&1
+```
+
+`corpus/cache/models/fonts/selection-v1.tsv` is the 7,029-face selection
+(tools/select-fonts plus tools/instance-fonts over the inventory manifest);
+`--font-weight dir=2` has no effect (weights apply to list fonts only) and is
+kept so the flags match ft-expanded. The fonts the run sampled from are in
+`corpus/cache/models/run7.ocrz.fonts.tsv`.
+
+Results (final model, step 16,500; best path, no LM; same reading and
+scoring as run6b and ft-expanded above). The run took about 80 minutes at
+about 2,700 lines/s; synthetic held-out CER 5.89% (not comparable with
+run6b's 4.30%, the held-out fonts differ).
+
+| | BnL validation | NOD strict | NOD quotes folded |
+|---|---|---|---|
+| run6b | 2.149% | 3.223% | 3.123% |
+| ft-expanded (run6b + 2,000 steps, expanded fonts) | 2.154% | 2.945% | 2.849% |
+| run7 | 2.003% | 3.076% | 2.980% |
+
+ocrz-paired (10,000 resamples, seed 1; NOD bootstrapped over its 322 pages):
+
+| B - A | BnL validation | NOD strict | NOD folded |
+|---|---|---|---|
+| run7 - run6b | -0.146 (CI -0.248 to -0.048, p = 0.004) | -0.147 (CI -0.387 to +0.017, p = 0.13) | -0.144 (CI -0.384 to +0.020, p = 0.15) |
+| run7 - ft-expanded | -0.151 (CI -0.252 to -0.053, p = 0.003) | +0.131 (CI +0.066 to +0.202, p < 1e-3) | +0.131 (CI +0.066 to +0.203, p < 1e-3) |
+
+Run 7 is better than run6b on BnL validation; on NOD it is 0.15 points
+better but the interval includes zero. It is worse than ft-expanded on NOD.
+Run 7 changes fonts and books at once, so the split between them is not
+measured; the multilingual books (French and German, like the BnL
+newspapers) may explain the BnL gain and do nothing for English NOD.
+ft-expanded also trained 2,000 more steps at the low end of the schedule.
+One seed per run.
