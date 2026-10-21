@@ -39,7 +39,8 @@ for e in ocrz tesseract layer; do valid[$e]=0; total[$e]=0; done
 printf '%-40s %14s %14s %14s\n' page ocrz tesseract layer
 jq -r --arg host "${HOST:-thelio}" '[.[] | select(.host == $host and .classification == "scan_with_text")] | unique_by(.path | split("/") | last) | .[] | "\(.pages)\t\(.path)"' "$INVENTORY" |
 	head -n "${LIMIT:-20}" > "$OUT/selection.tsv"
-while IFS=$'\t' read -r pages pdf; do
+# fd 3, so that the tools inside the loop cannot read the selection from stdin.
+while IFS=$'\t' read -r -u 3 pages pdf; do
 	page=$(( (pages + 1) / 2 ))
 	id="$(printf '%s:%s' "$pdf" "$page" | sha256sum | cut -c1-12)"
 	dir="$OUT/$id"
@@ -56,7 +57,7 @@ while IFS=$'\t' read -r pages pdf; do
 		awk -v v="$v" -v t="$t" 'BEGIN { printf " %5.1f%% of %5d", t ? 100 * v / t : 0, t }'
 	done
 	echo
-done < "$OUT/selection.tsv"
+done 3< "$OUT/selection.tsv"
 printf '%-40s' "all pages"
 for e in ocrz tesseract layer; do awk -v v="${valid[$e]}" -v t="${total[$e]}" 'BEGIN { printf " %5.1f%% of %5d", t ? 100 * v / t : 0, t }'; done
 echo
