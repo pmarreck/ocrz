@@ -15,7 +15,8 @@ typedef enum {
 	OCRZ_ERR_INVALID_UTF8 = 2,
 	OCRZ_ERR_OUT_OF_MEMORY = 3,
 	OCRZ_ERR_INVALID_MODEL = 4,
-	OCRZ_ERR_INVALID_IMAGE = 5
+	OCRZ_ERR_INVALID_IMAGE = 5,
+	OCRZ_ERR_INVALID_LM = 6
 } ocrz_status;
 
 /* Edit count against a reference. Corpus rate = sum(edits) / sum(reference_length). */
@@ -86,6 +87,61 @@ void ocrz_text_free(uint8_t *text, size_t text_length);
  */
 ocrz_status ocrz_read_page(const ocrz_model *model, const uint8_t *pixels, uint32_t width, uint32_t height,
 	size_t stride, uint8_t **text, size_t *text_length);
+
+/*
+ * A loaded language model for the word layer (character n-gram model plus
+ * lexicon, a compact LM file as written by the ocrz-lm-build or ocrz-lm-eval
+ * developer tools). Opaque; create with ocrz_lm_load.
+ */
+typedef struct ocrz_lm ocrz_lm;
+
+/*
+ * Load a language model from the bytes of an LM file. The bytes are copied
+ * and every structural invariant is checked, so the buffer may be freed after
+ * the call and any model that loads is safe to query. A file that is
+ * malformed, truncated, of another version or built for a different alphabet
+ * gives OCRZ_ERR_INVALID_LM. A NULL pointer is allowed only with length 0.
+ * Free with ocrz_lm_free. A loaded model is read-only: one ocrz_lm may serve
+ * concurrent reads from several threads.
+ */
+ocrz_status ocrz_lm_load(const uint8_t *bytes, size_t length, ocrz_lm **out);
+void ocrz_lm_free(ocrz_lm *lm);
+
+/*
+ * Decoding options for ocrz_read_line_with and ocrz_read_page_with. Fill with
+ * ocrz_read_options_default, then change fields. With lm NULL the line is read
+ * by best path and the other fields are ignored. With an lm, the recognizer's
+ * output becomes a pruned character lattice that a beam search decodes,
+ * scoring each reading as
+ *   log P(recognizer) + lm_weight * log P(lm) + insertion_bonus * characters
+ *   + word_bonus * letters of known words - unknown_penalty * letters of
+ *   unknown words (words shorter than min_word_length score nothing).
+ * The defaults are the best settings measured on the BnL validation lines.
+ * The struct and the lm must stay valid for the duration of the call only.
+ */
+typedef struct {
+	const ocrz_lm *lm;        /* default NULL (no word layer) */
+	uint32_t beam_width;      /* default 16; 1..1024 */
+	float lm_weight;          /* default 0.22; finite */
+	float insertion_bonus;    /* default 0.25 per character; finite */
+	float word_bonus;         /* default 0.2 per letter of a known word; finite */
+	float unknown_penalty;    /* default 0.1 per letter of an unknown word; finite */
+	uint32_t min_word_length; /* default 3 letters */
+	float lattice_beam;       /* default 5 nats kept below each frame's best; finite, >= 0 */
+} ocrz_read_options;
+
+/* Write the defaults above into *options (no-op for NULL). */
+void ocrz_read_options_default(ocrz_read_options *options);
+
+/*
+ * ocrz_read_line and ocrz_read_page with decoding options (NULL options read
+ * exactly like the plain functions). A field out of its range, when lm is
+ * set, gives OCRZ_ERR_INVALID_ARGUMENT.
+ */
+ocrz_status ocrz_read_line_with(const ocrz_model *model, const uint8_t *pixels, uint32_t width, uint32_t height,
+	size_t stride, const ocrz_read_options *options, uint8_t **text, size_t *text_length);
+ocrz_status ocrz_read_page_with(const ocrz_model *model, const uint8_t *pixels, uint32_t width, uint32_t height,
+	size_t stride, const ocrz_read_options *options, uint8_t **text, size_t *text_length);
 
 #ifdef __cplusplus
 }

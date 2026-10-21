@@ -510,7 +510,7 @@ the frame beam's 4.52% and best path 6.22%.
 
 ## Compact LM file (2026-10-21)
 
-`tools/lm_file.zig` stores the character n-gram model and the lexicon in one
+`src/lm_file.zig` (formerly tools/lm_file.zig) stores the character n-gram model and the lexicon in one
 file that the decoder queries in place (one read, a memory map or a WASM
 fetch; no rebuild at load). The n-gram model is a bit-packed reversed-context
 trie: level k holds the contexts of length k sorted by (parent, prepended
@@ -671,3 +671,38 @@ p < 1e-4). The fine-tune alone (ft-current minus run6b) is within noise on
 both (validation +0.04, p = 0.29; NOD folded -0.04, p = 0.55), so the NOD
 gain comes from the fonts. One seed and one pair of runs: the variance
 between training runs is not measured, and the weights were not tuned.
+
+## Word layer in the shipped reader (2026-10-21)
+
+The lattice, the beam search and the LM file reader moved into the core
+(src/lattice.zig, src/beam.zig, src/lm_file.zig). `ocrz read-line` and
+`read-page` take `--lm FILE`; the C ABI has `ocrz_lm_load` and
+`ocrz_read_line_with` / `ocrz_read_page_with` with an options struct whose
+defaults are the settings above (lattice beam 5, width 16, LM weight 0.22,
+bonus 0.25, word +0.2/-0.1 per letter, min length 3). The reader rounds
+lattice scores to the handoff encoding's 1/16-nat steps, so it decodes
+exactly what `ocrz-lm-eval --lattice-beams 5 --lm-file` decodes (tested on
+random logits). Without `--lm` the output is unchanged.
+
+End to end through the CLI (ReleaseFast, one process per line or page),
+default LM file 7-gram min count 10 4-bit (10.8 MB):
+
+| set | model | no LM | with LM | Δ (95% CI), p | units differ, worse / better |
+|---|---|---|---|---|---|
+| BnL validation, 1,015 lines | run4 prior 1.0 | 5.238% | 3.698% | -1.539 (-1.705 to -1.372), 1e-4 (floor) | 484 lines, 54 / 430 |
+| NOD Old Books, 322 pages, strict | run6b | 3.22% (WER 8.14%) | 2.68% (WER 6.09%) | -0.543 (-0.689 to -0.439), 1e-4 (floor) | 301 pages, 30 / 271 |
+| NOD, quotes folded | run6b | 3.12% (WER 7.79%) | 2.58% (WER 5.69%) | -0.539 (-0.683 to -0.433), 1e-4 (floor) | 302 pages |
+
+The BnL run reproduces the compact-file row above (3.698%) and the best path
+(5.24%); the NOD no-LM run reproduces the stored run6b readings exactly. The
+NOD paired test resamples pages, so page-level correlation is accounted for
+there. Tesseract-best's 1.52% on NOD is still ahead.
+
+Cost, CPU time (user + sys) on a loaded machine (load average about 25):
+a BnL line costs 43 ms without the LM and 83 ms with it per process, of
+which startup is 20 ms and 55 ms (startup on a 1 x 1 image; the difference
+is reading, copying and validating the 10.8 MB file). Reading itself is
+then about 23 ms and 28 ms per line, so the word layer adds about 4-5 ms per
+line here (inferred by subtraction; earlier in-process decode timing was
+1.6 ms per line). A NOD page costs 1.12 s without and 1.19 s with the LM.
+A long-running reader would load the LM once; the CLI loads it per call.

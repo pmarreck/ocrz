@@ -14,6 +14,9 @@ pub const layers = @import("nn/layers.zig");
 pub const model = @import("nn/model.zig");
 pub const adam = @import("nn/adam.zig");
 pub const weights = @import("nn/weights.zig");
+pub const lattice = @import("lattice.zig");
+pub const beam = @import("beam.zig");
+pub const lm_file = @import("lm_file.zig");
 
 test {
 	std.testing.refAllDecls(@This());

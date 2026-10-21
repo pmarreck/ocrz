@@ -23,7 +23,10 @@
 - [x] Architecture 3 (third temporal layer) vs 1 from scratch: better on synthetic, not on real lines; architecture 1 stays (done 2026-10-21 07:50 EDT)
 - [ ] Run 5: architecture 1 from scratch to step 16500 (unframed recipe, Fraktur fonts), compare with run4-final on validation
 - [ ] Language model (BDFN: whole-word and context layers): multilingual Romance+Germanic character LM plus word lexicon bonus in beam search; measure on BnL validation and private scans; ship as an optional data file (context: docs/plan_context/real-scan-accuracy.md)
-- [ ] Ship the compact LM file (tools/lm_file.zig) in read-page and WASM: default 7-gram min 10 4-bit (10.8 MB, 8.0 MB zstd, test 4.55% vs 4.53% in memory), small 5-gram min 10 4-bit (2.5 MB, test 4.73%) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] Word layer in the reader: core lattice/beam/LM file, ocrz_lm_load + read_*_with, `--lm`, WASM; BnL val 5.24% -> 3.70%, NOD 3.22% -> 2.68% strict (p < 1e-4) (done 2026-10-21 18:10 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Distribute the default LM file (7-gram min 10 4-bit, 10.8 MB; small 5-gram 2.5 MB) with releases and the WASM demo; it is built from Gutenberg and not in the repo
+- [ ] LM on junk lines: with an uncertain recognizer the LM writes plausible text (a random model reads "the" on a blank line); check pictures/ornaments that pass the page confidence filter
+- [ ] CLI decoding knobs (beam width, LM weight, lattice beam) only via the C ABI so far; add flags if a use appears
 - [ ] GPU kernel speed: GEMMs are 67% of kernel time but the small-K ones are memory-bound, so smaller tiles will not help; try fused implicit-GEMM convolution (profile with --gpu-profile true)
 - [ ] Benchmark gates via the performance-profiling contract (./bm) for CTC, GEMM and trainer throughput
 - [ ] Speed: GEMM efficiency on small-K convolutions (CPU)

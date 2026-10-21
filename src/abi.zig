@@ -11,6 +11,7 @@ pub const Status = enum(c_int) {
 	out_of_memory = 3,
 	invalid_model = 4,
 	invalid_image = 5,
+	invalid_lm = 6,
 };
 
 pub const Score = extern struct {
@@ -154,31 +155,125 @@ pub fn imageFree(allocator: std.mem.Allocator, image: ?*Image) void {
 	img.pixels = null;
 }
 
-const Reader = fn (std.mem.Allocator, []const core.model.Layer, []const f32, core.image.Gray) core.recognize.ReadError![]u8;
+/// Opaque language-model handle behind ocrz_lm: an owned copy of the LM
+/// file's bytes and the validated view over them.
+pub const Lm = struct {
+	bytes: []u8,
+	model: core.lm_file.Model,
+};
+
+/// Copy and validate an LM file (lm_file.Model.load checks every structural
+/// invariant without allocating); its alphabet must be the recognizer's.
+pub fn lmLoad(allocator: std.mem.Allocator, bytes: ?[*]const u8, length: usize, out: ?*?*Lm) Status {
+	const dest = out orelse return .invalid_argument;
+	const data = sliceOf(bytes, length) orelse return .invalid_argument;
+	const lm = allocator.create(Lm) catch return .out_of_memory;
+	const copy = allocator.dupe(u8, data) catch {
+		allocator.destroy(lm);
+		return .out_of_memory;
+	};
+	const loaded: ?core.lm_file.Model = core.lm_file.Model.load(copy) catch null;
+	const model = if (loaded) |l| (if (l.classes == core.charset.class_count) l else null) else null;
+	lm.* = .{ .bytes = copy, .model = model orelse {
+		allocator.free(copy);
+		allocator.destroy(lm);
+		return .invalid_lm;
+	} };
+	dest.* = lm;
+	return .ok;
+}
+
+pub fn lmFree(allocator: std.mem.Allocator, lm: ?*Lm) void {
+	const l = lm orelse return;
+	allocator.free(l.bytes);
+	allocator.destroy(l);
+}
+
+/// Mirrors ocrz_read_options in include/ocrz.h.
+pub const ReadOptions = extern struct {
+	lm: ?*const Lm,
+	beam_width: u32,
+	lm_weight: f32,
+	insertion_bonus: f32,
+	word_bonus: f32,
+	unknown_penalty: f32,
+	min_word_length: u32,
+	lattice_beam: f32,
+};
+
+/// Largest accepted beam width (cost grows linearly with it).
+pub const max_beam_width = 1024;
+
+pub fn readOptionsDefault(out: ?*ReadOptions) void {
+	const dest = out orelse return;
+	const d: core.recognize.WordLayer = .{ .lm = undefined };
+	dest.* = .{
+		.lm = null,
+		.beam_width = @intCast(d.beam.width),
+		.lm_weight = d.beam.lm_weight,
+		.insertion_bonus = d.beam.insertion_bonus,
+		.word_bonus = d.beam.word_bonus,
+		.unknown_penalty = d.beam.unknown_penalty,
+		.min_word_length = @intCast(d.beam.min_word_length),
+		.lattice_beam = d.lattice_beam,
+	};
+}
+
+/// The word layer an options struct asks for (null for none), or
+/// error.Invalid when a field is out of range.
+fn wordLayerOf(options: ?*const ReadOptions) error{Invalid}!?core.recognize.WordLayer {
+	const o = options orelse return null;
+	const lm = o.lm orelse return null;
+	if (o.beam_width == 0 or o.beam_width > max_beam_width) return error.Invalid;
+	for ([_]f32{ o.lm_weight, o.insertion_bonus, o.word_bonus, o.unknown_penalty, o.lattice_beam }) |v| {
+		if (!std.math.isFinite(v)) return error.Invalid;
+	}
+	if (o.lattice_beam < 0) return error.Invalid;
+	return .{
+		.lm = &lm.model,
+		.beam = .{ .width = o.beam_width, .lm_weight = o.lm_weight, .insertion_bonus = o.insertion_bonus, .word_bonus = o.word_bonus, .unknown_penalty = o.unknown_penalty, .min_word_length = o.min_word_length },
+		.lattice_beam = o.lattice_beam,
+	};
+}
 
 /// Recognize one line image (see readWith).
 pub fn readLine(allocator: std.mem.Allocator, model: ?*const Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, text: ?*?[*]u8, text_length: ?*usize) Status {
-	return readWith(core.recognize.readLine, allocator, model, pixels, width, height, stride, text, text_length);
+	return readWith(false, allocator, model, pixels, width, height, stride, null, text, text_length);
 }
 
 /// Recognize every text line on a page, newline-separated in reading order.
 pub fn readPage(allocator: std.mem.Allocator, model: ?*const Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, text: ?*?[*]u8, text_length: ?*usize) Status {
-	return readWith(core.recognize.readPage, allocator, model, pixels, width, height, stride, text, text_length);
+	return readWith(true, allocator, model, pixels, width, height, stride, null, text, text_length);
 }
 
-/// Copy strided rows into a packed image and run `read` on it; the returned
-/// text is owned by `allocator` (null with length 0 for an empty result).
-fn readWith(comptime read: Reader, allocator: std.mem.Allocator, model: ?*const Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, text: ?*?[*]u8, text_length: ?*usize) Status {
+/// readLine with decoding options (NULL: as readLine).
+pub fn readLineOptions(allocator: std.mem.Allocator, model: ?*const Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, options: ?*const ReadOptions, text: ?*?[*]u8, text_length: ?*usize) Status {
+	return readWith(false, allocator, model, pixels, width, height, stride, options, text, text_length);
+}
+
+/// readPage with decoding options (NULL: as readPage).
+pub fn readPageOptions(allocator: std.mem.Allocator, model: ?*const Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, options: ?*const ReadOptions, text: ?*?[*]u8, text_length: ?*usize) Status {
+	return readWith(true, allocator, model, pixels, width, height, stride, options, text, text_length);
+}
+
+/// Copy strided rows into a packed image and read it as a line or a page; the
+/// returned text is owned by `allocator` (null with length 0 for an empty result).
+fn readWith(comptime page: bool, allocator: std.mem.Allocator, model: ?*const Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, options: ?*const ReadOptions, text: ?*?[*]u8, text_length: ?*usize) Status {
 	const m = model orelse return .invalid_argument;
 	const src = pixels orelse return .invalid_argument;
 	const text_out = text orelse return .invalid_argument;
 	const len_out = text_length orelse return .invalid_argument;
+	const word_layer = wordLayerOf(options) catch return .invalid_argument;
 	if (width == 0 or height == 0 or stride < width) return .invalid_image;
 	if (@as(u64, width) * height > core.image.max_pixels) return .invalid_image;
 	const line = core.image.Gray.init(allocator, width, height) catch return .out_of_memory;
 	defer line.deinit(allocator);
 	for (0..height) |y| @memcpy(line.pixels[y * width ..][0..width], src[y * stride ..][0..width]);
-	const result = read(allocator, m.architecture, m.params, line) catch |err| return switch (err) {
+	const read = if (page)
+		core.recognize.readPageWith(allocator, m.architecture, m.params, line, .{ .word_layer = word_layer })
+	else
+		core.recognize.readLineWith(allocator, m.architecture, m.params, line, word_layer);
+	const result = read catch |err| return switch (err) {
 		error.OutOfMemory => .out_of_memory,
 		error.InvalidModel => .invalid_model,
 	};

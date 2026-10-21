@@ -46,12 +46,19 @@ truth is independent of ocrz.
 ```bash
 ocrz read-line --model MODEL.ocrz line.pgm   # one text line
 ocrz read-page --model MODEL.ocrz page.pgm   # every line on a page
+ocrz read-page --model MODEL.ocrz --lm LANG.lm page.pgm   # with the word layer
 ocrz score truth.txt output.txt              # character and word error rates
 ```
 
-Images are binary PGM or PPM; `-` reads from stdin. The C API in
-`include/ocrz.h` offers the same operations (`ocrz_model_load`,
-`ocrz_read_line`, `ocrz_read_page`).
+Images are binary PGM or PPM; `-` reads from stdin. `--lm FILE` decodes
+through the word layer: the recognizer's output becomes a pruned character
+lattice, and a beam search picks the reading using a character n-gram
+language model and a lexicon from the LM file (`--no-lm` turns it off).
+`ocrz-lm-build --out LANG.lm TEXT...` (built by `zig build tools`) makes an
+LM file from plain text. The C API in `include/ocrz.h` offers the same
+operations (`ocrz_model_load`, `ocrz_lm_load`, `ocrz_read_line`,
+`ocrz_read_page`, and `ocrz_read_line_with` / `ocrz_read_page_with` with an
+`ocrz_read_options` struct).
 
 ## Training
 

@@ -1,9 +1,9 @@
 // Differential WASM test: ocrz_read_line in the zero-import module must return
 // exactly what the native CLI prints for the same model and image.
-// Usage: node read_line_test.mjs WASM MODEL IMAGE_PGM EXPECTED_TEXT_FILE
+// Usage: node read_line_test.mjs WASM MODEL IMAGE_PGM EXPECTED_TEXT_FILE [LM EXPECTED_LM_TEXT_FILE]
 import { readFileSync } from "node:fs";
 
-const [wasmPath, modelPath, imagePath, expectedPath] = process.argv.slice(2);
+const [wasmPath, modelPath, imagePath, expectedPath, lmPath, lmExpectedPath] = process.argv.slice(2);
 const { instance, module } = await WebAssembly.instantiate(readFileSync(wasmPath), {});
 const x = instance.exports;
 let failures = 0;
@@ -45,6 +45,39 @@ const text = new TextDecoder().decode(new Uint8Array(x.memory.buffer, textPtr, t
 const expected = readFileSync(expectedPath, "utf8").replace(/\n$/, "");
 check("WASM text equals native text", text === expected, JSON.stringify({ text, expected }));
 x.ocrz_text_free(textPtr, textLen);
+
+// Word layer: the same read with a language model must equal native --lm.
+if (lmPath) {
+	const garbage = copyIn(new TextEncoder().encode("not a language model"));
+	const lmSlot = x.ocrz_alloc(4);
+	check("garbage LM is rejected", x.ocrz_lm_load(garbage, 20, lmSlot) === 6);
+	const lmBytes = readFileSync(lmPath);
+	const lmPtr = copyIn(lmBytes);
+	status = x.ocrz_lm_load(lmPtr, lmBytes.length, lmSlot);
+	check("LM load", status === 0, `status ${status}`);
+	const lm = new DataView(x.memory.buffer).getUint32(lmSlot, true);
+	// The LM copies its bytes: clobber and free the buffer before reading.
+	new Uint8Array(x.memory.buffer, lmPtr, lmBytes.length).fill(0);
+	x.ocrz_free(lmPtr, lmBytes.length);
+	const options = x.ocrz_alloc(32); // ocrz_read_options on wasm32
+	x.ocrz_read_options_default(options);
+	view = new DataView(x.memory.buffer);
+	check("default beam width", view.getUint32(options + 4, true) === 16);
+	check("default lattice beam", view.getFloat32(options + 28, true) === 5);
+	view.setUint32(options, lm, true);
+	status = x.ocrz_read_line_with(handle, pixels, width, height, width, options, textSlot, lenSlot);
+	check("read line with LM", status === 0, `status ${status}`);
+	view = new DataView(x.memory.buffer);
+	const lmTextPtr = view.getUint32(textSlot, true);
+	const lmTextLen = view.getUint32(lenSlot, true);
+	const lmText = new TextDecoder().decode(new Uint8Array(x.memory.buffer, lmTextPtr, lmTextLen));
+	const lmExpected = readFileSync(lmExpectedPath, "utf8").replace(/\n$/, "");
+	check("WASM LM text equals native --lm text", lmText === lmExpected, JSON.stringify({ lmText, lmExpected }));
+	x.ocrz_text_free(lmTextPtr, lmTextLen);
+	view.setUint32(options + 4, 0, true); // beam width 0 is out of range
+	check("invalid options rejected", x.ocrz_read_line_with(handle, pixels, width, height, width, options, textSlot, lenSlot) === 1);
+	x.ocrz_lm_free(lm);
+}
 x.ocrz_image_free(imageSlot);
 x.ocrz_model_free(handle);
 
