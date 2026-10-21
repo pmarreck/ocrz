@@ -18,6 +18,9 @@ MODEL="${2:?usage: adjudicate-scans INVENTORY.json MODEL OUT_DIR}"
 OUT="${3:?usage: adjudicate-scans INVENTORY.json MODEL OUT_DIR}"
 OCRZ="${OCRZ_BIN:-$ROOT/zig-out/bin/ocrz}"
 LANGS="${TESSERACT_LANGS:-eng}"
+for tool in pdftoppm pdftotext tesseract jq gawk; do
+	command -v "$tool" >/dev/null || { echo "adjudicate-scans: $tool not found (run inside nix develop)" >&2; exit 1; }
+done
 mkdir -p "$OUT"
 
 lexicon="$OUT/lexicon.txt"
