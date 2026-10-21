@@ -325,3 +325,33 @@ ends count as errors; to be re-run. ocrz has no language model in
 `read-page` yet, while Tesseract and Apple use their dictionaries, so this is
 not yet a like-for-like comparison. ocrz reads a woven-cane photograph on one
 page as text (layout picture rejection).
+
+## Which errors? Edit regions on BnL and NOD (2026-10-21)
+
+Each reading is aligned to its reference (Levenshtein); a run of adjacent
+edits is one region, e.g. reference "m" read as "rn". Best path, no LM.
+
+Touching-letter confusions (rn/m, cl/d, li/h, ri/n, vv/w, in/m) are rare:
+on BnL validation 51 of 1,351 regions for run4-final (n/u alone 29) and 20 of
+412 for run6b; on NOD, 310 of 6,227 for run6b, of which 220 are the digit 1
+read as I (old-style figures). Genuine multi-letter merges such as h read as
+"li" number a handful. Tesseract makes the same kinds of confusion (132
+regions on NOD, mostly I read as 1).
+
+NOD regions by kind, quotes folded (curly to straight; the key mixes both
+styles across pages, so folding is fair to every engine, CER run6b 3.22% to
+3.12%, Tesseract 1.52% to 1.43%):
+
+| Kind | ocrz run6b | Tesseract |
+|---|---|---|
+| letter substitution | 2,441 | 1,023 |
+| deleted text | 730 | 115 |
+| case only (likely small capitals) | 707 | 299 |
+| inserted text | 637 | 160 |
+| spaces only | 522 | 560 |
+| punctuation only | 474 | 866 |
+| digit against I/l/i | 368 | 241 |
+
+ocrz's excess is letter substitutions (where a word layer helps), deleted
+and inserted text (layout: missed lines and pictures read as text) and case.
+Targeted training for touching letters would address a small share.
