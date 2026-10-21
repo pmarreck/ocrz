@@ -103,14 +103,28 @@ pub fn build(b: *std.Build) void {
 		}),
 	});
 	tools_step.dependOn(&b.addInstallArtifact(synth_sample, .{}).step);
+	const split_mod = synth.module("tools/corpus_split.zig", &.{
+		.{ .name = "render", .module = render_mod },
+		.{ .name = "text", .module = text_mod },
+	});
 	const random_model = b.addExecutable(.{ .name = "ocrz-random-model", .root_module = synth.module("tools/random_model.zig", &.{}) });
 	tools_step.dependOn(&b.addInstallArtifact(random_model, .{}).step);
+	const export_eval = b.addExecutable(.{
+		.name = "ocrz-export-eval",
+		.root_module = synth.module("tools/export_eval.zig", &.{
+			.{ .name = "sample", .module = sample_mod },
+			.{ .name = "policy", .module = policy_mod },
+			.{ .name = "corpus_split", .module = split_mod },
+		}),
+	});
+	tools_step.dependOn(&b.addInstallArtifact(export_eval, .{}).step);
 	const train = b.addExecutable(.{
 		.name = "ocrz-train",
 		.root_module = synth.module("tools/train.zig", &.{
 			.{ .name = "render", .module = render_mod },
 			.{ .name = "sample", .module = sample_mod },
 			.{ .name = "text", .module = text_mod },
+			.{ .name = "corpus_split", .module = split_mod },
 		}),
 	});
 	tools_step.dependOn(&b.addInstallArtifact(train, .{}).step);
