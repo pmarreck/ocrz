@@ -233,3 +233,11 @@ inversions, half seams at random angles), all scored with one build:
 The same 1 M-parameter network reads light-on-dark and mixed lines once its
 training data contains them; the cost on ordinary lines after this short run
 is 0.2 points. Run 6 trains from scratch with polarity 0.5.
+
+Correction (2026-10-21 09:55): rebuilding fe4125b and rerunning the 145 pages
+gives 88.5% of 44,178 (39,097 valid), not the 39,274 recorded above; that
+earlier figure came from a build that cannot be reconstructed. Against the
+reproduced baseline, framing with the border median (863c1d1) cost 425 valid
+words (38,672): layout crops are trimmed to the ink, so strokes fill their
+border. The mirrored-percentile paper level that replaces it reproduces the
+baseline exactly (39,097) while still giving inverted lines a dark frame.

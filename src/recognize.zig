@@ -96,25 +96,46 @@ pub fn readLine(allocator: Allocator, architecture: []const model.Layer, params:
 pub const frame_vertical: f32 = 0.2;
 pub const frame_horizontal: f32 = 0.4;
 
-/// Estimated paper brightness: the median of the line's border pixels. A line
-/// crop's edges are mostly background whether the ink is dark or light, so an
-/// inverted line gets a dark frame (a brightness percentile would pick its
-/// light letters instead).
+/// Estimated paper brightness of a line crop: the 90th brightness percentile,
+/// or for dark paper (light text) its mirror image, the 10th, so the estimate
+/// commutes with inversion. Paper is dark only when more than
+/// `dark_paper_share` of the pixels lie below the midpoint between the 1st and
+/// 99th brightness percentiles: light text on dark paper leaves 70-85% of a crop
+/// dark, while bold dark type can be over half ink. The border alone is no
+/// guide: crops trimmed to the ink have strokes on it.
+const dark_paper_share = 0.65;
+
 pub fn paperLevel(line: Gray) u8 {
 	if (line.pixels.len == 0) return 255;
 	var histogram = [_]usize{0} ** 256;
-	var border: usize = 0;
-	for (0..line.height) |y| for (0..line.width) |x| {
-		if (y != 0 and y != line.height - 1 and x != 0 and x != line.width - 1) continue;
-		histogram[line.pixels[y * line.width + x]] += 1;
-		border += 1;
-	};
-	var cumulative: usize = 0;
-	for (histogram, 0..) |count, level| {
-		cumulative += count;
-		if (cumulative * 2 > border) return @intCast(level);
+	for (line.pixels) |p| histogram[p] += 1;
+	const n = line.pixels.len;
+	// Midpoint between the 1st and 99th percentiles, so a speck or blotch
+	// does not move it.
+	var low: usize = 0;
+	var seen: usize = 0;
+	while (low < 255) : (low += 1) {
+		seen += histogram[low];
+		if (seen * 100 > n) break;
 	}
-	return 255;
+	var high: usize = 255;
+	seen = 0;
+	while (high > 0) : (high -= 1) {
+		seen += histogram[high];
+		if (seen * 100 > n) break;
+	}
+	const midpoint = (low + high + 1) / 2;
+	var below: usize = 0;
+	for (histogram[0..midpoint]) |h| below += h;
+	const light_paper = @as(f64, @floatFromInt(below)) <= dark_paper_share * @as(f64, @floatFromInt(n));
+	var cumulative: usize = 0;
+	// 90th percentile from the light end or the dark end.
+	for (0..256) |i| {
+		const level = if (light_paper) i else 255 - i;
+		cumulative += histogram[level];
+		if (cumulative * 10 > n * 9) return @intCast(level);
+	}
+	return if (light_paper) 255 else 0;
 }
 
 /// Surround a line with paper-colored margins so tightly cropped lines (ascenders
@@ -320,11 +341,29 @@ test "readLine rejects a parameter count that does not match the architecture" {
 }
 
 
+test "paper level of a tight crop is the light side even when edges hold ink" {
+	// Layout crops are trimmed to the ink, so strokes can fill the top and
+	// bottom rows while the crop is mostly paper (28% ink here; BnL lines are
+	// a median 16% ink, at most 30%).
+	var pixels: [100]u8 = undefined;
+	for (&pixels, 0..) |*p, i| p.* = if (i < 10 or i >= 90 or i % 10 == 4) 20 else 230;
+	const crop: Gray = .{ .width = 10, .height = 10, .pixels = &pixels };
+	try testing.expectEqual(@as(u8, 230), paperLevel(crop));
+	for (&pixels) |*p| p.* = 255 - p.*;
+	try testing.expectEqual(@as(u8, 25), paperLevel(crop));
+}
+
+test "an ink-heavy crop of dark text (bold type) still has light paper" {
+	var pixels: [100]u8 = undefined;
+	for (&pixels, 0..) |*p, i| p.* = if (i % 20 < 11) 25 else 225;
+	try testing.expectEqual(@as(u8, 225), paperLevel(.{ .width = 10, .height = 10, .pixels = &pixels }));
+}
+
 test "framing commutes with inversion: an inverted line gets a dark frame" {
 	// Dark strokes on light paper, with a stroke touching the top edge.
 	const line = try Gray.init(testing.allocator, 40, 16);
 	defer line.deinit(testing.allocator);
-	for (line.pixels, 0..) |*p, i| p.* = if ((i % 40) % 5 < 2) 30 else 220;
+	for (line.pixels, 0..) |*p, i| p.* = if ((i % 40) % 5 < 1) 30 else 220; // 20% ink
 	const negative = try image_mod.invert(testing.allocator, line);
 	defer negative.deinit(testing.allocator);
 	const framed = try frameLine(testing.allocator, line);
@@ -335,11 +374,10 @@ test "framing commutes with inversion: an inverted line gets a dark frame" {
 	for (framed.pixels, framed_negative.pixels) |a, b| try testing.expectEqual(255 - a, b);
 }
 
-test "paper level is the median of the border, whatever the interior holds" {
+test "paper level of light paper is the 90th percentile brightness" {
 	var pixels: [100]u8 = undefined;
-	for (&pixels, 0..) |*p, i| p.* = if (i % 10 == 0 or i % 10 == 9 or i < 10 or i >= 90) 200 else 0;
-	pixels[3] = 10; // one dark border pixel (a stroke touching the edge)
-	try testing.expectEqual(@as(u8, 200), paperLevel(.{ .width = 10, .height = 10, .pixels = &pixels }));
+	for (&pixels, 0..) |*p, i| p.* = @intCast(i * 2);
+	try testing.expectEqual(@as(u8, 180), paperLevel(.{ .width = 10, .height = 10, .pixels = &pixels }));
 }
 
 test "frameLine pads with paper color and keeps the line intact in the middle" {
