@@ -96,15 +96,23 @@ pub fn readLine(allocator: Allocator, architecture: []const model.Layer, params:
 pub const frame_vertical: f32 = 0.2;
 pub const frame_horizontal: f32 = 0.4;
 
-/// Estimated paper brightness: the 90th percentile of the line's pixels.
+/// Estimated paper brightness: the median of the line's border pixels. A line
+/// crop's edges are mostly background whether the ink is dark or light, so an
+/// inverted line gets a dark frame (a brightness percentile would pick its
+/// light letters instead).
 pub fn paperLevel(line: Gray) u8 {
+	if (line.pixels.len == 0) return 255;
 	var histogram = [_]usize{0} ** 256;
-	for (line.pixels) |p| histogram[p] += 1;
-	const target = line.pixels.len * 9 / 10;
+	var border: usize = 0;
+	for (0..line.height) |y| for (0..line.width) |x| {
+		if (y != 0 and y != line.height - 1 and x != 0 and x != line.width - 1) continue;
+		histogram[line.pixels[y * line.width + x]] += 1;
+		border += 1;
+	};
 	var cumulative: usize = 0;
 	for (histogram, 0..) |count, level| {
 		cumulative += count;
-		if (cumulative > target) return @intCast(level);
+		if (cumulative * 2 > border) return @intCast(level);
 	}
 	return 255;
 }
@@ -312,10 +320,26 @@ test "readLine rejects a parameter count that does not match the architecture" {
 }
 
 
-test "paper level is the 90th percentile brightness" {
+test "framing commutes with inversion: an inverted line gets a dark frame" {
+	// Dark strokes on light paper, with a stroke touching the top edge.
+	const line = try Gray.init(testing.allocator, 40, 16);
+	defer line.deinit(testing.allocator);
+	for (line.pixels, 0..) |*p, i| p.* = if ((i % 40) % 5 < 2) 30 else 220;
+	const negative = try image_mod.invert(testing.allocator, line);
+	defer negative.deinit(testing.allocator);
+	const framed = try frameLine(testing.allocator, line);
+	defer framed.deinit(testing.allocator);
+	const framed_negative = try frameLine(testing.allocator, negative);
+	defer framed_negative.deinit(testing.allocator);
+	try testing.expectEqual(@as(u8, 220), framed.at(0, 0));
+	for (framed.pixels, framed_negative.pixels) |a, b| try testing.expectEqual(255 - a, b);
+}
+
+test "paper level is the median of the border, whatever the interior holds" {
 	var pixels: [100]u8 = undefined;
-	for (&pixels, 0..) |*p, i| p.* = @intCast(i * 2);
-	try testing.expectEqual(@as(u8, 180), paperLevel(.{ .width = 10, .height = 10, .pixels = &pixels }));
+	for (&pixels, 0..) |*p, i| p.* = if (i % 10 == 0 or i % 10 == 9 or i < 10 or i >= 90) 200 else 0;
+	pixels[3] = 10; // one dark border pixel (a stroke touching the edge)
+	try testing.expectEqual(@as(u8, 200), paperLevel(.{ .width = 10, .height = 10, .pixels = &pixels }));
 }
 
 test "frameLine pads with paper color and keeps the line intact in the middle" {
