@@ -6,7 +6,8 @@
 - [ ] Fonts (BDFN: all fonts, provenance tracked): inventory this machine and the Mac, read each font's own license fields, exclude explicit no-training terms, ledger per model; then a training run with the larger set, judged on real lines (context: docs/plan_context/synthetic-pages.md)
 - [ ] Synthetic pages (BDFN): page composer with exact layout truth, then page-level damage, print processes and structure (context: docs/plan_context/synthetic-pages.md)
 - [ ] Handwriting generators (BDFN): ScribbleSync and other AI generators as labeled handwriting for reader marks now and handwriting recognition later; survey how each is driven, output, variety, terms (context: docs/plan_context/synthetic-pages.md)
-- [ ] Synthetic line review (BDFN): read the review page's verdicts (collection synthetic_lines), then fix what BDFN flags
+- [x] Synthetic line review: BDFN looked through the 120-line sample and found it realistic (no per-line verdicts saved) (done 2026-10-21 16:00 EDT)
+- [ ] Reader marks: BDFN vets the 24 generated marks (review page, collection marks); then a larger varied batch and compositing onto synthetic pages, marks over text recorded as covering it
 - [ ] Word layer next: end-of-line junk (28 lines), recognizer+LM both wrong (143 lines, 438 edits) need new evidence (word-shape layer), not weights
 - [ ] Decode scaling: lattice decode is 1.5 ms/line on one thread but about 14 ms/line per thread at 32 threads (load average ~11); find the contention (allocator? arena per call?) before parallel decoding in read-page
 - [x] Handoff format by experiment: tie on validation (3.73% both); lattice chosen as the more general container (test gap unconfirmed) (done 2026-10-21 14:05 EDT, aa9a640)
@@ -23,7 +24,6 @@
 - [ ] GPU kernel speed: GEMMs are 67% of kernel time but the small-K ones are memory-bound, so smaller tiles will not help; try fused implicit-GEMM convolution (profile with --gpu-profile true)
 - [ ] Benchmark gates via the performance-profiling contract (./bm) for CTC, GEMM and trainer throughput
 - [ ] Speed: GEMM efficiency on small-K convolutions (CPU)
-- [x] Layout: line height from vertical strips and component erasure relative to it; engraving page 9 -> 255 words, dense reference sheet 322 -> 1136 (done 2026-10-21 06:52 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Layout: texture-based text/picture segmentation (engraving strokes next to a text column are character-sized)
 - [ ] Private scans (tools/adjudicate-scans, 145 pages): ocrz 38,621 valid words vs Tesseract 39,421; next look at the remaining worst pages (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Polarity-blind layout: ink as strong deviation from the local median (either direction); tests on inverted and diagonal-seam pages; then drop the two-pass read (fe4125b)
