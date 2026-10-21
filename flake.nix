@@ -104,6 +104,21 @@
           };
         };
 
+        # Fonts for synthetic training data: OFL-1.1, Apache-2.0 or Bitstream Vera
+        # (DejaVu) licensed, pinned by flake.lock. The trainer splits them into
+        # training and held-out sets by file-name hash.
+        packages.training-fonts = pkgs.symlinkJoin {
+          name = "ocrz-training-fonts";
+          paths = with pkgs; [
+            liberation_ttf dejavu_fonts eb-garamond courier-prime libertine crimson
+            source-serif source-sans source-code-pro ibm-plex roboto roboto-slab
+            open-sans lato merriweather fira fira-code inconsolata cantarell-fonts
+            junicode cm_unicode alegreya alegreya-sans vollkorn overpass montserrat
+            raleway oldstandard libre-baskerville libre-caslon libre-bodoni cormorant
+            gentium andika anonymousPro
+          ];
+        };
+
         devShells.default = pkgs.mkShell {
           OCRZ_TEST_FONT_DIR = fontDir;
           packages = [ zigPkg pkgs.tesseract pkgs.hyperfine pkgs.nodejs ];

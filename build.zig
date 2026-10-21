@@ -103,6 +103,15 @@ pub fn build(b: *std.Build) void {
 		}),
 	});
 	tools_step.dependOn(&b.addInstallArtifact(synth_sample, .{}).step);
+	const train = b.addExecutable(.{
+		.name = "ocrz-train",
+		.root_module = synth.module("tools/train.zig", &.{
+			.{ .name = "render", .module = render_mod },
+			.{ .name = "sample", .module = sample_mod },
+			.{ .name = "text", .module = text_mod },
+		}),
+	});
+	tools_step.dependOn(&b.addInstallArtifact(train, .{}).step);
 
 	const tests = b.addTest(.{
 		.root_module = b.createModule(.{

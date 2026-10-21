@@ -11,6 +11,7 @@ pub const ctc = @import("nn/ctc.zig");
 pub const layers = @import("nn/layers.zig");
 pub const model = @import("nn/model.zig");
 pub const adam = @import("nn/adam.zig");
+pub const weights = @import("nn/weights.zig");
 
 test {
 	std.testing.refAllDecls(@This());

@@ -1,0 +1,390 @@
+//! Developer tool (not shipped): train the line recognizer on synthetic lines.
+//!
+//! Usage: ocrz-train --fonts DIR [--fonts DIR ...] --corpus DIR --out MODEL
+//!                   [--threads N] [--batch N] [--steps N] [--lr X] [--seed N]
+//!                   [--eval-every N] [--eval-size N] [--resume MODEL]
+//!
+//! Data-parallel synchronous training: every step draws `batch` samples, each
+//! seeded from (seed, step, index) so runs are reproducible for a fixed thread
+//! count. Worker t handles samples t, t+threads, ... and accumulates gradients
+//! in its own buffer; buffers are summed in thread order. Fonts and books are
+//! split into training and held-out sets by a hash of their file names, and
+//! evaluation reports character error rate on a fixed held-out sample set.
+const std = @import("std");
+const ocrz = @import("ocrz");
+const render = @import("render");
+const sample = @import("sample");
+const text = @import("text");
+
+const Allocator = std.mem.Allocator;
+const model = ocrz.model;
+const classes = ocrz.charset.class_count;
+const architecture = model.defaultArchitecture(classes);
+const architecture_id: u16 = 1;
+
+const Config = struct {
+	font_dirs: std.ArrayList([]const u8) = .empty,
+	corpus_dir: ?[]const u8 = null,
+	out: ?[]const u8 = null,
+	resume_from: ?[]const u8 = null,
+	threads: usize = 8,
+	batch: usize = 32,
+	steps: u64 = 1000,
+	learning_rate: f32 = 1e-3,
+	warmup: u64 = 500,
+	seed: u64 = 1,
+	eval_every: u64 = 250,
+	eval_size: usize = 200,
+	clip: f32 = 5,
+};
+
+fn usage() noreturn {
+	std.debug.print(
+		\\usage: ocrz-train --fonts DIR [--fonts DIR ...] --corpus DIR --out MODEL
+		\\                  [--threads N] [--batch N] [--steps N] [--lr X] [--seed N]
+		\\                  [--eval-every N] [--eval-size N] [--warmup N] [--resume MODEL]
+		\\
+	, .{});
+	std.process.exit(2);
+}
+
+fn parseArgs(arena: Allocator, args: []const [:0]const u8) !Config {
+	var config: Config = .{};
+	var i: usize = 1;
+	while (i < args.len) : (i += 1) {
+		const flag = args[i];
+		if (std.mem.eql(u8, flag, "-h") or std.mem.eql(u8, flag, "--help")) usage();
+		if (i + 1 >= args.len) usage();
+		const value = args[i + 1];
+		i += 1;
+		if (std.mem.eql(u8, flag, "--fonts")) {
+			try config.font_dirs.append(arena, value);
+		} else if (std.mem.eql(u8, flag, "--corpus")) {
+			config.corpus_dir = value;
+		} else if (std.mem.eql(u8, flag, "--out")) {
+			config.out = value;
+		} else if (std.mem.eql(u8, flag, "--resume")) {
+			config.resume_from = value;
+		} else if (std.mem.eql(u8, flag, "--threads")) {
+			config.threads = try std.fmt.parseInt(usize, value, 10);
+		} else if (std.mem.eql(u8, flag, "--batch")) {
+			config.batch = try std.fmt.parseInt(usize, value, 10);
+		} else if (std.mem.eql(u8, flag, "--steps")) {
+			config.steps = try std.fmt.parseInt(u64, value, 10);
+		} else if (std.mem.eql(u8, flag, "--warmup")) {
+			config.warmup = try std.fmt.parseInt(u64, value, 10);
+		} else if (std.mem.eql(u8, flag, "--lr")) {
+			config.learning_rate = try std.fmt.parseFloat(f32, value);
+		} else if (std.mem.eql(u8, flag, "--seed")) {
+			config.seed = try std.fmt.parseInt(u64, value, 10);
+		} else if (std.mem.eql(u8, flag, "--eval-every")) {
+			config.eval_every = try std.fmt.parseInt(u64, value, 10);
+		} else if (std.mem.eql(u8, flag, "--eval-size")) {
+			config.eval_size = try std.fmt.parseInt(usize, value, 10);
+		} else usage();
+	}
+	if (config.font_dirs.items.len == 0 or config.corpus_dir == null or config.out == null) usage();
+	if (config.threads == 0 or config.batch == 0) usage();
+	return config;
+}
+
+/// Held-out membership by a stable hash of the file's base name (~1 in 8).
+fn isHeldOut(name: []const u8) bool {
+	return std.hash.Wyhash.hash(0x0c72, std.fs.path.basename(name)) % 8 == 0;
+}
+
+/// A font must cover basic Latin letters and digits to be useful for training.
+fn coversBasicLatin(font: *const render.Font) bool {
+	for ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,;:'\"!?()-") |c| {
+		if (!font.hasGlyph(c)) return false;
+	}
+	return true;
+}
+
+const FontSet = struct {
+	bytes: std.ArrayList([]u8) = .empty,
+	train: std.ArrayList(render.Font) = .empty,
+	held_out: std.ArrayList(render.Font) = .empty,
+	train_names: std.ArrayList([]const u8) = .empty,
+};
+
+fn loadFonts(arena: Allocator, io: std.Io, dirs: []const []const u8) !FontSet {
+	var set: FontSet = .{};
+	var seen = std.StringHashMap(void).init(arena);
+	for (dirs) |dir_path| {
+		var dir = try std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true });
+		defer dir.close(io);
+		var walker = try dir.walk(arena);
+		defer walker.deinit();
+		while (try walker.next(io)) |entry| {
+			if (entry.kind != .file and entry.kind != .sym_link) continue;
+			const lower = try std.ascii.allocLowerString(arena, entry.basename);
+			if (!std.mem.endsWith(u8, lower, ".ttf") and !std.mem.endsWith(u8, lower, ".otf")) continue;
+			if (seen.contains(lower)) continue;
+			try seen.put(lower, {});
+			const bytes = entry.dir.readFileAlloc(io, entry.basename, arena, .limited(64 << 20)) catch continue;
+			const font = render.Font.init(bytes) catch continue;
+			if (!coversBasicLatin(&font)) continue;
+			try set.bytes.append(arena, bytes);
+			if (isHeldOut(entry.basename)) {
+				try set.held_out.append(arena, font);
+			} else {
+				try set.train.append(arena, font);
+				try set.train_names.append(arena, try arena.dupe(u8, entry.basename));
+			}
+		}
+	}
+	// Font structs point into `bytes`, which live in the arena for the whole run.
+	return set;
+}
+
+const Corpus = struct {
+	train: std.ArrayList([]const u8) = .empty,
+	held_out: std.ArrayList([]const u8) = .empty,
+};
+
+fn loadCorpus(arena: Allocator, io: std.Io, dir_path: []const u8) !Corpus {
+	var corpus: Corpus = .{};
+	var dir = try std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true });
+	defer dir.close(io);
+	var it = dir.iterate();
+	while (try it.next(io)) |entry| {
+		if (!std.mem.endsWith(u8, entry.name, ".txt")) continue;
+		const raw = try dir.readFileAlloc(io, entry.name, arena, .limited(64 << 20));
+		const body = try text.normalizeWhitespace(arena, text.stripGutenberg(raw));
+		if (isHeldOut(entry.name)) try corpus.held_out.append(arena, body) else try corpus.train.append(arena, body);
+	}
+	return corpus;
+}
+
+fn sampleSeed(seed: u64, step: u64, index: u64) u64 {
+	var h = std.hash.Wyhash.init(seed);
+	h.update(std.mem.asBytes(&step));
+	h.update(std.mem.asBytes(&index));
+	return h.final();
+}
+
+const Worker = struct {
+	params: []const f32,
+	grads: []f32,
+	source: sample.Source,
+	options: sample.Options,
+	seed: u64,
+	step: u64,
+	first: usize,
+	stride: usize,
+	count: usize,
+	loss_sum: f64 = 0,
+	frames: usize = 0,
+	failures: usize = 0,
+
+	fn run(self: *Worker) void {
+		const gpa = std.heap.smp_allocator;
+		@memset(self.grads, 0);
+		self.loss_sum = 0;
+		self.frames = 0;
+		self.failures = 0;
+		var index = self.first;
+		while (index < self.count) : (index += self.stride) {
+			self.trainOne(gpa, index) catch {
+				self.failures += 1;
+			};
+		}
+	}
+
+	fn trainOne(self: *Worker, gpa: Allocator, index: usize) !void {
+		var prng = std.Random.DefaultPrng.init(sampleSeed(self.seed, self.step, index));
+		const s = try sample.make(gpa, prng.random(), self.source, self.options);
+		defer s.deinit(gpa);
+		var trace = try model.forward(f32, gpa, &architecture, self.params, s.pixels, ocrz.recognize.line_height, s.width);
+		defer trace.deinit();
+		const scores = try model.logits(f32, gpa, &trace);
+		defer gpa.free(scores);
+		const grad_scores = try gpa.alloc(f32, scores.len);
+		defer gpa.free(grad_scores);
+		const frames = scores.len / classes;
+		const loss = try ocrz.ctc.loss(f32, gpa, scores, frames, classes, s.labels, grad_scores);
+		try model.backward(f32, &architecture, self.params, &trace, grad_scores, self.grads);
+		self.loss_sum += loss;
+		self.frames += frames;
+	}
+};
+
+const Evaluator = struct {
+	params: []const f32,
+	source: sample.Source,
+	options: sample.Options,
+	first: usize,
+	stride: usize,
+	count: usize,
+	edits: usize = 0,
+	reference: usize = 0,
+	example_text: ?[]u8 = null,
+	example_read: ?[]u8 = null,
+
+	fn run(self: *Evaluator) void {
+		const gpa = std.heap.smp_allocator;
+		self.edits = 0;
+		self.reference = 0;
+		var index = self.first;
+		while (index < self.count) : (index += self.stride) {
+			self.evalOne(gpa, index) catch {};
+		}
+	}
+
+	fn evalOne(self: *Evaluator, gpa: Allocator, index: usize) !void {
+		var prng = std.Random.DefaultPrng.init(sampleSeed(0xe7a1, 0, index));
+		const s = try sample.make(gpa, prng.random(), self.source, self.options);
+		defer s.deinit(gpa);
+		var trace = try model.forward(f32, gpa, &architecture, self.params, s.pixels, ocrz.recognize.line_height, s.width);
+		defer trace.deinit();
+		const scores = try model.logits(f32, gpa, &trace);
+		defer gpa.free(scores);
+		const decoded = try ocrz.ctc.greedyDecode(gpa, f32, scores, scores.len / classes, classes);
+		defer gpa.free(decoded);
+		const read = try ocrz.charset.decode(gpa, decoded);
+		var keep_read = false;
+		defer if (!keep_read) gpa.free(read);
+		const score = try ocrz.metrics.characterScore(gpa, s.text, read);
+		self.edits += score.edits;
+		self.reference += score.reference_length;
+		if (index == self.first and self.first == 0) {
+			self.example_text = try gpa.dupe(u8, s.text);
+			self.example_read = read;
+			keep_read = true;
+		}
+	}
+};
+
+fn learningRate(config: Config, step: u64) f32 {
+	const s: f32 = @floatFromInt(step + 1);
+	if (step < config.warmup) return config.learning_rate * s / @as(f32, @floatFromInt(config.warmup));
+	const progress = (s - @as(f32, @floatFromInt(config.warmup))) / @as(f32, @floatFromInt(@max(config.steps - config.warmup, 1)));
+	// Cosine decay to a tenth of the peak rate.
+	return config.learning_rate * (0.1 + 0.45 * (1 + @cos(std.math.pi * @min(progress, 1))));
+}
+
+fn writeModel(gpa: Allocator, io: std.Io, path: []const u8, params: []const f32, steps: u64) !void {
+	const bytes = try ocrz.weights.encode(gpa, .{ .architecture = architecture_id, .classes = classes, .steps = steps }, params);
+	defer gpa.free(bytes);
+	const tmp = try std.fmt.allocPrint(gpa, "{s}.tmp", .{path});
+	defer gpa.free(tmp);
+	try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = tmp, .data = bytes });
+	try std.Io.Dir.rename(std.Io.Dir.cwd(), tmp, std.Io.Dir.cwd(), path, io);
+}
+
+fn evaluate(config: Config, params: []const f32, source: sample.Source, options: sample.Options) !struct { cer: f64, text: ?[]u8, read: ?[]u8 } {
+	const gpa = std.heap.smp_allocator;
+	const evaluators = try gpa.alloc(Evaluator, config.threads);
+	defer gpa.free(evaluators);
+	const threads = try gpa.alloc(std.Thread, config.threads);
+	defer gpa.free(threads);
+	for (evaluators, threads, 0..) |*e, *t, i| {
+		e.* = .{ .params = params, .source = source, .options = options, .first = i, .stride = config.threads, .count = config.eval_size };
+		t.* = try std.Thread.spawn(.{}, Evaluator.run, .{e});
+	}
+	var edits: usize = 0;
+	var reference: usize = 0;
+	for (evaluators, threads) |*e, t| {
+		t.join();
+		edits += e.edits;
+		reference += e.reference;
+	}
+	const cer = if (reference == 0) 1 else @as(f64, @floatFromInt(edits)) / @as(f64, @floatFromInt(reference));
+	return .{ .cer = cer, .text = evaluators[0].example_text, .read = evaluators[0].example_read };
+}
+
+pub fn main(init: std.process.Init) !void {
+	const gpa = std.heap.smp_allocator;
+	const io = init.io;
+	const arena = init.arena.allocator();
+	const args = try init.minimal.args.toSlice(arena);
+	const config = try parseArgs(arena, args);
+
+	const fonts = try loadFonts(arena, io, config.font_dirs.items);
+	const corpus = try loadCorpus(arena, io, config.corpus_dir.?);
+	std.debug.print("fonts: {d} train, {d} held out; books: {d} train, {d} held out; classes {d}; parameters {d}\n", .{
+		fonts.train.items.len, fonts.held_out.items.len, corpus.train.items.len, corpus.held_out.items.len, classes, model.parameterCount(&architecture),
+	});
+	if (fonts.train.items.len == 0 or fonts.held_out.items.len == 0) return error.NotEnoughFonts;
+
+	const train_source: sample.Source = .{ .fonts = fonts.train.items, .books = corpus.train.items };
+	const eval_source: sample.Source = .{ .fonts = fonts.held_out.items, .books = if (corpus.held_out.items.len > 0) corpus.held_out.items else corpus.train.items };
+	const options: sample.Options = .{};
+
+	const params = try gpa.alloc(f32, model.parameterCount(&architecture));
+	var start_step: u64 = 0;
+	if (config.resume_from) |path| {
+		const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 30));
+		defer gpa.free(bytes);
+		const loaded = try ocrz.weights.decode(gpa, bytes);
+		defer loaded.deinit(gpa);
+		if (loaded.meta.architecture != architecture_id or loaded.meta.classes != classes or loaded.params.len != params.len) return error.IncompatibleModel;
+		@memcpy(params, loaded.params);
+		start_step = loaded.meta.steps;
+		std.debug.print("resumed from {s} at step {d}\n", .{ path, start_step });
+	} else {
+		var prng = std.Random.DefaultPrng.init(config.seed);
+		model.initParameters(f32, &architecture, prng.random(), params);
+	}
+
+	var adam = try ocrz.adam.Adam(f32).init(gpa, params.len);
+	const total_grad = try gpa.alloc(f32, params.len);
+	const workers = try gpa.alloc(Worker, config.threads);
+	const threads = try gpa.alloc(std.Thread, config.threads);
+	for (workers) |*w| w.* = .{ .params = params, .grads = try gpa.alloc(f32, params.len), .source = train_source, .options = options, .seed = config.seed, .step = 0, .first = 0, .stride = config.threads, .count = config.batch };
+
+	var best_cer: f64 = std.math.inf(f64);
+	var window_loss: f64 = 0;
+	var window_samples: usize = 0;
+	var window_start = std.Io.Timestamp.now(io, .awake);
+	var step = start_step;
+	while (step < config.steps) : (step += 1) {
+		for (workers, threads, 0..) |*w, *t, i| {
+			w.step = step;
+			w.first = i;
+			t.* = try std.Thread.spawn(.{}, Worker.run, .{w});
+		}
+		@memset(total_grad, 0);
+		var loss_sum: f64 = 0;
+		var failures: usize = 0;
+		for (workers, threads) |*w, t| {
+			t.join();
+			for (total_grad, w.grads) |*g, wg| g.* += wg;
+			loss_sum += w.loss_sum;
+			failures += w.failures;
+		}
+		const good = config.batch - failures;
+		if (good == 0) return error.AllSamplesFailed;
+		const scale = 1 / @as(f32, @floatFromInt(good));
+		for (total_grad) |*g| g.* *= scale;
+		const norm = ocrz.adam.clipGlobalNorm(f32, total_grad, config.clip);
+		const lr = learningRate(config, step);
+		adam.step(params, total_grad, lr);
+		window_loss += loss_sum;
+		window_samples += good;
+
+		if ((step + 1) % 10 == 0) {
+			const now = std.Io.Timestamp.now(io, .awake);
+			const secs = @as(f64, @floatFromInt(window_start.durationTo(now).nanoseconds)) / 1e9;
+			std.debug.print("step {d} loss {d:.3} grad-norm {d:.2} lr {e:.2} {d:.0} lines/s failures {d}\n", .{
+				step + 1, window_loss / @as(f64, @floatFromInt(window_samples)), norm, lr, @as(f64, @floatFromInt(window_samples)) / secs, failures,
+			});
+			window_loss = 0;
+			window_samples = 0;
+			window_start = now;
+		}
+		if ((step + 1) % config.eval_every == 0 or step + 1 == config.steps) {
+			const result = try evaluate(config, params, eval_source, options);
+			std.debug.print("eval step {d}: held-out CER {d:.2}%\n", .{ step + 1, result.cer * 100 });
+			if (result.text) |t| std.debug.print("  truth: {s}\n  read:  {s}\n", .{ t, result.read orelse "" });
+			try writeModel(gpa, io, config.out.?, params, step + 1);
+			if (result.cer < best_cer) {
+				best_cer = result.cer;
+				const best_path = try std.fmt.allocPrint(gpa, "{s}.best", .{config.out.?});
+				defer gpa.free(best_path);
+				try writeModel(gpa, io, best_path, params, step + 1);
+			}
+		}
+	}
+}
