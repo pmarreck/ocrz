@@ -209,6 +209,14 @@ pub fn cropRows(allocator: Allocator, image: Gray, top: u32, rows: u32) (Allocat
 	return out;
 }
 
+/// Copy columns [left, left + cols) into a new image (caller owns).
+pub fn cropColumns(allocator: Allocator, image: Gray, left: u32, cols: u32) (Allocator.Error || error{OutOfBounds})!Gray {
+	if (cols == 0 or @as(u64, left) + cols > image.width) return error.OutOfBounds;
+	const out = try Gray.init(allocator, cols, image.height);
+	for (0..image.height) |y| @memcpy(out.pixels[y * cols ..][0..cols], image.pixels[y * image.width + left ..][0..cols]);
+	return out;
+}
+
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;
@@ -340,4 +348,15 @@ test "cropRows copies exactly the requested rows and rejects out-of-bounds range
 	try testing.expectEqualSlices(u8, img.pixels, all.pixels);
 	try testing.expectError(error.OutOfBounds, cropRows(testing.allocator, img, 3, 2));
 	try testing.expectError(error.OutOfBounds, cropRows(testing.allocator, img, 0, 0));
+}
+
+test "cropColumns copies exactly the requested columns and rejects out-of-bounds ranges" {
+	const img = try Gray.init(testing.allocator, 4, 2);
+	defer img.deinit(testing.allocator);
+	for (img.pixels, 0..) |*p, i| p.* = @intCast(i);
+	const middle = try cropColumns(testing.allocator, img, 1, 2);
+	defer middle.deinit(testing.allocator);
+	try expectImage(2, 2, &.{ 1, 2, 5, 6 }, middle);
+	try testing.expectError(error.OutOfBounds, cropColumns(testing.allocator, img, 3, 2));
+	try testing.expectError(error.OutOfBounds, cropColumns(testing.allocator, img, 0, 0));
 }
