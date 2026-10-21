@@ -18,7 +18,7 @@
 - [x] Layout: headings spanning columns, including ones set close above them; speed measured fine (219 ms per 9-Mpixel page) (done 2026-10-21 03:10 EDT)
 - [x] Non-text bands (halftones, photos, solid blocks) are not read as text (done 2026-10-21 02:49 EDT, 43ba3ab)
 - [x] Layout: erase rules, bars and picture-sized components before XY-cut (done 2026-10-21 04:15 EDT, db1811b)
-- [ ] Layout: dashed column rules (short runs) still merge columns on reference sheets
+- [ ] Layout: columns still merge on a dense reference sheet; cause not isolated (a dashed-rule test passes)
 - [ ] Layout: texture-based text/picture segmentation (engraving strokes next to a text column are character-sized)
 - [ ] Adjudication on private scans (tools/adjudicate-scans): ocrz 77% vs Tesseract 90% valid words over 10 pages; grow to all local scans
 - [ ] Page dewarping (book-spine curvature) as OCR preprocessing; saving corrected images is out of scope

@@ -654,3 +654,21 @@ test "a framed engraving beside a text column does not swallow the column" {
 	for (text, lines[0..text.len]) |t, l| try expectNear(t, l, 6);
 	for (lines[text.len..]) |l| try testing.expect(l.width <= 20 and l.height <= 20);
 }
+
+test "a dashed column rule does not merge the columns" {
+	const page = try blankPage(testing.allocator, 700, 300);
+	defer page.deinit(testing.allocator);
+	const left = [_]Box{ .{ .x = 20, .y = 40, .width = 290, .height = 20 }, .{ .x = 20, .y = 72, .width = 290, .height = 20 }, .{ .x = 20, .y = 104, .width = 250, .height = 20 }, .{ .x = 20, .y = 136, .width = 280, .height = 20 } };
+	const right = [_]Box{ .{ .x = 370, .y = 40, .width = 300, .height = 20 }, .{ .x = 370, .y = 72, .width = 290, .height = 20 }, .{ .x = 370, .y = 104, .width = 300, .height = 20 }, .{ .x = 370, .y = 136, .width = 260, .height = 20 } };
+	for (left) |b| drawLine(page, b);
+	for (right) |b| drawLine(page, b);
+	// A dashed rule in the 60-px gutter: 6 px dashes every 10 px.
+	for (20..280) |y| for (339..341) |x| {
+		if (y % 10 < 6) page.pixels[y * page.width + x] = 20;
+	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 8), lines.len);
+	for (left, lines[0..4]) |t, l| try expectNear(t, l, 6);
+	for (right, lines[4..8]) |t, l| try expectNear(t, l, 6);
+}
