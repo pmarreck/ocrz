@@ -1,0 +1,39 @@
+# Real-scan accuracy measurements
+
+Evaluation sets (lines from the CC0 BnL newspaper ground truth, antiqua type):
+
+- `bnl-antiqua-v1` (test): lines whose number is 1 mod 19. Report only; do not
+  select recipes or decoding settings on it.
+- `bnl-antiqua-val-v1` (validation): lines whose number is 10 mod 19. Use it to
+  choose training recipes, prior-correction strength and decoding settings.
+
+Both have 1,015 lines. Build them with `tools/prepare-bnl-eval` (`SPLIT=val` for
+the second); score a model with `tools/eval-ocrz`.
+
+## Scoring correction (2026-10-21)
+
+Until commit fb87ccb, `ocrz score` counted the final newline of a hypothesis
+file as a character. Both evaluation scripts wrote hypotheses through `paste`,
+which ends them with a newline, while references have none. Every CER reported
+before then, for ocrz and Tesseract alike, carries about one extra edit per line
+(about 2.4 points on these sets). Comparisons between engines were still fair;
+absolute numbers were not.
+
+## First trained model (run1-final, 3,000 CPU steps), corrected scoring
+
+| Decoding | validation CER | test CER |
+|---|---|---|
+| best path (as shipped) | 15.08% | 15.56% |
+| + label-prior correction, alpha 1.5 | 11.81% | 12.28% |
+| + 7-gram LM beam search (width 16, weight 0.45, bonus 1) | 7.13% | 7.81% |
+
+Prior correction (`tools/prior_correct.zig`): adds alpha * log(p_real/p_train)
+to each output bias; alpha chosen on validation (flat from 1.5 to 2.0).
+
+Language model (`tools/lm.zig`, experimental, not in the engine): character
+7-gram with absolute discounting, trained on the Gutenberg training books with
+typographic quotes, decoded by CTC prefix beam search. Settings chosen on
+validation; orders 7 and 8 tie, 5 is about 0.5 points worse.
+
+Shipping a language model is an open decision: it would add a per-language data
+file to the "small engine" and needs pruning and a compact format first.

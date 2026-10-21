@@ -1,11 +1,13 @@
 # PLAN
 
-- [x] Email BDFN #2: BnL real-scan results (ocrz 17.9% vs Tesseract best 7.3% CER), Mac disk nearly full (2026-10-21 01:29 EDT)
 - [ ] BDFN decision: train on BnL antiqua (CC0) and move headline real benchmark to NOD Old Books, or keep BnL test-only
 - [ ] Train v2 warm-started from v1 and compare doubled-character loss (18% of pairs at v1 step 1000)
 - [x] Simulate 1-bit (bilevel) scans in training; `--set` sample-option overrides for ablations (done 2026-10-21 02:42 EDT, 7b0c115)
 - [ ] Find why run2 reads real scans worse than run1 (val 19.9% vs 17.5%): five GPU ablations queued for 04:45 (results: corpus/cache/models/ablations/results.txt)
-- [x] GPU spike: Zig kernel -> PTX -> CUDA driver API runs correctly on the 3080 Ti; docs/gpu.md (2026-10-21 01:15 EDT)
+- [x] Label-prior correction tool; first model 15.6% -> 12.3% test CER (done 2026-10-21 03:30 EDT, c3cb524) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] Fix scoring of a final newline (inflated all reported CERs by about 2.4 points) (done 2026-10-21 03:38 EDT, fb87ccb)
+- [ ] BDFN decision: ship a character language model (12.3% -> 7.8% test CER) as an optional per-language data file? (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Corrected Tesseract CER on the BnL test set (running)
 - [x] GPU training: `ocrz-train --device gpu`, packed micro-batches, split-K weight gradients, pipelined rendering; ~1,300 lines/s at 16 threads vs ~600 CPU at 64 (done 2026-10-21 02:17 EDT, 18e6bef)
 - [x] CTC on rescaled probabilities: 5.5 -> 2.4 ms per 300-frame line (done 2026-10-21 02:12 EDT, 0590dab)
 - [ ] At 04:45 EDT: stop paused CPU run 3, resume it from run3.ocrz with --device gpu at idle priority
