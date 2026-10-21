@@ -5,7 +5,7 @@
 - [x] Word layer gap analyzed: no search errors, all scoring errors; wider beams and re-weighting recover <0.05 pt held-out (done 2026-10-21 14:25 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Word layer next: end-of-line junk (28 lines), recognizer+LM both wrong (143 lines, 438 edits) need new evidence (word-shape layer), not weights
 - [ ] Decode scaling: lattice decode is 1.5 ms/line on one thread but about 14 ms/line per thread at 32 threads (load average ~11); find the contention (allocator? arena per call?) before parallel decoding in read-page
-- [x] Handoff format by experiment: lattice chosen over top-k (test 4.53% vs 4.66%, full logits 4.52%) (done 2026-10-21 14:05 EDT, aa9a640)
+- [x] Handoff format by experiment: tie on validation (3.73% both); lattice chosen as the more general container (test gap unconfirmed) (done 2026-10-21 14:05 EDT, aa9a640)
 - [ ] Layered pipeline (BDFN): layout -> glyph lattice -> word layer -> ordering -> line joiner -> dehyphenator -> output with provenance; each layer separately tested, pluggable, weighted; LM decoder goes into read-page as the word layer (context: docs/plan_context/layered-pipeline.md)
 - [ ] Confusable pairs: measured, a small share (4-5% of error regions; biggest is old-style 1 read as I, 220 on NOD); low priority: targeted synthetic lines plus a tracking (tight letter spacing) augmentation (context: docs/plan_context/layered-pipeline.md)
 - [x] Repo made private (BDFN, 2026-10-21 09:07 EDT) (done 2026-10-21 09:10 EDT)
@@ -28,7 +28,7 @@
 - [ ] BnL reference audit (review page, verdicts in its db): 21 truncation candidates; then a ~100-line random sample to estimate the key's own error rate; then lines where ocrz and Tesseract agree against the key
 - [ ] Exclude BDFN-confirmed bad references from scoring for every engine; rescore Tesseract and ocrz on the cleaned sets
 - [ ] Human baseline for muddled text: ~100 badly degraded real lines (BnL plus worst private crops), a review page, BDFN transcribes blind; measure human CER vs ocrz
-- [ ] Paired significance test (per-line bootstrap) in the evaluation tools, reported with every comparison
+- [ ] Paired significance test (per-line bootstrap) in the evaluation tools, reported with every comparison; first uses: lattice vs top-k on validation, then the multilingual LM and word-score claims
 - [x] Apple Vision baseline: test 4.19% (correction on), validation 3.36% (after an ordering fix); ocrz + LM 4.68% test (done 2026-10-21 11:33 EDT)
 - [ ] Fair speed comparison on the Mac: ocrz native build vs Apple Vision, same lines, one process
 - [ ] Learned line detector: page composer for synthetic pages, small U-Net line-core map, compared with findLines on held-out synthetic pages and the 145-page valid-word check (context: docs/plan_context/learned-line-detection.md)

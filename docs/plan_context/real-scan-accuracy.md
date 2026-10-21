@@ -384,14 +384,23 @@ overstates it by about 0.08 points (the 1-best row). Test set, beam 5 only:
 
 ## Handoff decision
 
-Both formats reach the full decoder's 3.70-3.73% on validation. On the test
-set the lattice holds the full-logit result (4.53% against 4.52%) and top-k
-does not (4.66%); there is no significance test for that 0.13-point gap yet.
-Top-k is half the size (172 against 370 bytes per line), but most lattice bytes
-are certain blank slots, which can be dropped (untested). The lattice is the
-CTC graph itself, so it can express any reading the recognizer supports, and
-it keeps more evidence. Chosen: the lattice. The top-k code stays on its
-experiment branch for reruns.
+Both formats reach the full decoder's 3.70-3.73% on validation: a tie. The
+test-set difference (lattice 4.53%, top-k 4.66%) comes from one run with no
+significance test, and using the test set to choose would wear it out as a
+final check, so it does not decide this. The lattice is chosen on structure.
+It is the more general container: a top-k handoff can be written as a lattice
+(each position a slot of its candidates, plus the deletion and gap options),
+but top-k cannot put a letter between two adjacent ones. The word layer
+therefore reads lattices, and a top-k-style pruning rule remains possible
+inside one if data later favors it. It also keeps the recognizer's evidence
+unreshaped (INTENT.md, keep evidence). Top-k is half the size (172 against 370
+bytes per line), which is small next to the 10.8 MB language model, and most
+lattice bytes are certain blank slots that can be dropped (untested). The
+top-k code stays on its experiment branch for reruns, including the pending
+paired significance test on validation.
+
+From here on, BnL test is used once per finished milestone, not for design
+choices; close calls go to validation with a paired significance test.
 
 Both arms found that the word layer, not the format, now limits accuracy:
 at the level where CER stops improving, the best reading the handoff contains
