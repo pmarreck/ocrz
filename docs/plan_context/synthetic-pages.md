@@ -47,14 +47,22 @@ error.
   sheen and edges, a lost strip.
 - Staples and staple holes.
 - Shadows from scanners and from photographs of pages, uneven lighting.
+- Smartphone photos of a sheet lying among real things (BDFN): desk or table
+  items, pens and pencils crossing the page edge, a wooden counter, tile,
+  fabric; perspective, lens distortion, a curled or creased sheet, mixed
+  lighting and motion blur. Only the sheet carries text truth; everything
+  around it is background the layout must ignore.
 - Marks added by readers, in other colors: highlighter strokes of varying
   width, underlines, circles, arrows and handwritten callouts.
 
 ## Reader marks
 
-No image-generation tool is available in this environment, so marks are drawn
-procedurally: strokes along jittered splines, with pressure-varying width, ink
-color and partial transparency. Handwritten callout text needs handwriting.
+Marks are drawn procedurally (BDFN, 2026-10-21): strokes along jittered
+paths with pressure-varying width, a separate ink model per instrument
+(ballpoint, felt-tip, fine-liner, fountain pen, pencil, highlighter,
+marker), color and partial transparency, with every parameter drawn at random
+so any number can be made. Realism is judged by BDFN in side-by-side reviews
+against vetted reference images, and the code is refined from those notes. Handwritten callout text needs handwriting.
 Options are handwriting fonts from the font inventory first, and a real
 handwriting dataset only after its license is checked.
 
