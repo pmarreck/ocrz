@@ -11,7 +11,6 @@
 - [x] Repo made private (BDFN, 2026-10-21 09:07 EDT) (done 2026-10-21 09:10 EDT)
 - [x] License: all rights reserved (BDFN) (done 2026-10-21 09:20 EDT)
 - [ ] Train on real lines (BDFN: train on anything licensed for it): BnL antiqua+fraktur except the validation and test residues, then GT4HistOCR; trainer needs a real-line source mixed with synthetic
-- [x] Architecture 2 vs 1: no accuracy or doubled-letter difference, 1.5x slower training; architecture 1 stays (done 2026-10-21 06:50 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Architecture 3 (third temporal layer) vs 1 from scratch: better on synthetic, not on real lines; architecture 1 stays (done 2026-10-21 07:50 EDT)
 - [ ] Run 5: architecture 1 from scratch to step 16500 (unframed recipe, Fraktur fonts), compare with run4-final on validation
 - [x] Ablation v6, full recipe framed: 16.8% vs 7.7% unframed, framing stays off (done 2026-10-21 06:59 EDT)
@@ -28,7 +27,8 @@
 - [ ] BnL reference audit (review page, verdicts in its db): 21 truncation candidates; then a ~100-line random sample to estimate the key's own error rate; then lines where ocrz and Tesseract agree against the key
 - [ ] Exclude BDFN-confirmed bad references from scoring for every engine; rescore Tesseract and ocrz on the cleaned sets
 - [ ] Human baseline for muddled text: ~100 badly degraded real lines (BnL plus worst private crops), a review page, BDFN transcribes blind; measure human CER vs ocrz
-- [ ] Paired significance test (per-line bootstrap) in the evaluation tools, reported with every comparison; first uses: lattice vs top-k on validation, then the multilingual LM and word-score claims
+- [x] Paired significance test: ocrz-paired (bootstrap CI + sign-flip p) over ocrz-lm-eval --lines-out; on validation only multilingual vs English LM is significant (+0.18 points, p < 1e-4); top-k, full logits, word scores and the LM file are within noise (done 2026-10-21 16:05 EDT)
+- [ ] Report ocrz-paired with every future decoder comparison; consider a page-level bootstrap once eval line ids carry page ids
 - [x] Apple Vision baseline: test 4.19% (correction on), validation 3.36% (after an ordering fix); ocrz + LM 4.68% test (done 2026-10-21 11:33 EDT)
 - [ ] Fair speed comparison on the Mac: ocrz native build vs Apple Vision, same lines, one process
 - [ ] Learned line detector: page composer for synthetic pages, small U-Net line-core map, compared with findLines on held-out synthetic pages and the 145-page valid-word check (context: docs/plan_context/learned-line-detection.md)
