@@ -79,11 +79,13 @@ pub fn generateLine(allocator: Allocator, random: Random) Allocator.Error![]u8 {
 			random.intRangeAtMost(u32, 1, 52), random.intRangeAtMost(u32, 1, 9999), random.intRangeAtMost(u32, 1, 500), random.intRangeAtMost(u32, 501, 999),
 		}),
 		4 => {
-			// Symbol soup over the whole alphabet, with word-like spacing.
+			// Symbol soup with word-like spacing: mostly printable ASCII (the first 95
+			// alphabet entries), occasionally anything, so rare letters stay rare.
 			const len = random.intRangeAtMost(usize, 5, 40);
 			var since_space: usize = 0;
 			for (0..len) |_| {
-				var cp = charset.symbols[random.uintLessThan(usize, charset.symbols.len)];
+				const pool = if (random.float(f32) < 0.9) charset.symbols[0..95] else charset.symbols;
+				var cp = pool[random.uintLessThan(usize, pool.len)];
 				if (cp == ' ' or since_space > 8) cp = if (since_space == 0) 'x' else ' ';
 				since_space = if (cp == ' ') 0 else since_space + 1;
 				var buf: [4]u8 = undefined;
@@ -142,4 +144,21 @@ test "generated lines are non-empty and fully inside the alphabet" {
 		const classes = try charset.encode(testing.allocator, line);
 		testing.allocator.free(classes);
 	}
+}
+
+test "generated lines are mostly ASCII, so rare symbols keep a realistic prior" {
+	var prng = Random.DefaultPrng.init(77);
+	var ascii: usize = 0;
+	var total: usize = 0;
+	for (0..3000) |_| {
+		const line = try generateLine(testing.allocator, prng.random());
+		defer testing.allocator.free(line);
+		const view = try std.unicode.Utf8View.init(line);
+		var it = view.iterator();
+		while (it.nextCodepoint()) |cp| {
+			total += 1;
+			if (cp < 0x80) ascii += 1;
+		}
+	}
+	try testing.expect(@as(f64, @floatFromInt(ascii)) / @as(f64, @floatFromInt(total)) > 0.97);
 }
