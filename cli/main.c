@@ -47,7 +47,11 @@ static const char USAGE[] =
 	"                               one output line each, in reading order; needs --model\n"
 	"\n"
 	"Options:\n"
-	"  --model FILE Recognition model (.ocrz) for read-line\n"
+	"  --model FILE Recognition model (.ocrz) for read-line and read-page\n"
+	"  --lm FILE    Language model file for read-line and read-page: decode\n"
+	"               with a character n-gram model and lexicon (word layer)\n"
+	"               instead of the best path\n"
+	"  --no-lm      Decode by best path, without a language model (default)\n"
 	"  --json       Machine-readable output (score)\n"
 	"  --no-json    Human-readable output (default)\n"
 	"  --fold-quotes     Score typographic and straight quotation marks as\n"
@@ -122,6 +126,7 @@ static const char *status_message(ocrz_status status) {
 	case OCRZ_ERR_OUT_OF_MEMORY: return "out of memory";
 	case OCRZ_ERR_INVALID_MODEL: return "invalid model";
 	case OCRZ_ERR_INVALID_IMAGE: return "invalid image";
+	case OCRZ_ERR_INVALID_LM: return "invalid language model";
 	}
 	return "unknown error";
 }
@@ -197,28 +202,42 @@ done:
 	return exit_code;
 }
 
-static int command_read(const char *model_path, const char *image_path, int whole_page) {
-	buffer model_bytes = {0}, image_bytes = {0};
+/* Read a line or a page; with lm_path, decode through the word layer
+ * (language model loaded from that file, default decoding options). */
+static int command_read(const char *model_path, const char *lm_path, const char *image_path, int whole_page) {
+	buffer model_bytes = {0}, image_bytes = {0}, lm_bytes = {0};
 	ocrz_model *model = NULL;
+	ocrz_lm *lm = NULL;
 	ocrz_image image = {0};
 	uint8_t *text = NULL;
 	size_t text_length = 0;
 	int exit_code = EXIT_RUNTIME;
 	if (read_input(model_path, &model_bytes) != 0) goto done;
+	if (lm_path && read_input(lm_path, &lm_bytes) != 0) goto done;
 	if (read_input(image_path, &image_bytes) != 0) goto done;
 	ocrz_status status = ocrz_model_load(model_bytes.data, model_bytes.length, &model);
 	if (status != OCRZ_OK) {
 		fprintf(stderr, "ocrz: %s: %s\n", model_path, status_message(status));
 		goto done;
 	}
+	if (lm_path) {
+		status = ocrz_lm_load(lm_bytes.data, lm_bytes.length, &lm);
+		if (status != OCRZ_OK) {
+			fprintf(stderr, "ocrz: %s: %s\n", lm_path, status_message(status));
+			goto done;
+		}
+	}
 	status = ocrz_image_decode_pnm(image_bytes.data, image_bytes.length, &image);
 	if (status != OCRZ_OK) {
 		fprintf(stderr, "ocrz: %s: %s\n", image_path, status_message(status));
 		goto done;
 	}
+	ocrz_read_options options;
+	ocrz_read_options_default(&options);
+	options.lm = lm;
 	status = whole_page
-		? ocrz_read_page(model, image.pixels, image.width, image.height, image.width, &text, &text_length)
-		: ocrz_read_line(model, image.pixels, image.width, image.height, image.width, &text, &text_length);
+		? ocrz_read_page_with(model, image.pixels, image.width, image.height, image.width, &options, &text, &text_length)
+		: ocrz_read_line_with(model, image.pixels, image.width, image.height, image.width, &options, &text, &text_length);
 	if (status != OCRZ_OK) {
 		fprintf(stderr, "ocrz: %s: %s\n", whole_page ? "read-page" : "read-line", status_message(status));
 		goto done;
@@ -230,7 +249,9 @@ done:
 	ocrz_text_free(text, text_length);
 	ocrz_image_free(&image);
 	ocrz_model_free(model);
+	ocrz_lm_free(lm);
 	free(model_bytes.data);
+	free(lm_bytes.data);
 	free(image_bytes.data);
 	return exit_code;
 }
@@ -246,6 +267,7 @@ int main(int argc, char **argv) {
 	enum { ACTION_NONE, ACTION_HELP, ACTION_ABOUT } action = ACTION_NONE;
 	int json = 0, fold_quotes = 0, only_positionals = 0;
 	const char *model_path = NULL;
+	const char *lm_path = NULL;
 	const char *positionals[3];
 	int positional_count = 0;
 	for (int i = 1; i < argc; i++) {
@@ -273,6 +295,14 @@ int main(int argc, char **argv) {
 				return EXIT_USAGE;
 			}
 			model_path = argv[++i];
+		} else if (!only_positionals && is_flag(arg, "--lm", "/lm")) {
+			if (i + 1 >= argc) {
+				fprintf(stderr, "ocrz: --lm needs a file path\n");
+				return EXIT_USAGE;
+			}
+			lm_path = argv[++i];
+		} else if (!only_positionals && is_flag(arg, "--no-lm", "/no-lm")) {
+			lm_path = NULL;
 		} else if (is_option) {
 			fprintf(stderr, "ocrz: unknown argument: %s\n", arg);
 			return EXIT_USAGE;
@@ -313,7 +343,7 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "ocrz: %s needs --model FILE\n", positionals[0]);
 			return EXIT_USAGE;
 		}
-		return command_read(model_path, positionals[1], !is_line);
+		return command_read(model_path, lm_path, positionals[1], !is_line);
 	}
 	fprintf(stderr, "ocrz: unknown command: %s\n", positionals[0]);
 	return EXIT_USAGE;

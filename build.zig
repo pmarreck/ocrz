@@ -144,6 +144,16 @@ pub fn build(b: *std.Build) void {
 	const lattice_mod = synth.module("tools/lattice.zig", &.{.{ .name = "lm", .module = lm_tool_mod }});
 	const lm_file_mod = synth.module("tools/lm_file_test.zig", &.{ .{ .name = "lm", .module = lm_tool_mod }, .{ .name = "lattice", .module = lattice_mod } });
 	const paired_mod = b.createModule(.{ .root_source_file = b.path("tools/paired.zig"), .target = target, .optimize = optimize });
+	const letters_mod = synth.module("tools/letters.zig", &.{});
+	const lm_build = b.addExecutable(.{
+		.name = "ocrz-lm-build",
+		.root_module = synth.module("tools/lm_build.zig", &.{
+			.{ .name = "text", .module = text_mod },
+			.{ .name = "lm", .module = lm_tool_mod },
+			.{ .name = "letters", .module = letters_mod },
+		}),
+	});
+	tools_step.dependOn(&b.addInstallArtifact(lm_build, .{}).step);
 	const lm_eval = b.addExecutable(.{
 		.name = "ocrz-lm-eval",
 		.root_module = synth.module("tools/lm_eval.zig", &.{
@@ -154,6 +164,7 @@ pub fn build(b: *std.Build) void {
 			.{ .name = "lattice", .module = lattice_mod },
 
 			.{ .name = "paired", .module = paired_mod },
+			.{ .name = "letters", .module = letters_mod },
 		}),
 	});
 	tools_step.dependOn(&b.addInstallArtifact(lm_eval, .{}).step);
@@ -228,7 +239,7 @@ pub fn build(b: *std.Build) void {
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = lm_mod })).step);
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = prior_mod })).step);
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = overrides_mod })).step);
-	for ([_]*std.Build.Module{ render_mod, degrade_mod, policy_mod, text_mod, sample_mod, split_mod, train.root_module, lm_eval.root_module, wordfix_mod, lattice_mod, lm_file_mod, paired_mod }) |m| {
+	for ([_]*std.Build.Module{ render_mod, degrade_mod, policy_mod, text_mod, sample_mod, split_mod, train.root_module, lm_eval.root_module, wordfix_mod, lattice_mod, lm_file_mod, paired_mod, letters_mod, lm_build.root_module }) |m| {
 		test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m })).step);
 	}
 }

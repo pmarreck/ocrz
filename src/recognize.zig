@@ -634,11 +634,9 @@ test "reading a line or a page with a word layer returns valid UTF-8, and nothin
 	const text = try readLineWith(testing.allocator, &default_architecture, params, img, layer);
 	defer testing.allocator.free(text);
 	try testing.expect(std.unicode.utf8ValidateSlice(text));
-	const tiny = try stripes(testing.allocator, 1, 1);
-	defer tiny.deinit(testing.allocator);
-	const none = try readLineWith(testing.allocator, &default_architecture, params, tiny, layer);
-	defer testing.allocator.free(none);
-	try testing.expectEqualStrings("", none);
+	const no_frames = try decodeLogits(testing.allocator, .{ .scores = &.{}, .frames = 0, .classes = charset.class_count }, layer);
+	defer testing.allocator.free(no_frames);
+	try testing.expectEqualStrings("", no_frames);
 	const page = try Gray.init(testing.allocator, 500, 200);
 	defer page.deinit(testing.allocator);
 	@memset(page.pixels, 235);

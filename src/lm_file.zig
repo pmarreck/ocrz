@@ -408,6 +408,12 @@ const Packed = struct {
 		return (word >> @intCast(bit & 7)) & lowMask(self.width);
 	}
 
+	/// An offset value as an index (offset arrays are validated at load to
+	/// stay within an array's count, which fits in usize).
+	fn at(self: Packed, i: usize) usize {
+		return @intCast(self.get(i));
+	}
+
 	/// Index of `key` in the sorted range [lo, hi), if present.
 	fn find(self: Packed, lo: usize, hi: usize, key: u64) ?usize {
 		var a = lo;
@@ -434,8 +440,8 @@ const Packed = struct {
 	/// Each range [offsets[i], offsets[i+1]) strictly increasing and in [min, limit).
 	fn rangesAscending(self: Packed, offsets: Packed, min: u64, limit: u64) bool {
 		for (0..offsets.count -| 1) |i| {
-			const lo = offsets.get(i);
-			const hi = offsets.get(i + 1);
+			const lo = offsets.at(i);
+			const hi = offsets.at(i + 1);
 			var prev: ?u64 = null;
 			for (lo..hi) |j| {
 				const v = self.get(j);
@@ -591,8 +597,8 @@ pub const Model = struct {
 		var k: usize = 0;
 		while (true) {
 			const level = &self.levels[k];
-			const lo = level.event_start.get(node);
-			const hi = level.event_start.get(node + 1);
+			const lo = level.event_start.at(node);
+			const hi = level.event_start.at(node + 1);
 			const found = level.ev_classes.find(lo, hi, class);
 			if (self.value_bits == 0) {
 				const count: f64 = @floatFromInt(if (found) |i| level.ev_values.get(i) else 0);
@@ -606,13 +612,13 @@ pub const Model = struct {
 			k += 1;
 			if (k > usable.len) break;
 			const next = usable[usable.len - k];
-			node = self.levels[k].labels.find(level.child_start.get(node), level.child_start.get(node + 1), next) orelse break;
+			node = self.levels[k].labels.find(level.child_start.at(node), level.child_start.at(node + 1), next) orelse break;
 		}
 		return p;
 	}
 
 	fn bookValue(book: Packed, code: u64) f64 {
-		return @as(f32, @bitCast(@as(u32, @intCast(book.get(code)))));
+		return @as(f32, @bitCast(@as(u32, @intCast(book.get(@intCast(code))))));
 	}
 
 	pub fn isLetter(self: *const Model, class: u32) bool {
@@ -630,7 +636,7 @@ pub const Model = struct {
 			h.update(&buf);
 		}
 		const q = quotient(h.final(), self.bucket_bits, self.remainder_bits);
-		return self.remainders.find(self.buckets.get(q.bucket), self.buckets.get(q.bucket + 1), q.remainder) != null;
+		return self.remainders.find(self.buckets.at(@intCast(q.bucket)), self.buckets.at(@intCast(q.bucket + 1)), q.remainder) != null;
 	}
 
 	pub fn trailingWord(self: *const Model, labels: []const u32) []const u32 {
@@ -747,7 +753,7 @@ test "probabilities from a loaded file sum to one over classes, exact and quanti
 		for ([_][]const u32{ &.{}, f.text[0..1], f.text[10..13], &.{ 9, 9, 9 } }) |ctx| {
 			var sum: f64 = 0;
 			for (1..12) |c| sum += model.probability(ctx, @intCast(c));
-			try testing.expectApproxEqAbs(@as(f64, 1), sum, if (bits == 0) 1e-9 else 0.05);
+			try testing.expectApproxEqAbs(@as(f64, 1), sum, @as(f64, if (bits == 0) 1e-9 else 0.05));
 		}
 	}
 }

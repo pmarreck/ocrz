@@ -69,3 +69,23 @@ export fn ocrz_text_free(text: ?[*]u8, text_length: usize) void {
 export fn ocrz_read_page(model: ?*const abi.Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, text: ?*?[*]u8, text_length: ?*usize) abi.Status {
 	return abi.readPage(allocator, model, pixels, width, height, stride, text, text_length);
 }
+
+export fn ocrz_lm_load(bytes: ?[*]const u8, length: usize, out: ?*?*abi.Lm) abi.Status {
+	return abi.lmLoad(allocator, bytes, length, out);
+}
+
+export fn ocrz_lm_free(lm: ?*abi.Lm) void {
+	abi.lmFree(allocator, lm);
+}
+
+export fn ocrz_read_options_default(out: ?*abi.ReadOptions) void {
+	abi.readOptionsDefault(out);
+}
+
+export fn ocrz_read_line_with(model: ?*const abi.Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, options: ?*const abi.ReadOptions, text: ?*?[*]u8, text_length: ?*usize) abi.Status {
+	return abi.readLineOptions(allocator, model, pixels, width, height, stride, options, text, text_length);
+}
+
+export fn ocrz_read_page_with(model: ?*const abi.Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, options: ?*const abi.ReadOptions, text: ?*?[*]u8, text_length: ?*usize) abi.Status {
+	return abi.readPageOptions(allocator, model, pixels, width, height, stride, options, text, text_length);
+}
