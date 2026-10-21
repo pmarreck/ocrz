@@ -129,6 +129,35 @@ pub fn build(b: *std.Build) void {
 	});
 	tools_step.dependOn(&b.addInstallArtifact(train, .{}).step);
 
+	// Optional CUDA training support: kernels in Zig compiled to PTX via LLVM IR
+	// (alias fix, then llc). Needs llc on PATH and, to run, an NVIDIA driver.
+	const gpu = b.option(bool, "gpu", "Build CUDA training support (needs llc; see docs/gpu.md)") orelse false;
+	if (gpu) {
+		const emit_ir = b.addSystemCommand(&.{ b.graph.zig_exe, "build-obj", "-target", "nvptx64-cuda", "-mcpu=sm_86", "-OReleaseFast", "-fno-emit-bin" });
+		emit_ir.addFileArg(b.path("tools/gpu/kernels.zig"));
+		const raw_ir = emit_ir.addPrefixedOutputFileArg("-femit-llvm-ir=", "kernels.ll");
+		const fix_tool = b.addExecutable(.{ .name = "ocrz-fix-ptx-ir", .root_module = b.createModule(.{
+			.root_source_file = b.path("tools/gpu/fix_ptx_ir_main.zig"),
+			.target = b.graph.host,
+			.optimize = .ReleaseSafe,
+			.imports = &.{.{ .name = "ptx_ir", .module = b.createModule(.{ .root_source_file = b.path("tools/gpu/ptx_ir.zig"), .target = b.graph.host }) }},
+		}) });
+		const fix = b.addRunArtifact(fix_tool);
+		fix.addFileArg(raw_ir);
+		const fixed_ir = fix.addOutputFileArg("kernels.fixed.ll");
+		const llc = b.addSystemCommand(&.{ "llc", "-march=nvptx64", "-mcpu=sm_86", "-O3" });
+		llc.addFileArg(fixed_ir);
+		llc.addArg("-o");
+		const ptx = llc.addOutputFileArg("kernels.ptx");
+		const cuda_mod = b.createModule(.{ .root_source_file = b.path("tools/gpu/cuda.zig"), .target = target, .optimize = optimize, .link_libc = true });
+		const cuda_test_mod = b.createModule(.{ .root_source_file = b.path("tools/gpu/cuda_test.zig"), .target = target, .optimize = optimize, .link_libc = true });
+		cuda_test_mod.addImport("ocrz", core_mod);
+		cuda_test_mod.addImport("cuda", cuda_mod);
+		cuda_test_mod.addAnonymousImport("kernels_ptx", .{ .root_source_file = ptx });
+		const gpu_step = b.step("test-gpu", "Run GPU differential tests (needs -Dgpu and an NVIDIA GPU)");
+		gpu_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = cuda_test_mod })).step);
+	}
+
 	const tests = b.addTest(.{
 		.root_module = b.createModule(.{
 			.root_source_file = b.path("src/ffi.zig"),
@@ -139,6 +168,8 @@ pub fn build(b: *std.Build) void {
 	});
 	const test_step = b.step("test", "Run unit tests");
 	test_step.dependOn(&b.addRunArtifact(tests).step);
+	const ptx_ir_mod = b.createModule(.{ .root_source_file = b.path("tools/gpu/ptx_ir.zig"), .target = target, .optimize = optimize });
+	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = ptx_ir_mod })).step);
 	for ([_]*std.Build.Module{ render_mod, degrade_mod, policy_mod, text_mod, sample_mod, split_mod }) |m| {
 		test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m })).step);
 	}

@@ -23,6 +23,13 @@ run "build WASM module" in_nix zig build wasm
 run "WASM contract" in_nix node "$ROOT/tests/wasm/wasm_test.mjs" "$ROOT/zig-out/wasm/ocrz.wasm"
 run "WASM read-line matches native" in_nix "$ROOT/tests/wasm/read_line_test"
 
+# GPU kernels: differential tests against the CPU core, when an NVIDIA GPU is usable.
+if nvidia-smi >/dev/null 2>&1; then
+	run "GPU kernels match CPU (CUDA)" in_nix zig build test-gpu -Dgpu=true -Doptimize=ReleaseSafe
+else
+	printf '\033[33m-\033[0m GPU kernels: NOT RUN (no usable NVIDIA GPU)\n'
+fi
+
 if [[ ${#failed[@]} -gt 0 ]]; then
 	printf '%d suite(s) failed: %s\n' "${#failed[@]}" "${failed[*]}"
 	exit 1

@@ -137,7 +137,7 @@
 
         devShells.default = pkgs.mkShell {
           OCRZ_TEST_FONT_DIR = fontDir;
-          packages = [ zigPkg pkgs.tesseract pkgs.hyperfine pkgs.nodejs ];
+          packages = [ zigPkg pkgs.tesseract pkgs.hyperfine pkgs.nodejs pkgs.llvmPackages_21.llvm ];
         };
       });
 }
