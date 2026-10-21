@@ -277,3 +277,24 @@ About 35 ms per line on the Mac's own hardware; ocrz's 28 ms per line was
 one Thelio core under load, so speeds are not yet comparable. The 21
 validation lines with truncated references (pending BDFN's audit) penalize
 every engine alike.
+
+## Run 6: polarity and real lines, from scratch (2026-10-21)
+
+Same seed (31), steps (16,500), architecture 1 and recipe as run 5; 6a adds
+polarity 0.5 (half the training lines inverted or seam-split); 6b adds, on
+top of 6a, real BnL antiqua training lines at real_fraction 0.1 (17,188 lines,
+none from the validation or test residues). Best path, no prior correction, no
+language model, one build (034e83c):
+
+| | as scanned | inverted | left half | diagonal |
+|---|---|---|---|---|
+| run 5 | 5.57% | 83.2% | 51.3% | 51.4% |
+| run 6a | 5.96% | 6.06% | 9.47% | 9.11% |
+| run 6b | 2.15% | 2.16% | 2.74% | 2.65% |
+
+Polarity from scratch costs 0.4 points on ordinary lines and removes the
+polarity failure. Caution on 6b: the BnL release is shuffled with no page
+ids, so 6b trained on other lines of the same newspaper pages as these
+validation lines, and part of its gain can be familiarity with those pages
+rather than general reading. Out-of-source checks: the Bell Curve page against
+its ABBYY layer reads 4.82% (run4-final), 4.78% (6a), 5.02% (6b).
