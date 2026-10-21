@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Bounded fuzz campaign over every std.testing.fuzz test. Usage: ./fuzz [ITERATIONS]
+# (default 1M; accepts K/M/G suffixes). Regressions it finds belong in ./test.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT" || exit 1
+limit="${1:-1M}"
+in_nix() { if [[ -n "${IN_NIX_SHELL:-}" ]]; then "$@"; else nix develop -c "$@"; fi; }
+in_nix zig build test -Doptimize=ReleaseSafe --fuzz="$limit"

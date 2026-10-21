@@ -1,0 +1,228 @@
+//! Grayscale images and Netpbm (PGM/PPM) decoding from in-memory bytes.
+//! Pixels are 8-bit luminance, row-major, 0 = black ink, 255 = white paper.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+pub const Gray = struct {
+	width: u32,
+	height: u32,
+	pixels: []u8,
+
+	pub fn init(allocator: Allocator, width: u32, height: u32) Allocator.Error!Gray {
+		const pixels = try allocator.alloc(u8, @as(usize, width) * height);
+		return .{ .width = width, .height = height, .pixels = pixels };
+	}
+
+	pub fn deinit(self: Gray, allocator: Allocator) void {
+		allocator.free(self.pixels);
+	}
+
+	pub fn at(self: Gray, x: u32, y: u32) u8 {
+		return self.pixels[@as(usize, y) * self.width + x];
+	}
+};
+
+/// Largest accepted image (pixels); guards allocation against hostile headers.
+pub const max_pixels: u64 = 1 << 28;
+
+pub const DecodeError = Allocator.Error || error{ InvalidHeader, UnsupportedFormat, Truncated, TooLarge };
+
+const Header = struct {
+	channels: u2,
+	width: u32,
+	height: u32,
+	maxval: u16,
+	raster_offset: usize,
+};
+
+/// Netpbm header tokenizer: skips whitespace and `#` comments between fields.
+const HeaderReader = struct {
+	bytes: []const u8,
+	pos: usize = 0,
+
+	fn skipSeparators(self: *HeaderReader) void {
+		while (self.pos < self.bytes.len) {
+			const c = self.bytes[self.pos];
+			if (c == '#') {
+				while (self.pos < self.bytes.len and self.bytes[self.pos] != '\n') self.pos += 1;
+			} else if (std.ascii.isWhitespace(c)) {
+				self.pos += 1;
+			} else break;
+		}
+	}
+
+	fn number(self: *HeaderReader) DecodeError!u64 {
+		self.skipSeparators();
+		const start = self.pos;
+		var value: u64 = 0;
+		while (self.pos < self.bytes.len and std.ascii.isDigit(self.bytes[self.pos])) : (self.pos += 1) {
+			value = std.math.mul(u64, value, 10) catch return error.InvalidHeader;
+			value = std.math.add(u64, value, self.bytes[self.pos] - '0') catch return error.InvalidHeader;
+		}
+		if (self.pos == self.bytes.len) return error.Truncated;
+		if (self.pos == start or !std.ascii.isWhitespace(self.bytes[self.pos]) and self.bytes[self.pos] != '#')
+			return error.InvalidHeader;
+		return value;
+	}
+};
+
+fn parseHeader(bytes: []const u8) DecodeError!Header {
+	if (bytes.len < 2) return if (bytes.len == 0 or bytes[0] == 'P') error.Truncated else error.UnsupportedFormat;
+	if (bytes[0] != 'P') return error.UnsupportedFormat;
+	const channels: u2 = switch (bytes[1]) {
+		'5' => 1,
+		'6' => 3,
+		else => return error.UnsupportedFormat,
+	};
+	var reader: HeaderReader = .{ .bytes = bytes, .pos = 2 };
+	const width = try reader.number();
+	const height = try reader.number();
+	const maxval = try reader.number();
+	if (width == 0 or height == 0 or width > std.math.maxInt(u32) or height > std.math.maxInt(u32)) return error.InvalidHeader;
+	if (maxval == 0 or maxval > std.math.maxInt(u16)) return error.InvalidHeader;
+	if (width * height > max_pixels) return error.TooLarge;
+	// Exactly one whitespace byte separates maxval from the raster.
+	if (!std.ascii.isWhitespace(bytes[reader.pos])) return error.InvalidHeader;
+	return .{
+		.channels = channels,
+		.width = @intCast(width),
+		.height = @intCast(height),
+		.maxval = @intCast(maxval),
+		.raster_offset = reader.pos + 1,
+	};
+}
+
+/// Decode binary PGM (P5) or PPM (P6, converted to luma) with maxval 1..65535.
+pub fn decodePnm(allocator: Allocator, bytes: []const u8) DecodeError!Gray {
+	const header = try parseHeader(bytes);
+	const sample_bytes: usize = if (header.maxval > 255) 2 else 1;
+	const pixel_count = @as(usize, header.width) * header.height;
+	const raster_len = pixel_count * header.channels * sample_bytes;
+	if (bytes.len - header.raster_offset < raster_len) return error.Truncated;
+	const raster = bytes[header.raster_offset..][0..raster_len];
+
+	const image = try Gray.init(allocator, header.width, header.height);
+	const maxval: u32 = header.maxval;
+	for (image.pixels, 0..) |*pixel, i| {
+		var channel_values: [3]u32 = undefined;
+		for (0..header.channels) |c| {
+			const at_byte = (i * header.channels + c) * sample_bytes;
+			const raw: u32 = if (sample_bytes == 2)
+				std.mem.readInt(u16, raster[at_byte..][0..2], .big)
+			else
+				raster[at_byte];
+			channel_values[c] = @min(raw, maxval);
+		}
+		// Rec. 601 luma in thousandths, then rescale maxval to 255 with rounding.
+		const luma_milli: u64 = if (header.channels == 3)
+			@as(u64, channel_values[0]) * 299 + @as(u64, channel_values[1]) * 587 + @as(u64, channel_values[2]) * 114
+		else
+			@as(u64, channel_values[0]) * 1000;
+		const denominator = @as(u64, maxval) * 1000;
+		pixel.* = @intCast((luma_milli * 255 + denominator / 2) / denominator);
+	}
+	return image;
+}
+
+/// Encode as binary PGM (P5, maxval 255).
+pub fn encodePgm(allocator: Allocator, image: Gray) Allocator.Error![]u8 {
+	var out: std.ArrayList(u8) = .empty;
+	errdefer out.deinit(allocator);
+	try out.print(allocator, "P5\n{d} {d}\n255\n", .{ image.width, image.height });
+	try out.appendSlice(allocator, image.pixels);
+	return out.toOwnedSlice(allocator);
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+
+const testing = std.testing;
+
+fn expectImage(expected_width: u32, expected_height: u32, expected: []const u8, actual: Gray) !void {
+	try testing.expectEqual(expected_width, actual.width);
+	try testing.expectEqual(expected_height, actual.height);
+	try testing.expectEqualSlices(u8, expected, actual.pixels);
+}
+
+test "decode P5 with comments and mixed whitespace" {
+	const img = try decodePnm(testing.allocator, "P5 # made by hand\n3\t2\n# max\n255\n\x00\x80\xff\x01\x02\x03");
+	defer img.deinit(testing.allocator);
+	try expectImage(3, 2, &.{ 0, 128, 255, 1, 2, 3 }, img);
+	try testing.expectEqual(@as(u8, 3), img.at(2, 1));
+}
+
+test "decode P5 rescales maxval to 0..255" {
+	const img = try decodePnm(testing.allocator, "P5\n3 1\n15\n\x00\x07\x0f");
+	defer img.deinit(testing.allocator);
+	try expectImage(3, 1, &.{ 0, 119, 255 }, img);
+}
+
+test "decode 16-bit P5 (big-endian samples)" {
+	const img = try decodePnm(testing.allocator, "P5\n2 1\n65535\n\x00\x00\xff\xff");
+	defer img.deinit(testing.allocator);
+	try expectImage(2, 1, &.{ 0, 255 }, img);
+}
+
+test "decode P6 converts RGB to luma" {
+	const img = try decodePnm(testing.allocator, "P6\n3 1\n255\n\xff\x00\x00\x00\xff\x00\xff\xff\xff");
+	defer img.deinit(testing.allocator);
+	// Rec. 601 luma, rounded: red 76, green 150, white 255.
+	try expectImage(3, 1, &.{ 76, 150, 255 }, img);
+}
+
+test "reject unsupported, malformed and oversized headers" {
+	try testing.expectError(error.UnsupportedFormat, decodePnm(testing.allocator, "P2\n1 1\n255\n0"));
+	try testing.expectError(error.UnsupportedFormat, decodePnm(testing.allocator, "\x89PNG\r\n"));
+	try testing.expectError(error.InvalidHeader, decodePnm(testing.allocator, "P5\n0 1\n255\n"));
+	try testing.expectError(error.InvalidHeader, decodePnm(testing.allocator, "P5\n1 1\n0\n\x00"));
+	try testing.expectError(error.InvalidHeader, decodePnm(testing.allocator, "P5\n1 1\n65536\n\x00\x00"));
+	try testing.expectError(error.InvalidHeader, decodePnm(testing.allocator, "P5\n1x 1\n255\n\x00"));
+	try testing.expectError(error.TooLarge, decodePnm(testing.allocator, "P5\n100000 100000\n255\n"));
+	try testing.expectError(error.InvalidHeader, decodePnm(testing.allocator, "P5\n99999999999999999999 1\n255\n"));
+}
+
+test "every proper prefix of a valid file is rejected without crashing" {
+	const valid = "P5 # c\n3 2\n255\n\x00\x80\xff\x01\x02\x03";
+	for (0..valid.len) |n| {
+		if (decodePnm(testing.allocator, valid[0..n])) |img| {
+			img.deinit(testing.allocator);
+			return error.TestUnexpectedResult;
+		} else |_| {}
+	}
+}
+
+test "encode then decode is identity over seeded random images" {
+	var prng = std.Random.DefaultPrng.init(0x0c72);
+	const random = prng.random();
+	for (0..200) |_| {
+		const img = try Gray.init(testing.allocator, random.intRangeAtMost(u32, 1, 17), random.intRangeAtMost(u32, 1, 9));
+		defer img.deinit(testing.allocator);
+		random.bytes(img.pixels);
+		const encoded = try encodePgm(testing.allocator, img);
+		defer testing.allocator.free(encoded);
+		const decoded = try decodePnm(testing.allocator, encoded);
+		defer decoded.deinit(testing.allocator);
+		try expectImage(img.width, img.height, img.pixels, decoded);
+	}
+}
+
+test "decode then encode reproduces canonical P5 bytes" {
+	const canonical = "P5\n3 2\n255\n\x00\x80\xff\x01\x02\x03";
+	const img = try decodePnm(testing.allocator, canonical);
+	defer img.deinit(testing.allocator);
+	const encoded = try encodePgm(testing.allocator, img);
+	defer testing.allocator.free(encoded);
+	try testing.expectEqualStrings(canonical, encoded);
+}
+
+test "fuzz: decoder never crashes or leaks on arbitrary bytes" {
+	try testing.fuzz({}, struct {
+		fn run(_: void, smith: *testing.Smith) anyerror!void {
+			var buf: [256]u8 = undefined;
+			const len = smith.slice(&buf);
+			if (decodePnm(testing.allocator, buf[0..len])) |img| {
+				defer img.deinit(testing.allocator);
+				try testing.expectEqual(@as(usize, img.width) * img.height, img.pixels.len);
+			} else |_| {}
+		}
+	}.run, .{});
+}

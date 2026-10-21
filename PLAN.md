@@ -9,9 +9,9 @@
 - [x] Zero-import wasm32 module with Node contract test and Nix check (2026-10-20 22:27 EDT)
 - [x] Scaffold Zig project: core, C FFI, C CLI, flake.nix, ./build, ./test (2026-10-20 16:05 EDT)
 - [x] CER/WER metrics in core and C ABI, oracle-checked exhaustively on small domain (2026-10-20 16:05 EDT)
-- [x] CLI `score` subcommand (reference/hypothesis files, `-`/@stdin, JSON output) (2026-10-20 22:45 EDT)
-- [ ] Grayscale image input in core (PGM/PNM decode from bytes) with fuzz target
-- [ ] Survey license-clean training sources (fonts, text) and evaluation sets with ground truth
+- [x] CLI `score` subcommand (reference/hypothesis files, `-`/@stdin, JSON output) (2026-10-20 22:29 EDT)
+- [x] Grayscale image input in core (PGM/PNM decode from bytes) with fuzz target (2026-10-20 22:50 EDT)
+- [x] Survey license-clean training sources and evaluation sets: docs/corpus_sources.md (2026-10-20 22:50 EDT)
 - [ ] Inventory private scanned PDFs (NAS "Textfiles & PDF", Mac ~/Documents/Books, ~/Documents on reachable hosts): full-page image + text overlay = OCR by another engine; evaluation only, never committed or trained on
 - [ ] Strip-and-re-OCR comparison on inventoried scans (existing text layer as a weak second opinion)
 - [ ] Page dewarping (book-spine curvature) as an OCR preprocessing step; saving corrected page images is out of scope
