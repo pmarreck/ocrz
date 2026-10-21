@@ -10,12 +10,11 @@
 - [x] Fix GPU-trainer host memory growth (cross-thread frees in SmpAllocator; run 4 OOM at step ~9400, 43 GB) (done 2026-10-21 05:31 EDT, cb45f0f)
 - [x] Run 4: unframed recipe to step 16500 on the GPU with Fraktur fonts, prior alpha 1.0; test CER 6.22% engine, 4.68% with LM (Tesseract-best 4.89%) (done 2026-10-21 06:11 EDT, da12363) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Ablation v6, full recipe framed: 16.8% vs 7.7% unframed, framing stays off (done 2026-10-21 06:59 EDT)
-- [ ] BDFN decision: ship a character language model (12.3% -> 7.8% test CER) as an optional per-language data file? (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Language model (BDFN: whole-word and context layers): multilingual Romance+Germanic character LM plus word lexicon bonus in beam search; measure on BnL validation and private scans; ship as an optional data file (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Corrected Tesseract on BnL test (eng+deu+fra): best 4.89%, default 6.29% CER (done 2026-10-21 04:22 EDT)
 - [ ] GPU kernel speed: GEMMs are 67% of kernel time but the small-K ones are memory-bound, so smaller tiles will not help; try fused implicit-GEMM convolution (profile with --gpu-profile true)
 - [ ] Benchmark gates via the performance-profiling contract (./bm) for CTC, GEMM and trainer throughput
 - [ ] Speed: GEMM efficiency on small-K convolutions (CPU)
-- [x] Layout: erase rules, bars and picture-sized components before XY-cut (done 2026-10-21 04:15 EDT, db1811b)
 - [x] Layout: line height from vertical strips and component erasure relative to it; engraving page 9 -> 255 words, dense reference sheet 322 -> 1136 (done 2026-10-21 06:52 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Layout: texture-based text/picture segmentation (engraving strokes next to a text column are character-sized)
 - [ ] Private scans (tools/adjudicate-scans, 145 pages): ocrz 38,621 valid words vs Tesseract 39,421; next look at the remaining worst pages (context: docs/plan_context/real-scan-accuracy.md)

@@ -32,6 +32,9 @@ var architecture_id: u16 = ocrz.recognize.default_architecture_id;
 
 const Config = struct {
 	font_dirs: std.ArrayList([]const u8) = .empty,
+	/// Directories of real scanned lines (NNNNN.pgm with NNNNN.txt), drawn by
+	/// the real_fraction sample option.
+	real_dirs: std.ArrayList([]const u8) = .empty,
 	/// `--set path=value` overrides of sample.Options (e.g. profile.bilevel=0).
 	sets: std.ArrayList([]const u8) = .empty,
 	corpus_dir: ?[]const u8 = null,
@@ -59,6 +62,7 @@ fn usage() noreturn {
 		\\                  [--eval-every N] [--eval-size N] [--warmup N] [--resume MODEL]
 		\\                  [--architecture 1|2] [--device cpu|gpu] [--gpu-columns N]
 		\\                  [--set OPTION=VALUE ...]   (sample options, e.g. profile.bilevel=0)
+		\\                  [--real DIR ...]   (scanned lines; share set by --set real_fraction=F)
 		\\                  [--gpu-profile true]   (time every GPU kernel; slow)
 		\\
 	, .{});
@@ -76,6 +80,8 @@ fn parseArgs(arena: Allocator, args: []const [:0]const u8) !Config {
 		i += 1;
 		if (std.mem.eql(u8, flag, "--fonts")) {
 			try config.font_dirs.append(arena, value);
+		} else if (std.mem.eql(u8, flag, "--real")) {
+			try config.real_dirs.append(arena, value);
 		} else if (std.mem.eql(u8, flag, "--corpus")) {
 			config.corpus_dir = value;
 		} else if (std.mem.eql(u8, flag, "--out")) {
@@ -113,6 +119,33 @@ fn parseArgs(arena: Allocator, args: []const [:0]const u8) !Config {
 	if (config.font_dirs.items.len == 0 or config.corpus_dir == null or config.out == null) usage();
 	if (config.threads == 0 or config.batch == 0) usage();
 	return config;
+}
+
+/// Loads every NNNNN.pgm with its NNNNN.txt from each directory, skipping
+/// lines that sample.parseRealLine rejects, in sorted order for reproducibility.
+fn loadRealLines(arena: Allocator, io: std.Io, dirs: []const []const u8) ![]sample.RealLine {
+	var lines: std.ArrayList(sample.RealLine) = .empty;
+	for (dirs) |dir_path| {
+		var dir = try std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true });
+		defer dir.close(io);
+		var names: std.ArrayList([]const u8) = .empty;
+		var it = dir.iterate();
+		while (try it.next(io)) |entry| {
+			if (std.mem.endsWith(u8, entry.name, ".pgm")) try names.append(arena, try arena.dupe(u8, entry.name));
+		}
+		std.mem.sort([]const u8, names.items, {}, struct {
+			fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+				return std.mem.lessThan(u8, a, b);
+			}
+		}.lessThan);
+		for (names.items) |name| {
+			const image = try dir.readFileAlloc(io, name, arena, .limited(64 << 20));
+			const text_name = try std.fmt.allocPrint(arena, "{s}.txt", .{name[0 .. name.len - 4]});
+			const transcription = dir.readFileAlloc(io, text_name, arena, .limited(1 << 20)) catch continue;
+			if (try sample.parseRealLine(arena, image, transcription)) |line| try lines.append(arena, line);
+		}
+	}
+	return lines.items;
 }
 
 fn sampleSeed(seed: u64, step: u64, index: u64) u64 {
@@ -336,7 +369,9 @@ pub fn main(init: std.process.Init) !void {
 	});
 	if (fonts.train.items.len == 0 or fonts.held_out.items.len == 0) return error.NotEnoughFonts;
 
-	const train_source: sample.Source = .{ .fonts = fonts.train.items, .books = corpus.train.items };
+	const real_lines = try loadRealLines(arena, io, config.real_dirs.items);
+	if (config.real_dirs.items.len > 0) std.debug.print("real lines: {d}\n", .{real_lines.len});
+	const train_source: sample.Source = .{ .fonts = fonts.train.items, .books = corpus.train.items, .real = real_lines };
 	const eval_source: sample.Source = .{ .fonts = fonts.held_out.items, .books = if (corpus.held_out.items.len > 0) corpus.held_out.items else corpus.train.items };
 	var options: sample.Options = .{};
 	for (config.sets.items) |assignment| overrides.apply(sample.Options, &options, assignment) catch |err| {

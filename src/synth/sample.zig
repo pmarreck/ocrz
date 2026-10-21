@@ -137,6 +137,23 @@ pub fn chooseText(allocator: Allocator, random: Random, source: Source, options:
 	return text.generateLine(allocator, random);
 }
 
+/// A real line from a PGM/PPM image and its transcription (a final line end
+/// is dropped). Null for an undecodable image, an empty transcription or one
+/// with characters outside the alphabet. Everything is allocated in `arena`.
+pub fn parseRealLine(arena: Allocator, image_bytes: []const u8, transcription: []const u8) Allocator.Error!?RealLine {
+	const image = ocrz.image.decodePnm(arena, image_bytes) catch |err| switch (err) {
+		error.OutOfMemory => return error.OutOfMemory,
+		else => return null,
+	};
+	const trimmed = std.mem.trimEnd(u8, transcription, "\r\n");
+	if (trimmed.len == 0) return null;
+	const labels = ocrz.charset.encode(arena, trimmed) catch |err| switch (err) {
+		error.OutOfMemory => return error.OutOfMemory,
+		else => return null,
+	};
+	return .{ .image = image, .text = try arena.dupe(u8, trimmed), .labels = labels };
+}
+
 /// One real line as inference reads it: framed with its border color
 /// (recognize.frameLine), resized to the model height, converted to ink.
 /// Polarity transforms apply as to synthetic lines. Null when the line is too
@@ -532,4 +549,21 @@ test "a real line is framed, resized and converted exactly as inference reads it
 	const t = try make(testing.allocator, prng.random(), source, .{});
 	defer t.deinit(testing.allocator);
 	try testing.expect(!std.mem.eql(u8, "real", t.text));
+}
+
+test "a real line parses from PGM bytes and text; unusable ones are skipped" {
+	const arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+	var arena = arena_state;
+	defer arena.deinit();
+	const a = arena.allocator();
+	const pgm = "P5\n4 2\n255\n" ++ [_]u8{ 0, 255, 0, 255, 255, 0, 255, 0 };
+	const line = (try parseRealLine(a, pgm, "ab\n")) orelse return error.TestExpectedLine;
+	try testing.expectEqual(@as(u32, 4), line.image.width);
+	try testing.expectEqualStrings("ab", line.text);
+	const ab = try ocrz.charset.encode(testing.allocator, "ab");
+	defer testing.allocator.free(ab);
+	try testing.expectEqualSlices(u32, ab, line.labels);
+	try testing.expect(try parseRealLine(a, "not a pgm", "ab") == null);
+	try testing.expect(try parseRealLine(a, pgm, "") == null);
+	try testing.expect(try parseRealLine(a, pgm, "\u{10FFFF}") == null);
 }

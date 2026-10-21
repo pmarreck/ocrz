@@ -4,27 +4,31 @@
 # Output: corpus/cache/eval/bnl-antiqua-v1/NNNNN.{pgm,txt}. Idempotent.
 # SPLIT=val takes a disjoint set (line number mod 19 == 10) into
 # bnl-antiqua-val-v1, for choosing training recipes without touching the test set.
+# SPLIT=train takes every other line (mod 19 not 1 or 10) into
+# corpus/cache/real/bnl-antiqua-train, for training on real scans.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="$ROOT/corpus/cache/bnl"
 case "${SPLIT:-test}" in
 	test) OUT="$ROOT/corpus/cache/eval/bnl-antiqua-v1"; residue=1 ;;
 	val) OUT="$ROOT/corpus/cache/eval/bnl-antiqua-val-v1"; residue=10 ;;
-	*) echo "SPLIT must be test or val" >&2; exit 2 ;;
+	train) OUT="$ROOT/corpus/cache/real/bnl-antiqua-train"; residue=train ;;
+	*) echo "SPLIT must be test, val or train" >&2; exit 2 ;;
 esac
 mkdir -p "$OUT"
 work="$(mktemp -d "${TMPDIR:-/tmp}/ocrz-bnl.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-zcat "$SRC/antiqua.jsonl.gz" | nix shell nixpkgs#jq -c jq -r 'select(.font == "antiqua") | [.img, .text] | @tsv' | awk -F'\t' -v r="$residue" 'NR % 19 == r' > "$work/selected.tsv"
+zcat "$SRC/antiqua.jsonl.gz" | nix shell nixpkgs#jq -c jq -r 'select(.font == "antiqua") | [.img, .text] | @tsv' | awk -F'\t' -v r="$residue" 'r == "train" ? (NR % 19 != 1 && NR % 19 != 10) : NR % 19 == r' > "$work/selected.tsv"
 cut -f1 "$work/selected.tsv" > "$work/names"
 nix shell nixpkgs#unzip -c unzip -q -o -j "$SRC/antiqua.zip" $(cat "$work/names") -d "$work/png"
 n=0
+: > "$work/convert"
 while IFS=$'\t' read -r img text; do
 	id=$(printf '%05d' "$n")
-	if [[ ! -f "$OUT/$id.pgm" ]]; then
-		nix shell nixpkgs#imagemagick -c magick "$work/png/$img" -colorspace Gray -depth 8 "pgm:$OUT/$id.pgm"
-	fi
+	[[ -f "$OUT/$id.pgm" ]] || printf '%s\t%s\n' "$work/png/$img" "$OUT/$id.pgm" >> "$work/convert"
 	printf '%s' "$text" > "$OUT/$id.txt"
 	n=$((n + 1))
 done < "$work/selected.tsv"
+# One magick per image, in parallel, inside a single nix shell.
+nix shell nixpkgs#imagemagick -c bash -c 'while IFS=$'"'"'\t'"'"' read -r src dst; do printf "%s\0%s\0" "$src" "$dst"; done < "$1" | xargs -0 -r -n 2 -P "${JOBS:-16}" sh -c '"'"'magick "$1" -colorspace Gray -depth 8 "pgm:$2"'"'"' _' _ "$work/convert"
 echo "prepared $n lines in $OUT"
