@@ -2,7 +2,8 @@
 
 
 - [x] Quotes: ocrz score --fold-quotes and both scores from score-pages; reader output keeps printed quotes (optional folding output layer deferred) (done 2026-10-21 13:58 EDT, 51fe766)
-- [ ] Word layer leaves ~1.7 points: oracle ~2% vs 3.73% CER on BnL validation at saturation; error-analyze the picks (search errors vs scoring errors) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] Word layer gap analyzed: no search errors, all scoring errors; wider beams and re-weighting recover <0.05 pt held-out (done 2026-10-21 15:00 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Word layer next: end-of-line junk (28 lines), recognizer+LM both wrong (143 lines, 438 edits) need new evidence (word-shape layer), not weights
 - [x] Handoff format by experiment: lattice chosen over top-k (test 4.53% vs 4.66%, full logits 4.52%) (done 2026-10-21 14:05 EDT, aa9a640)
 - [ ] Layered pipeline (BDFN): layout -> glyph lattice -> word layer -> ordering -> line joiner -> dehyphenator -> output with provenance; each layer separately tested, pluggable, weighted; LM decoder goes into read-page as the word layer (context: docs/plan_context/layered-pipeline.md)
 - [ ] Confusable pairs: measured, a small share (4-5% of error regions; biggest is old-style 1 read as I, 220 on NOD); low priority: targeted synthetic lines plus a tracking (tight letter spacing) augmentation (context: docs/plan_context/layered-pipeline.md)
