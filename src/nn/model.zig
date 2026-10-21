@@ -42,6 +42,13 @@ pub fn denseFramesArchitecture(comptime classes: usize) [20]Layer {
 	return arch;
 }
 
+/// Architecture v3: the default with a third 1x5 temporal convolution, which
+/// widens each frame's context from about 40 to about 56 input columns.
+pub fn wideContextArchitecture(comptime classes: usize) [22]Layer {
+	const base = defaultArchitecture(classes);
+	return base[0..19].* ++ [_]Layer{ .{ .conv = .{ .in_channels = 256, .out_channels = 256, .kernel_h = 1, .kernel_w = 5 } }, .relu } ++ base[19..20].*;
+}
+
 pub const Shape = struct { channels: usize, height: usize, width: usize };
 
 fn layerOutput(layer: Layer, s: Shape) error{InvalidShape}!Shape {

@@ -33,10 +33,14 @@ pub const default_architecture_id: u16 = 1;
 pub const dense_architecture = model.denseFramesArchitecture(charset.class_count);
 pub const dense_architecture_id: u16 = 2;
 
+pub const wide_context_architecture = model.wideContextArchitecture(charset.class_count);
+pub const wide_context_architecture_id: u16 = 3;
+
 pub fn architectureFor(id: u16) ?[]const model.Layer {
 	return switch (id) {
 		default_architecture_id => &default_architecture,
 		dense_architecture_id => &dense_architecture,
+		wide_context_architecture_id => &wide_context_architecture,
 		else => null,
 	};
 }
@@ -279,7 +283,7 @@ test "tiny images read without error and architecture ids resolve" {
 		try testing.expect(std.unicode.utf8ValidateSlice(text));
 	}
 	try testing.expect(architectureFor(1) != null);
-	try testing.expect(architectureFor(3) == null);
+	try testing.expect(architectureFor(4) == null);
 }
 
 test "readPage returns one newline-separated entry per detected line" {
@@ -322,6 +326,14 @@ test "readPage levels a tilted page before finding lines" {
 test "architecture id 2 resolves to the dense-frame recognizer" {
 	const arch = architectureFor(2) orelse return error.TestExpectedArchitecture;
 	try testing.expectEqual(model.parameterCount(&default_architecture), model.parameterCount(arch));
+}
+
+test "architecture id 3 adds a third temporal layer of 256 channels" {
+	const arch = architectureFor(3) orelse return error.TestExpectedArchitecture;
+	try testing.expectEqual(model.parameterCount(&default_architecture) + 256 * 256 * 5 + 256, model.parameterCount(arch));
+	const a = try model.outputShape(&default_architecture, .{ .channels = 1, .height = line_height, .width = 400 });
+	const b = try model.outputShape(arch, .{ .channels = 1, .height = line_height, .width = 400 });
+	try testing.expectEqual(a, b);
 }
 
 test "line confidence is the mean best-class probability over non-blank frames" {
