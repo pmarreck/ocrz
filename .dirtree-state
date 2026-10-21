@@ -18,6 +18,7 @@ annotate=[
 	src/image.zig = Gray image type; Netpbm P5/P6 decode (luma, maxval rescale, size cap) and P5 encode
 	src/lib.zig = Core root (pure, no I/O): version, metrics
 	src/metrics.zig = CER/WER: Levenshtein edit distance over scalars/words; exhaustive oracle tests
+	src/nn/gemm.zig = Packed SIMD GEMM (GotoBLAS-style panels, MRxNR vector tile) + reference oracle; ~86 GFLOP/s/core f32
 	src/synth/degrade.zig = Training synth: pure seeded degradations (aging, stains, water, bleed, curl, skew, blur, noise, low-res)
 	src/synth/policy.zig = Training synth: seeded degradation policy (ordered effects, ink-margin caps) and height normalization
 	src/synth/render.zig = Training synth: stb_truetype line rendering (kerning, subpixel, missing-glyph errors)
