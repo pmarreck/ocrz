@@ -1,0 +1,14 @@
+#!/usr/bin/env luajit
+-- Normalizes page text for scoring against paragraph-level ground truth:
+-- a word hyphenated at a line end is rejoined (the hyphen dropped before a
+-- lowercase continuation, kept before a capital or digit, as in Anglo-Saxon
+-- or 1860-1870), other line breaks become spaces, whitespace runs collapse
+-- to one space, and both ends are trimmed. Reads stdin, writes stdout.
+local text = io.read("*a")
+text = text:gsub("\r\n?", "\n")
+text = text:gsub("%-[ \t]*\n[ \t\n]*(%S)", function(next_char)
+	if next_char:match("^[%u%d]$") then return "-" .. next_char end
+	return next_char
+end)
+text = text:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+io.write(text)

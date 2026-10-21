@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# tools/score-pages: corpus CER over normalized pages; a missing reading
+# counts as an empty page.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SCORE="${SCORE_PAGES:-$ROOT/tools/score-pages}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/score-pages-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/gt" "$work/hyp"
+printf 'The birds were\nwhite as swans.\n' > "$work/gt/p1.txt"       # 30 chars normalized
+printf 'one two\n' > "$work/gt/p2.txt"                                # 7 chars
+printf 'The birds were white\nas swans.' > "$work/hyp/p1.txt"          # same text, other line breaks
+failures=0
+out="$(OCRZ_BIN="${OCRZ_BIN:-$ROOT/zig-out/bin/ocrz}" "$SCORE" --json "$work/gt" "$work/hyp" 2> "$work/err")"
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+expect "pages" "$(jq -r .pages <<< "$out")" "2"
+expect "missing pages counted" "$(jq -r .missing <<< "$out")" "1"
+expect "line breaks do not count as edits; the missing page counts in full" "$(jq -r '"\(.char_edits)/\(.reference_chars)"' <<< "$out")" "7/37"
+expect "missing ids reported on stderr" "$(cat "$work/err")" "no reading: p2"
+[[ $failures -eq 0 ]]

@@ -263,12 +263,17 @@ designed.
 `tools/apple_vision.swift` (macOS developer tool) reads line images with
 Apple's Vision framework, the recognizer behind Live Text: accurate level,
 languages fr-FR, de-DE, en-US. Run on an Apple M4 Max with macOS 26.7.2 over
-PNG copies of the same lines, scored with `ocrz score` like every engine:
+PNG copies of the same lines, scored with `ocrz score` like every engine.
+Correction: the first version of the tool re-sorted Vision's observations by
+position with a tolerance, which interleaved lines that Vision returns in
+several pieces. Returning Vision's own order fixed it; the correction-on
+numbers below are re-measured. Numbers marked * predate the fix and are
+upper bounds.
 
 | | validation | test |
 |---|---|---|
-| Apple Vision, language correction on (default) | 3.92% | 4.98% |
-| Apple Vision, language correction off | 4.19% | 5.29% |
+| Apple Vision, language correction on (default) | 3.36% | 4.19% |
+| Apple Vision, language correction off | 4.19%* | 5.29%* |
 | Tesseract 5.5.3 best, eng+deu+fra | | 4.89% |
 | ocrz run4-final + English 7-gram LM (w 0.22, b 0.25) | 3.94% | 4.68% |
 | ocrz run4-final + multilingual 7-gram + word scores | 3.70% | |
@@ -298,3 +303,25 @@ ids, so 6b trained on other lines of the same newspaper pages as these
 validation lines, and part of its gain can be familiarity with those pages
 rather than general reading. Out-of-source checks: the Bell Curve page against
 its ABBYY layer reads 4.82% (run4-final), 4.78% (6a), 5.02% (6b).
+
+## NOD Old Books: an out-of-source page test (2026-10-21)
+
+322 English book pages with paragraph-level ground truth (evaluation only;
+see docs/training_sources.md). Whole pages are read, normalized with
+`tools/normalize-page-text` (line-end hyphens before a lowercase letter are
+joined, line breaks become spaces) and scored with `tools/score-pages`; a
+missing reading counts as an empty page.
+
+| Engine | CER | WER |
+|---|---|---|
+| Tesseract 5.5.3 best, eng | 1.52% | 5.02% |
+| Apple Vision (correction on) | 1.96%* | 5.70%* |
+| ocrz run6b, best path, no LM | 3.22% | 8.14% |
+| ocrz run6a, best path | 3.88% | |
+| ocrz run4-final, best path | 4.83% | |
+
+\* The Apple run lost its line breaks before scoring, so its hyphenated line
+ends count as errors; to be re-run. ocrz has no language model in
+`read-page` yet, while Tesseract and Apple use their dictionaries, so this is
+not yet a like-for-like comparison. ocrz reads a woven-cane photograph on one
+page as text (layout picture rejection).

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# tools/normalize-page-text: page text as one paragraph-free line for scoring
+# engines against paragraph-level ground truth.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+N="$ROOT/tools/normalize-page-text"
+failures=0
+check() {
+	local name="$1" input="$2" expected="$3" actual
+	actual="$(printf '%s' "$input" | "$N")"
+	if [[ "$actual" == "$expected" ]]; then echo "ok   $name"; else echo "FAIL $name: expected [$expected] got [$actual]"; failures=$((failures + 1)); fi
+}
+check "joins lines with spaces" $'one two\nthree' "one two three"
+check "rejoins a word hyphenated at a line end" $'watch-\ning the birds' "watching the birds"
+check "keeps a hyphen before a capital or digit" $'Anglo-\nSaxon and 1860-\n1870' "Anglo-Saxon and 1860-1870"
+check "collapses runs of spaces, tabs and blank lines" $'a  \t b\n\n\nc' "a b c"
+check "trims both ends" $'  \n lead and trail \n\n' "lead and trail"
+check "keeps a dash inside a line" $'pool—birds - here' "pool—birds - here"
+check "empty input stays empty" "" ""
+[[ $failures -eq 0 ]]

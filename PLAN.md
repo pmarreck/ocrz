@@ -1,5 +1,8 @@
 # PLAN
 
+
+- [ ] Layered pipeline (BDFN): layout -> glyph lattice -> word layer -> ordering -> line joiner -> dehyphenator -> output with provenance; each layer separately tested, pluggable, weighted; LM decoder goes into read-page as the word layer (context: docs/plan_context/layered-pipeline.md)
+- [ ] Confusable pairs (rn/m, cl/d, li/h, ri/n, vv/w, in/m): measure confusion counts on BnL and NOD, then targeted synthetic lines plus a tracking (tight letter spacing) augmentation (context: docs/plan_context/layered-pipeline.md)
 - [x] Repo made private (BDFN, 2026-10-21 09:07 EDT) (done 2026-10-21 09:10 EDT)
 - [x] License: all rights reserved (BDFN) (done 2026-10-21 09:20 EDT)
 - [ ] Train on real lines (BDFN: train on anything licensed for it): BnL antiqua+fraktur except the validation and test residues, then GT4HistOCR; trainer needs a real-line source mixed with synthetic
@@ -23,7 +26,7 @@
 - [ ] Exclude BDFN-confirmed bad references from scoring for every engine; rescore Tesseract and ocrz on the cleaned sets
 - [ ] Human baseline for muddled text: ~100 badly degraded real lines (BnL plus worst private crops), a review page, BDFN transcribes blind; measure human CER vs ocrz
 - [ ] Paired significance test (per-line bootstrap) in the evaluation tools, reported with every comparison
-- [x] Apple Vision baseline: test 4.98% (correction on), validation 3.92%; ocrz + LM 4.68% test (done 2026-10-21 11:33 EDT)
+- [x] Apple Vision baseline: test 4.19% (correction on), validation 3.36% (after an ordering fix); ocrz + LM 4.68% test (done 2026-10-21 11:33 EDT)
 - [ ] Fair speed comparison on the Mac: ocrz native build vs Apple Vision, same lines, one process
 - [ ] Learned line detector: page composer for synthetic pages, small U-Net line-core map, compared with findLines on held-out synthetic pages and the 145-page valid-word check (context: docs/plan_context/learned-line-detection.md)
 - [ ] Run 6: run 5 (from scratch, seed 31, 16500 steps) plus polarity 0.5 in training lines (half full inversions, half seams); compare on validation as scanned, inverted, half and diagonal

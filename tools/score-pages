@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Corpus character and word error rates of page readings against
+# paragraph-level ground truth: GT_DIR/ID.txt against HYP_DIR/ID.txt, both
+# normalized by tools/normalize-page-text, edits summed over all pages
+# (sum(edits) / sum(reference length)). A page with no reading counts as
+# empty, so a missing output cannot flatter an engine; their ids are listed.
+#
+# Usage: [OCRZ_BIN=path] tools/score-pages [--json] GT_DIR HYP_DIR
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+json=0
+if [[ "${1:-}" == "--json" ]]; then json=1; shift; fi
+GT="${1:?usage: score-pages [--json] GT_DIR HYP_DIR}"
+HYP="${2:?usage: score-pages [--json] GT_DIR HYP_DIR}"
+OCRZ="${OCRZ_BIN:-$ROOT/zig-out/bin/ocrz}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/score-pages.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+ce=0 cr=0 we=0 wr=0 pages=0 missing=()
+while IFS= read -r ref; do
+	id="$(basename "$ref" .txt)"
+	"$ROOT/tools/normalize-page-text" < "$ref" > "$work/ref"
+	if [[ -f "$HYP/$id.txt" ]]; then "$ROOT/tools/normalize-page-text" < "$HYP/$id.txt" > "$work/hyp"; else : > "$work/hyp"; missing+=("$id"); fi
+	read -r e r w x < <("$OCRZ" score --json "$work/ref" "$work/hyp" | jq -r '"\(.characters.edits) \(.characters.reference_length) \(.words.edits) \(.words.reference_length)"')
+	ce=$((ce + e)); cr=$((cr + r)); we=$((we + w)); wr=$((wr + x)); pages=$((pages + 1))
+done < <(find "$GT" -name '*.txt' | sort)
+if [[ $json -eq 1 ]]; then
+	awk -v p=$pages -v ce=$ce -v cr=$cr -v we=$we -v wr=$wr -v m=${#missing[@]} 'BEGIN { printf "{\"pages\":%d,\"missing\":%d,\"cer\":%.6f,\"wer\":%.6f,\"char_edits\":%d,\"reference_chars\":%d}\n", p, m, cr ? ce / cr : 0, wr ? we / wr : 0, ce, cr }'
+else
+	awk -v p=$pages -v ce=$ce -v cr=$cr -v we=$we -v wr=$wr -v m=${#missing[@]} 'BEGIN { printf "%d pages (%d without a reading): CER %.2f%% (%d/%d), WER %.2f%%\n", p, m, cr ? 100 * ce / cr : 0, ce, cr, wr ? 100 * we / wr : 0 }'
+fi
+[[ ${#missing[@]} -gt 0 ]] && echo "no reading: ${missing[*]}" >&2
+exit 0
