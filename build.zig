@@ -156,6 +156,11 @@ pub fn build(b: *std.Build) void {
 		cuda_test_mod.addAnonymousImport("kernels_ptx", .{ .root_source_file = ptx });
 		const gpu_step = b.step("test-gpu", "Run GPU differential tests (needs -Dgpu and an NVIDIA GPU)");
 		gpu_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = cuda_test_mod })).step);
+		const engine_mod = b.createModule(.{ .root_source_file = b.path("tools/gpu/engine.zig"), .target = target, .optimize = optimize, .link_libc = true });
+		engine_mod.addImport("ocrz", core_mod);
+		engine_mod.addImport("cuda", cuda_mod);
+		engine_mod.addAnonymousImport("kernels_ptx", .{ .root_source_file = ptx });
+		gpu_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod })).step);
 	}
 
 	const tests = b.addTest(.{
