@@ -86,6 +86,7 @@ pub fn build(b: *std.Build) void {
 	render_mod.addIncludePath(stb.path(""));
 	render_mod.addCSourceFile(.{ .file = b.path("src/synth/stb_truetype_impl.c"), .flags = &.{"-std=c99"} });
 	const degrade_mod = synth.module("src/synth/degrade.zig", &.{});
+	const marks_mod = synth.module("src/synth/marks.zig", &.{});
 	const policy_mod = synth.module("src/synth/policy.zig", &.{.{ .name = "degrade", .module = degrade_mod }});
 	const text_mod = synth.module("src/synth/text.zig", &.{});
 	const sample_mod = synth.module("src/synth/sample.zig", &.{
@@ -103,6 +104,11 @@ pub fn build(b: *std.Build) void {
 		}),
 	});
 	tools_step.dependOn(&b.addInstallArtifact(synth_sample, .{}).step);
+	const synth_marks = b.addExecutable(.{
+		.name = "ocrz-synth-marks",
+		.root_module = synth.module("tools/synth_marks.zig", &.{.{ .name = "marks", .module = marks_mod }}),
+	});
+	tools_step.dependOn(&b.addInstallArtifact(synth_marks, .{}).step);
 	const split_mod = synth.module("tools/corpus_split.zig", &.{
 		.{ .name = "render", .module = render_mod },
 		.{ .name = "text", .module = text_mod },
@@ -228,7 +234,7 @@ pub fn build(b: *std.Build) void {
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = lm_mod })).step);
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = prior_mod })).step);
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = overrides_mod })).step);
-	for ([_]*std.Build.Module{ render_mod, degrade_mod, policy_mod, text_mod, sample_mod, split_mod, train.root_module, lm_eval.root_module, wordfix_mod, lattice_mod, lm_file_mod, paired_mod }) |m| {
+	for ([_]*std.Build.Module{ render_mod, degrade_mod, marks_mod, policy_mod, text_mod, sample_mod, split_mod, train.root_module, lm_eval.root_module, wordfix_mod, lattice_mod, lm_file_mod, paired_mod }) |m| {
 		test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m })).step);
 	}
 }

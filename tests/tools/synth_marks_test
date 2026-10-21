@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# ocrz-synth-marks: one PAM per spec line, transparent around an inked mark;
+# a malformed spec is a usage error.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TOOL="${SYNTH_MARKS:-$ROOT/zig-out/bin/ocrz-synth-marks}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/synth-marks-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+
+printf 'a\tballpoint\t1030c0\tcircle\t200\t100\nb b\thighlighter\tf0e020\thighlight\t300\t40\n' | "$TOOL" "$work/out dir" 5 2> "$work/err"
+expect "exit 0" "$?" "0"
+expect "one file per spec, names with spaces kept" "$(find "$work/out dir" -name '*.pam' | wc -l)" "2"
+expect "RGBA PAM header" "$(head -c 200 "$work/out dir/a.pam" | grep -c 'TUPLTYPE RGB_ALPHA')" "1"
+# Alpha bytes: every 4th byte after the header.
+alphas() { local size; size=$(stat -c %s "$1"); tail -c "$(( size - $(grep -abo 'ENDHDR' "$1" | head -1 | cut -d: -f1) - 7 ))" "$1" | od -An -v -tu1 | tr -s ' ' '\n' | awk 'NF { if (n % 4 == 3) print $1; n++ }'; }
+expect "first pixel transparent" "$(alphas "$work/out dir/a.pam" | head -1)" "0"
+expect "the mark is inked" "$(alphas "$work/out dir/a.pam" | awk '$1 > 128 { n++ } END { print (n > 100) }')" "1"
+expect "highlighter stays translucent" "$(alphas "$work/out dir/b b.pam" | awk '$1 > 150 { n++ } END { print n + 0 }')" "0"
+
+printf 'w\tmarker\t000000\tunderline\t200\t20\n' | "$TOOL" "$work/thin" 3 2> /dev/null; printf 'w\tmarker\t000000\tunderline\t200\t20\t3\n' | "$TOOL" "$work/thick" 3 2> /dev/null
+expect "ink width scale widens the stroke" "$(( $(alphas "$work/thick/w.pam" | awk '$1 > 128' | wc -l) > 2 * $(alphas "$work/thin/w.pam" | awk '$1 > 128' | wc -l) ))" "1"
+
+printf 'c\tcrayon\t000000\tcircle\t10\t10\n' | "$TOOL" "$work/bad" 1 2> /dev/null
+expect "unknown instrument is a usage error" "$?" "2"
+[[ $failures -eq 0 ]]

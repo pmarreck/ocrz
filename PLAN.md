@@ -9,6 +9,7 @@
 - [x] Synthetic line review: BDFN looked through the 120-line sample and found it realistic (no per-line verdicts saved) (done 2026-10-21 16:00 EDT)
 - [x] Reader marks batch 1: BDFN judged all 24 realistic, texts and colors as asked (done 2026-10-21 16:05 EDT)
 - [ ] Reader marks, procedural (BDFN): stroke and ink models per instrument in src/synth/marks.zig; BDFN judges side by side against the vetted reference images and the code is refined from his notes; generated images stay out of training
+- [ ] Seeded generation via the sibling random project (BDFN): its Zig core gives bit-identical streams across OSes and CPUs, so training data regenerates identically on every machine; swap it in behind the injected std.Random where float math is also checked for cross-machine equality
 - [ ] Smartphone photos of sheets among real objects (desk items, pens, wood, tile), perspective and lighting (BDFN) (context: docs/plan_context/synthetic-pages.md)
 - [ ] Word layer next: end-of-line junk (28 lines), recognizer+LM both wrong (143 lines, 438 edits) need new evidence (word-shape layer), not weights
 - [ ] Decode scaling: lattice decode is 1.5 ms/line on one thread but about 14 ms/line per thread at 32 threads (load average ~11); find the contention (allocator? arena per call?) before parallel decoding in read-page
