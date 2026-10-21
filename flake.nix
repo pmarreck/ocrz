@@ -13,7 +13,39 @@
         pname = "ocrz";
         version = "0.1.0";
         zigPkg = pkgs.zig;
-        darwinUnset = pkgs.lib.optionalString pkgs.stdenv.isDarwin "unset NIX_CFLAGS_COMPILE NIX_LDFLAGS";
+        darwinUnset = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin "unset NIX_CFLAGS_COMPILE NIX_LDFLAGS";
+        fontDir = "${pkgs.liberation_ttf}/share/fonts/truetype";
+        # Zig dependency tree (build.zig.zon) fetched once as a fixed-output
+        # derivation; set to pkgs.lib.fakeHash and rebuild to refresh.
+        zigDepsHash = "sha256-npRrT6PTDQuIJvXlAuEMcqLp1CQcuSOEebkrUuATv8s=";
+        zigDeps = pkgs.stdenv.mkDerivation {
+          pname = "${pname}-zig-deps";
+          inherit version;
+          src = ./.;
+          nativeBuildInputs = [ zigPkg pkgs.git pkgs.cacert ];
+          outputHashMode = "recursive";
+          outputHashAlgo = "sha256";
+          outputHash = zigDepsHash;
+          dontConfigure = true;
+          dontFixup = true;
+          buildPhase = ''
+            export HOME=$TMPDIR
+            export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-cache
+            export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+            zig build --fetch=all
+          '';
+          installPhase = ''
+            mkdir -p $out
+            cp -r $TMPDIR/zig-cache/p $out/p
+          '';
+        };
+        useZigDeps = ''
+          export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-cache
+          mkdir -p $ZIG_GLOBAL_CACHE_DIR
+          cp -r ${zigDeps}/p $ZIG_GLOBAL_CACHE_DIR/p
+          chmod -R u+w $ZIG_GLOBAL_CACHE_DIR
+          export OCRZ_TEST_FONT_DIR=${fontDir}
+        '';
       in {
         packages.default = pkgs.stdenv.mkDerivation {
           inherit pname version;
@@ -24,6 +56,7 @@
           dontInstall = true;
           buildPhase = ''
             export HOME=$TMPDIR
+            ${useZigDeps}
             ${darwinUnset}
             zig build -Doptimize=ReleaseFast --prefix $out
           '';
@@ -42,6 +75,7 @@
             dontFixup = true;
             buildPhase = ''
               export HOME=$TMPDIR
+              ${useZigDeps}
               ${darwinUnset}
               timeout 600 zig build test -Doptimize=ReleaseSafe || { echo "Tests failed"; exit 1; }
             '';
@@ -59,6 +93,7 @@
             dontFixup = true;
             buildPhase = ''
               export HOME=$TMPDIR
+              ${useZigDeps}
               zig build wasm
               node tests/wasm/wasm_test.mjs zig-out/wasm/ocrz.wasm
             '';
@@ -70,7 +105,7 @@
         };
 
         devShells.default = pkgs.mkShell {
-          OCRZ_TEST_FONT_DIR = "${pkgs.liberation_ttf}/share/fonts/truetype";
+          OCRZ_TEST_FONT_DIR = fontDir;
           packages = [ zigPkg pkgs.tesseract pkgs.hyperfine pkgs.nodejs ];
         };
       });
