@@ -1,7 +1,7 @@
 # PLAN
 
 - [ ] BDFN decision: train on BnL antiqua (CC0) and move headline real benchmark to NOD Old Books, or keep BnL test-only
-- [ ] Architecture 2 (dense frames) on the unframed recipe vs architecture 1; v1 keeps most real doubles (ss -11%, tt -13%, ff -19% vs references)
+- [x] Architecture 2 vs 1: no accuracy or doubled-letter difference, 1.5x slower training; architecture 1 stays (done 2026-10-21 06:50 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Found why run2 read real scans worse: training-time framing (val 19.0% framed vs 8.8% unframed); framing now off (done 2026-10-21 04:31 EDT, 08f1b63) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Fix GPU-trainer host memory growth (cross-thread frees in SmpAllocator; run 4 OOM at step ~9400, 43 GB) (done 2026-10-21 05:31 EDT, cb45f0f)
 - [x] Run 4: unframed recipe to step 16500 on the GPU with Fraktur fonts, prior alpha 1.0; test CER 6.22% engine, 4.68% with LM (Tesseract-best 4.89%) (done 2026-10-21 06:11 EDT, da12363) (context: docs/plan_context/real-scan-accuracy.md)
@@ -23,5 +23,4 @@
 - [ ] Strip-and-re-OCR comparison on private scans; adjudicate disagreements by lexicon validity, BDFN for the rest
 - [ ] Ground-truth review page for BDFN to judge close calls
 - [ ] Tell BDFN "NEED MOAR DATA" when attic scans would help the verification set
-- [x] Notified docscan that ocrz_read_page exists, with accuracy caveats (done 2026-10-21 03:08 EDT)
 - [ ] Rename project to "orcz" (Optical Recognition of Characters in Zig): repo, binaries, C prefix, WASM, notify docscan and orchestrator (BDFN idea, deferred)

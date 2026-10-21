@@ -121,3 +121,22 @@ language model.
   430 ms per line, one process per line (includes start-up and model load).
 These are not a fair benchmark yet: both need an idle machine and the same
 process model.
+
+## Architecture 2 versus architecture 1 (2026-10-21)
+
+Same seed and recipe (current defaults, Fraktur-enabled fonts), each fine-tuned
+from run1-final for 1,500 GPU steps to step 4,500, scored on validation.
+Architecture 2 emits one frame per 2 columns instead of 4, with identical
+parameter shapes.
+
+| | best path | prior alpha 1.0 | training lines/s |
+|---|---|---|---|
+| architecture 1 | 7.93% | 7.01% | about 3,000 |
+| architecture 2 | 8.08% | 6.86% | about 2,000 |
+
+The difference (0.15 points either way) is within what a reseed would move.
+Architecture 2 was meant to keep doubled letters that CTC must separate with a
+blank, but doubled-letter counts in the prior-corrected outputs are the same for
+both (reference / a1 / a2: ss 168/152/151, tt 69/64/64, ff 49/41/41, ll
+155/168/165, nn 85/79/80, mm 72/69/64). The losses on doubles are not a frame-rate
+limit. Architecture 1 stays the default: it trains 1.5x faster and reads faster.
