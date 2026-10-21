@@ -143,6 +143,7 @@ pub fn build(b: *std.Build) void {
 	const wordfix_mod = synth.module("tools/wordfix.zig", &.{.{ .name = "lm", .module = lm_tool_mod }});
 	const lattice_mod = synth.module("tools/lattice.zig", &.{.{ .name = "lm", .module = lm_tool_mod }});
 	const lm_file_mod = b.createModule(.{ .root_source_file = b.path("tools/lm_file.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "lm", .module = lm_tool_mod }} });
+	const paired_mod = b.createModule(.{ .root_source_file = b.path("tools/paired.zig"), .target = target, .optimize = optimize });
 	const lm_eval = b.addExecutable(.{
 		.name = "ocrz-lm-eval",
 		.root_module = synth.module("tools/lm_eval.zig", &.{
@@ -152,9 +153,17 @@ pub fn build(b: *std.Build) void {
 			.{ .name = "wordfix", .module = wordfix_mod },
 			.{ .name = "lattice", .module = lattice_mod },
 			.{ .name = "lm_file", .module = lm_file_mod },
+			.{ .name = "paired", .module = paired_mod },
 		}),
 	});
 	tools_step.dependOn(&b.addInstallArtifact(lm_eval, .{}).step);
+	const paired_cli = b.addExecutable(.{ .name = "ocrz-paired", .root_module = b.createModule(.{
+		.root_source_file = b.path("tools/paired_cli.zig"),
+		.target = target,
+		.optimize = optimize,
+		.imports = &.{.{ .name = "paired", .module = paired_mod }},
+	}) });
+	tools_step.dependOn(&b.addInstallArtifact(paired_cli, .{}).step);
 
 	// Optional CUDA training support: kernels in Zig compiled to PTX via LLVM IR
 	// (alias fix, then llc). Needs llc on PATH and, to run, an NVIDIA driver.
@@ -219,7 +228,7 @@ pub fn build(b: *std.Build) void {
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = lm_mod })).step);
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = prior_mod })).step);
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = overrides_mod })).step);
-	for ([_]*std.Build.Module{ render_mod, degrade_mod, policy_mod, text_mod, sample_mod, split_mod, train.root_module, lm_eval.root_module, wordfix_mod, lattice_mod, lm_file_mod }) |m| {
+	for ([_]*std.Build.Module{ render_mod, degrade_mod, policy_mod, text_mod, sample_mod, split_mod, train.root_module, lm_eval.root_module, wordfix_mod, lattice_mod, lm_file_mod, paired_mod }) |m| {
 		test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m })).step);
 	}
 }

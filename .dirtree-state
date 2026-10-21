@@ -44,6 +44,7 @@ annotate=[
 	tests/cli/cli_test = Bash CLI contract tests
 	tests/repo/allowed_binary_files = Allowlist of permitted binary/image paths
 	tests/repo/private_data_gate = Gate: no private scans or unlisted images/PDFs tracked
+	tests/tools/paired_test = CLI contract test for ocrz-paired
 	tests/wasm/read_line_test = Differential test: WASM ocrz_read_line equals native CLI output
 	tests/wasm/wasm_test.mjs = Node WASM contract test
 	tools/adjudicate-scans = Ground-truth-free engine comparison on private scans by share of lexicon words
@@ -66,6 +67,8 @@ annotate=[
 	tools/lm_file.zig = Compact loadable LM file: bit-packed reversed-context n-gram trie (exact or quantized) plus quotient-filter lexicon; build, validate-on-load, query
 	tools/normalize-page-text = LuaJIT: page text to one line, joining line-end hyphens before lowercase
 	tools/overrides.zig = --set path=value overrides of config structs by comptime reflection (training ablations)
+	tools/paired.zig = Paired significance test core: corpus CER difference, paired bootstrap CI over lines, sign-flip p; per-line TSV format and join
+	tools/paired_cli.zig = ocrz-paired CLI: compares two ocrz-lm-eval --lines-out files (B - A, 95% CI, p)
 	tools/prior.zig = Label-prior correction math: alpha*log(p_real/p_train) per class, blank 0, clamped
 	tools/prior_correct.zig = Bakes a label-prior correction into a model's final bias (corpus vs generated training text)
 	tools/random_model.zig = Dev tool: write a deterministic random-initialized model (CLI tests)

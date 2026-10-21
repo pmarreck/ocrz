@@ -534,7 +534,7 @@ the lexicon identical on all 7,375 reference words; CER 3.73% (lattice) and
 Sizes are measured; zstd -19 and gzip -9 stand in for a compressed WASM
 download. Load = read + validate (one thread); RSS is the load-only process.
 Validation has about 41.6k reference characters, so 0.01 points is about 4
-edits; there is no significance test yet.
+edits; see "Paired significance test" below for which differences are real.
 
 | order | min count | value bits | bytes | zstd | val CER | test CER | read + validate ms | RSS |
 |---|---|---|---|---|---|---|---|---|
@@ -579,3 +579,68 @@ Recommended: 7-gram, min count 10, 4-bit (10.8 MB, 8.0 MB zstd) as the
 default; 5-gram, min count 10, 4-bit (2.5 MB, 2.0 MB zstd) as the small
 option, 0.2 points worse on test and still below Tesseract-best's 4.89%.
 6-gram min 10 (5.6 MB, 4.2 MB zstd) sits between them.
+
+## Paired significance test (2026-10-21)
+
+`ocrz-paired A.tsv B.tsv` (tools/paired.zig, CLI tools/paired_cli.zig)
+compares two systems scored on the same lines. Each input is
+`ocrz-lm-eval --lines-out FILE` output: a header `line ref_chars edits`, then
+one tab-separated row per line, sorted by line id. The files are paired by
+line id; different line sets or reference lengths are an error. The tool
+reports each corpus CER (sum of edits over sum of reference characters), the
+difference B - A, a 95% interval from a paired bootstrap over lines (10,000
+resamples of the lines with replacement; both corpus CERs recomputed from the
+resample's pooled edits and characters; percentile interval), and a
+two-sided p-value from a paired sign-flip test.
+
+The p-value comes from the permutation test rather than from the bootstrap
+because the bootstrap distribution is centered on the observed difference,
+not on the null. Under "no difference" each line's d = edits_B - edits_A is
+equally likely to have either sign, so the test flips signs at random and
+counts sums at least as far from zero as the observed one, reported as
+(1 + hits) / (1 + resamples); its floor at 10,000 resamples is 1e-4. The
+pooled reference length is the same under every flip, so this tests the
+corpus CER difference itself. The PRNG is seeded (`--seed`, default 1);
+`--json` gives machine output. Tests: identical systems give 0, [0, 0] and
+p = 1; a constant per-line shift is recovered exactly; seeded output repeats;
+the sign-flip p matches exhaustive enumeration of all 2^8 assignments, and
+the bootstrap CDF matches exhaustive enumeration of all 4^4 resamples.
+
+`--lines-out` needs exactly one decoding configuration (one weight, bonus,
+word bonus, unknown penalty and minimum length) and at most one lattice beam:
+
+    ocrz-lm-eval --corpus corpus/cache/gutenberg --model corpus/cache/models/run4-prior1.0.ocrz \
+      --eval corpus/cache/eval/bnl-antiqua-val-v1 --order 7 --min-count 2 --width 16 \
+      --weights 0.22 --bonuses 0.25 --word-bonuses 0.2 --unknown-penalties 0.1 \
+      --min-word-lengths 3 --lattice-beams 5 --lines-out lattice5.tsv
+    ocrz-paired lattice5.tsv other.tsv
+
+Results on BnL validation (1,015 lines, 41,642 reference characters). A is
+the reference decoder throughout: run4 prior 1.0, multilingual 7-gram min
+count 2 in memory, lattice beam 5, width 16, LM weight 0.22, bonus 0.25, word
++0.2/-0.1 per letter, minimum length 3 (3.729%). Each row changes one thing.
+ΔCER is B - A in percentage points; "differ" counts lines whose edit counts
+differ.
+
+| B (change from A) | B CER | ΔCER | 95% CI | p | differ |
+|---|---|---|---|---|---|
+| top-k handoff, k 5, threshold 1e-3 | 3.734% | +0.005 | -0.060 to +0.068 | 0.94 | 94 |
+| full logits instead of the lattice | 3.703% | -0.026 | -0.066 to +0.012 | 0.22 | 38 |
+| English-only LM (45 books, 3.63 M n-grams) | 3.910% | +0.180 | +0.101 to +0.261 | < 1e-4 (floor) | 141 |
+| no word scores (word 0, unknown 0) | 3.763% | +0.034 | -0.007 to +0.075 | 0.14 | 44 |
+| compact LM file, 7-gram min 10 4-bit (replaces LM and lexicon) | 3.698% | -0.031 | -0.102 to +0.038 | 0.43 | 116 |
+
+Per-line sums reproduce each run's printed CER. The top-k run used the
+experiment branch's code with a per-line print added in a scratch copy, not
+merged. A second seed (2) moves the top-k interval ends by under 0.002
+points. The English-only CER here (3.91%) is with the lattice and word
+scores; the 3.94% in the multilingual section is the frame beam without them.
+
+What holds up: the multilingual LM's gain over English-only (0.18 points) is
+real. Lattice and top-k are tied, as recorded; the interval rules out a
+difference larger than about 0.07 points either way. The lattice's cost
+against full logits, the word scores' gain and the compact file's apparent
+gain are all within noise; the compact file is no worse than in memory
+beyond +0.04 points. Caveat: lines from one page may have correlated
+errors, which would make these intervals too narrow; a bootstrap over pages
+needs page ids, and the validation line ids (00000, 00001, ...) carry none.
