@@ -671,3 +671,32 @@ p < 1e-4). The fine-tune alone (ft-current minus run6b) is within noise on
 both (validation +0.04, p = 0.29; NOD folded -0.04, p = 0.55), so the NOD
 gain comes from the fonts. One seed and one pair of runs: the variance
 between training runs is not measured, and the weights were not tuned.
+
+## Run 7: expanded fonts and the multilingual corpus, from scratch (2026-10-21)
+
+Run 6b's recipe (architecture 1, seed 31, 16,500 steps, batch 800, warmup
+200, peak learning rate 0.001 with cosine decay, polarity 0.5, real_fraction
+0.1 BnL antiqua training lines) with two changes: the expanded font
+selection at ft-expanded's weights, and all 117 Gutenberg books (45 English
+plus the 72 multilingual ones). Built from yolo at 6d870c6
+(`zig build tools -Dgpu=true -Doptimize=ReleaseFast --prefix zig-out/gpu`),
+run from the repository root, one GPU job at idle priority:
+
+```bash
+TF=$(nix build .#training-fonts --print-out-paths)
+build-budget --project ocrz -- chrt --idle 0 nice -n 19 zig-out/gpu/bin/ocrz-train \
+	--fonts "$TF" --font-list corpus/cache/models/fonts/selection-v1.tsv \
+	--font-weight dir=2 --font-weight text=2 --font-weight blackletter=2 \
+	--font-weight monospace=1 --font-weight display=1 --font-weight handwriting=1 \
+	--corpus corpus/cache/gutenberg --out corpus/cache/models/run7.ocrz \
+	--architecture 1 --threads 24 --batch 800 --steps 16500 --warmup 200 --lr 0.001 \
+	--eval-every 1500 --eval-size 400 --seed 31 --device gpu \
+	--set polarity=0.5 --set real_fraction=0.1 --real corpus/cache/real/bnl-antiqua-train \
+	> corpus/cache/models/run7.log 2>&1
+```
+
+`corpus/cache/models/fonts/selection-v1.tsv` is the 7,029-face selection
+(tools/select-fonts plus tools/instance-fonts over the inventory manifest);
+`--font-weight dir=2` has no effect (weights apply to list fonts only) and is
+kept so the flags match ft-expanded. The fonts the run sampled from are in
+`corpus/cache/models/run7.ocrz.fonts.tsv`.
