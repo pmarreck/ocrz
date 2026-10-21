@@ -9,7 +9,6 @@
 - [ ] BDFN decision: ship a character language model (12.3% -> 7.8% test CER) as an optional per-language data file? (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Corrected Tesseract CER on the BnL test set (running)
 - [x] GPU training: `ocrz-train --device gpu`, packed micro-batches, split-K weight gradients, pipelined rendering; ~1,300 lines/s at 16 threads vs ~600 CPU at 64 (done 2026-10-21 02:17 EDT, 18e6bef)
-- [x] CTC on rescaled probabilities: 5.5 -> 2.4 ms per 300-frame line (done 2026-10-21 02:12 EDT, 0590dab)
 - [ ] At 04:45 EDT: stop paused CPU run 3, resume it from run3.ocrz with --device gpu at idle priority
 - [x] CTC on the GPU: 2,300 lines/s with 16 render threads (done 2026-10-21 02:24 EDT, 74480d8)
 - [ ] GPU kernel speed: GEMMs are 67% of kernel time (64-row tiles waste half on 32-channel layers); try 32x128 tiles or implicit-GEMM conv (profile with --gpu-profile true)
@@ -18,7 +17,10 @@
 - [x] Layout: deskew (private page 16.3% -> 14.4% CER) and Sauvola binarization (done 2026-10-21 02:33 EDT, d19ae18)
 - [x] Layout: headings spanning columns, including ones set close above them; speed measured fine (219 ms per 9-Mpixel page) (done 2026-10-21 03:10 EDT)
 - [x] Non-text bands (halftones, photos, solid blocks) are not read as text (done 2026-10-21 02:49 EDT, 43ba3ab)
-- [ ] Non-text: line art and pictures whose bands pass the height/density rules
+- [x] Layout: erase rules, bars and picture-sized components before XY-cut (done 2026-10-21 04:15 EDT, db1811b)
+- [ ] Layout: dashed column rules (short runs) still merge columns on reference sheets
+- [ ] Layout: texture-based text/picture segmentation (engraving strokes next to a text column are character-sized)
+- [ ] Adjudication on private scans (tools/adjudicate-scans): ocrz 77% vs Tesseract 90% valid words over 10 pages; grow to all local scans
 - [ ] Page dewarping (book-spine curvature) as OCR preprocessing; saving corrected images is out of scope
 - [ ] Strip-and-re-OCR comparison on private scans; adjudicate disagreements by lexicon validity, BDFN for the rest
 - [ ] Ground-truth review page for BDFN to judge close calls
