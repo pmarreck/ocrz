@@ -16,6 +16,7 @@ const text = @import("text");
 const corpus_split = @import("corpus_split");
 const lm = @import("lm");
 const wordfix = @import("wordfix");
+const lattice = @import("lattice");
 
 const Line = struct { logits: ocrz.recognize.Logits, truth: []const u8 };
 
@@ -159,6 +160,126 @@ const Job = struct {
 	}
 };
 
+/// Reference text as recognizer classes (unknown characters never match).
+fn referenceClasses(allocator: std.mem.Allocator, truth: []const u8) ![]u32 {
+	var out: std.ArrayList(u32) = .empty;
+	errdefer out.deinit(allocator);
+	var it = (try std.unicode.Utf8View.init(truth)).iterator();
+	while (it.nextCodepoint()) |cp| try out.append(allocator, ocrz.charset.classOf(cp) orelse lattice.unmatched);
+	return out.toOwnedSlice(allocator);
+}
+
+fn nowNs() u64 {
+	var ts: std.posix.timespec = undefined;
+	_ = std.posix.system.clock_gettime(.MONOTONIC, &ts);
+	return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+}
+
+/// Per line at one lattice beam: build + encode the lattice, decode the bytes,
+/// run the beam search over it, and record size, times, CER and oracle edits.
+/// beam < 0 means the full-logit decoder instead (timed the same way).
+const LatticeJob = struct {
+	lines: []const Line,
+	model: *const lm.NGram,
+	lexicon: *const lm.Lexicon,
+	options: lm.BeamOptions,
+	beam: f32,
+	next: *std.atomic.Value(usize),
+	bytes: []usize,
+	edits: u64 = 0,
+	oracle: u64 = 0,
+	reachable: usize = 0,
+	chars: u64 = 0,
+	build_ns: u64 = 0,
+	decode_ns: u64 = 0,
+	failed: usize = 0,
+
+	fn run(self: *LatticeJob) void {
+		self.work() catch {
+			self.failed += 1;
+		};
+	}
+
+	fn work(self: *LatticeJob) !void {
+		const gpa = std.heap.smp_allocator;
+		while (true) {
+			const i = self.next.fetchAdd(1, .monotonic);
+			if (i >= self.lines.len) break;
+			const line = self.lines[i];
+			const lg = line.logits;
+			var labels: []u32 = undefined;
+			if (self.beam < 0) {
+				const t0 = nowNs();
+				labels = try lm.beamSearchWords(gpa, lg.scores, lg.frames, lg.classes, self.model, self.lexicon, self.options);
+				self.decode_ns += nowNs() - t0;
+				self.bytes[i] = lg.frames * lg.classes * @sizeOf(f32);
+			} else {
+				const t0 = nowNs();
+				const built = try lattice.build(gpa, lg.scores, lg.frames, lg.classes, self.beam, true);
+				defer built.deinit(gpa);
+				const encoded = try lattice.encode(gpa, built.slots());
+				defer gpa.free(encoded);
+				const t1 = nowNs();
+				const received = try lattice.decode(gpa, encoded);
+				defer received.deinit(gpa);
+				labels = try lm.beamSearchLattice(gpa, received.slots(), lg.classes, self.model, self.lexicon, self.options);
+				const t2 = nowNs();
+				self.build_ns += t1 - t0;
+				self.decode_ns += t2 - t1;
+				self.bytes[i] = encoded.len;
+				const reference = try referenceClasses(gpa, line.truth);
+				defer gpa.free(reference);
+				const o = try lattice.oracleEdits(gpa, received.slots(), reference);
+				self.oracle += o;
+				if (o == 0) self.reachable += 1;
+			}
+			defer gpa.free(labels);
+			const decoded = try ocrz.charset.decode(gpa, labels);
+			defer gpa.free(decoded);
+			const s = try ocrz.metrics.characterScore(gpa, line.truth, std.mem.trimEnd(u8, decoded, " "));
+			self.edits += s.edits;
+			self.chars += s.reference_length;
+		}
+	}
+};
+
+fn latticeSweep(arena: std.mem.Allocator, lines: []const Line, model: *const lm.NGram, lexicon: *const lm.Lexicon, options: lm.BeamOptions, beams: []const f32, threads: usize) !void {
+	std.debug.print("lattice: beam | oracle CER | reachable lines | CER | bytes/line mean p95 | build ms/line | decode ms/line\n", .{});
+	const sizes = try arena.alloc(usize, lines.len);
+	for (beams) |beam| {
+		var next = std.atomic.Value(usize).init(0);
+		const jobs = try arena.alloc(LatticeJob, threads);
+		const handles = try arena.alloc(std.Thread, threads);
+		for (jobs, handles) |*j, *h| {
+			j.* = .{ .lines = lines, .model = model, .lexicon = lexicon, .options = options, .beam = beam, .next = &next, .bytes = sizes };
+			h.* = try std.Thread.spawn(.{}, LatticeJob.run, .{j});
+		}
+		var sum: LatticeJob = .{ .lines = lines, .model = model, .lexicon = lexicon, .options = options, .beam = beam, .next = &next, .bytes = sizes };
+		for (jobs, handles) |*j, h| {
+			h.join();
+			inline for (.{ "edits", "oracle", "reachable", "chars", "build_ns", "decode_ns", "failed" }) |f| @field(sum, f) += @field(j, f);
+		}
+		std.mem.sort(usize, sizes, {}, std.sort.asc(usize));
+		var total_bytes: usize = 0;
+		for (sizes) |b| total_bytes += b;
+		const n: f64 = @floatFromInt(lines.len);
+		const chars: f64 = @floatFromInt(@max(sum.chars, 1));
+		const p95 = sizes[@min(sizes.len - 1, (sizes.len * 95) / 100)];
+		std.debug.print("lattice: {d:.2} | {d:.3}% | {d}/{d} | {d:.2}% | {d:.0} {d} | {d:.3} | {d:.3}{s}\n", .{
+			beam,
+			100 * @as(f64, @floatFromInt(sum.oracle)) / chars,
+			sum.reachable,
+			lines.len,
+			100 * @as(f64, @floatFromInt(sum.edits)) / chars,
+			@as(f64, @floatFromInt(total_bytes)) / n,
+			p95,
+			@as(f64, @floatFromInt(sum.build_ns)) / n / 1e6,
+			@as(f64, @floatFromInt(sum.decode_ns)) / n / 1e6,
+			if (sum.failed > 0) " FAILED LINES" else "",
+		});
+	}
+}
+
 pub fn main(init: std.process.Init) !void {
 	const gpa = std.heap.smp_allocator;
 	const io = init.io;
@@ -183,11 +304,12 @@ pub fn main(init: std.process.Init) !void {
 	var fix_bonuses: []const f32 = &.{1};
 	var fix_margins: []const f32 = &.{0.5};
 	var fix_lm: []const f32 = &.{0};
+	var lattice_beams: []const f32 = &.{};
 	var i: usize = 1;
 	while (i + 1 < args.len) : (i += 2) {
 		const flag = args[i];
 		const v = args[i + 1];
-		if (std.mem.eql(u8, flag, "--corpus")) corpus_dir = v else if (std.mem.eql(u8, flag, "--model")) model_path = v else if (std.mem.eql(u8, flag, "--eval")) eval_dir = v else if (std.mem.eql(u8, flag, "--order")) order = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--width")) width = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--threads")) threads = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--weights")) weights = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--bonuses")) bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-count")) min_count = try std.fmt.parseInt(u32, v, 10) else if (std.mem.eql(u8, flag, "--word-bonuses")) word_bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--unknown-penalties")) unknown_penalties = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-word-lengths")) min_lengths = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--wordfix")) use_fix = std.mem.eql(u8, v, "true") else if (std.mem.eql(u8, flag, "--fix-over-beam")) fix_over_beam = std.mem.eql(u8, v, "true") else if (std.mem.eql(u8, flag, "--fix-confidences")) fix_confidences = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-edits")) fix_edits = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-bonuses")) fix_bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-margins")) fix_margins = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-lm")) fix_lm = try parseList(arena, v) else usage();
+		if (std.mem.eql(u8, flag, "--corpus")) corpus_dir = v else if (std.mem.eql(u8, flag, "--model")) model_path = v else if (std.mem.eql(u8, flag, "--eval")) eval_dir = v else if (std.mem.eql(u8, flag, "--order")) order = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--width")) width = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--threads")) threads = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--weights")) weights = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--bonuses")) bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-count")) min_count = try std.fmt.parseInt(u32, v, 10) else if (std.mem.eql(u8, flag, "--word-bonuses")) word_bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--unknown-penalties")) unknown_penalties = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-word-lengths")) min_lengths = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--wordfix")) use_fix = std.mem.eql(u8, v, "true") else if (std.mem.eql(u8, flag, "--fix-over-beam")) fix_over_beam = std.mem.eql(u8, v, "true") else if (std.mem.eql(u8, flag, "--fix-confidences")) fix_confidences = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-edits")) fix_edits = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-bonuses")) fix_bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-margins")) fix_margins = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-lm")) fix_lm = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--lattice-beams")) lattice_beams = try parseList(arena, v) else usage();
 	}
 	if (i != args.len or corpus_dir == null or model_path == null or eval_dir == null) usage();
 
@@ -237,6 +359,12 @@ pub fn main(init: std.process.Init) !void {
 		try configs.append(arena, .{ .beam = if (fix_over_beam) configs.items[1].beam else null, .fix = .{ .word_confidence = fc, .max_edits = @intFromFloat(fe), .known_bonus = fb, .margin = fm, .lm_weight = fl } });
 	};
 	if (use_fix) std.debug.print("word list: {d} words\n", .{word_list.count()});
+	// Lattice handoff (tools/lattice.zig) with the first beam configuration;
+	// a negative beam times the full-logit decoder instead.
+	if (lattice_beams.len > 0) {
+		if (configs.items.len < 2) usage();
+		return latticeSweep(arena, lines.items, &ngram, &lexicon, configs.items[1].beam.?, lattice_beams, threads);
+	}
 	for (configs.items) |config| {
 		const use_lm = config.beam != null;
 		const options = config.beam orelse lm.BeamOptions{};
