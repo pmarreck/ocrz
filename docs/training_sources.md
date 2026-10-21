@@ -28,6 +28,8 @@ unsettled; the ledger exists so that what any model saw can be answered later.
 | run1 to run5, ablations, architecture comparisons, polarity fine-tunes | Fonts (Fraktur fonts from run 4 on), the 45 Gutenberg books |
 | run6a | Fonts with Fraktur, the 45 Gutenberg books (corpus loaded before the multilingual books arrived) |
 | run6b | As run6a, plus BnL antiqua training lines |
+| ft-current (2,000-step fine-tune of run6b, 2026-10-21) | As run6b (the 45 books, `training-fonts`, BnL antiqua lines); fonts in `ft-current.ocrz.fonts.tsv` |
+| ft-expanded (same fine-tune, expanded fonts) | As ft-current plus the font inventory selection (`--font-list`, 7,029 faces); fonts in `ft-expanded.ocrz.fonts.tsv` |
 | 7-gram character language model (experimental) | The 45 Gutenberg books |
 | Multilingual character language model and lexicon, and its compact files (tools/lm_file.zig; candidate to ship with the reader) | The 117 Gutenberg books (45 plus the 72 multilingual ones); training books only, per tools/corpus_split.zig |
 
