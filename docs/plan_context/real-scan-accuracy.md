@@ -79,9 +79,12 @@ neighbor-line fragments and bilevel thresholding switched off.
 | v1: run2 recipe without training-time framing | 8.79% |
 | v2: run2 recipe without tight crops (framed) | 34.93% |
 | v3: run2 recipe with neither framing nor tight crops | 13.12% |
+| v4: full current recipe, framed | 7.69% |
 
-Framing training lines with inference-style paper margins was the
-regression; tight crops help once it is off (v1 vs v3). v1 with prior correction
+Without the newer effects (neighbor-line fragments, ink spread and erosion,
+bilevel thresholding), framing training lines was the regression (v0 vs v1);
+with them, the framed recipe is the best so far (v4). Tight crops help (v1 vs
+v3). v5 (full recipe, unframed) decides the framing default. v1 with prior correction
 (alpha 1.0) reads validation at 7.77% best path and 5.04% with the 7-gram
 language model.
 
