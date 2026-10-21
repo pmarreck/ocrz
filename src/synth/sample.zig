@@ -67,7 +67,9 @@ pub const Sample = struct {
 
 pub const Error = Allocator.Error || error{ NoFonts, NoUsableLine };
 
-fn chooseText(allocator: Allocator, random: Random, source: Source, options: Options) Allocator.Error![]u8 {
+/// The text of one training line (caller owns): a book span (with optional
+/// hyphenated tail, typographic quotes and capitals) or a generated string.
+pub fn chooseText(allocator: Allocator, random: Random, source: Source, options: Options) Allocator.Error![]u8 {
 	if (source.books.len > 0 and random.float(f32) < options.book_fraction) {
 		const body = source.books[random.uintLessThan(usize, source.books.len)];
 		const slice = text.sampleSpan(random, body, 3, 70);

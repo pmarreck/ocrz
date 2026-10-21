@@ -129,6 +129,16 @@ pub fn build(b: *std.Build) void {
 		}),
 	});
 	tools_step.dependOn(&b.addInstallArtifact(train, .{}).step);
+	const prior_correct = b.addExecutable(.{
+		.name = "ocrz-prior-correct",
+		.root_module = synth.module("tools/prior_correct.zig", &.{
+			.{ .name = "sample", .module = sample_mod },
+			.{ .name = "text", .module = text_mod },
+			.{ .name = "corpus_split", .module = split_mod },
+			.{ .name = "prior", .module = b.createModule(.{ .root_source_file = b.path("tools/prior.zig"), .target = target, .optimize = optimize }) },
+		}),
+	});
+	tools_step.dependOn(&b.addInstallArtifact(prior_correct, .{}).step);
 
 	// Optional CUDA training support: kernels in Zig compiled to PTX via LLVM IR
 	// (alias fix, then llc). Needs llc on PATH and, to run, an NVIDIA driver.
@@ -188,6 +198,8 @@ pub fn build(b: *std.Build) void {
 	const ptx_ir_mod = b.createModule(.{ .root_source_file = b.path("tools/gpu/ptx_ir.zig"), .target = target, .optimize = optimize });
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = ptx_ir_mod })).step);
 	const overrides_mod = b.createModule(.{ .root_source_file = b.path("tools/overrides.zig"), .target = target, .optimize = optimize });
+	const prior_mod = b.createModule(.{ .root_source_file = b.path("tools/prior.zig"), .target = target, .optimize = optimize });
+	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = prior_mod })).step);
 	test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = overrides_mod })).step);
 	for ([_]*std.Build.Module{ render_mod, degrade_mod, policy_mod, text_mod, sample_mod, split_mod }) |m| {
 		test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m })).step);
