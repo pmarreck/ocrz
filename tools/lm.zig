@@ -15,10 +15,11 @@ pub const NGram = struct {
 	classes: usize,
 	/// Per context length k (0..order-1): context hash -> totals.
 	contexts: [max_order]std.AutoHashMapUnmanaged(u64, Totals),
-	/// Per context length k: hash(context, next class) -> count.
-	events: [max_order]std.AutoHashMapUnmanaged(u64, u32),
+	/// Per context length k: hash(context, next class) -> count (and context).
+	events: [max_order]std.AutoHashMapUnmanaged(u64, Event),
 
 	const Totals = struct { total: u32 = 0, distinct: u32 = 0 };
+	const Event = struct { context: u64, count: u32 };
 
 	pub fn init(order: usize, classes: usize) NGram {
 		std.debug.assert(order >= 1 and order <= max_order);
@@ -38,6 +39,34 @@ pub const NGram = struct {
 		return std.hash.Wyhash.hash(context_hash, std.mem.asBytes(&class));
 	}
 
+	/// Stored n-grams across all orders (a size measure).
+	pub fn entries(self: *const NGram) usize {
+		var n: usize = 0;
+		for (self.events[0..self.order]) |m| n += m.count();
+		return n;
+	}
+
+	/// Drops n-grams seen fewer than `min_count` times (unigrams are kept), then
+	/// recomputes each context's totals from what remains, so probabilities stay
+	/// normalized.
+	pub fn prune(self: *NGram, allocator: Allocator, min_count: u32) Allocator.Error!void {
+		for (1..self.order) |k| {
+			var doomed: std.ArrayList(u64) = .empty;
+			defer doomed.deinit(allocator);
+			var it = self.events[k].iterator();
+			while (it.next()) |e| if (e.value_ptr.count < min_count) try doomed.append(allocator, e.key_ptr.*);
+			for (doomed.items) |key| _ = self.events[k].remove(key);
+			self.contexts[k].clearRetainingCapacity();
+			var kept = self.events[k].valueIterator();
+			while (kept.next()) |e| {
+				const totals = try self.contexts[k].getOrPut(allocator, e.context);
+				if (!totals.found_existing) totals.value_ptr.* = .{};
+				totals.value_ptr.total += e.count;
+				totals.value_ptr.distinct += 1;
+			}
+		}
+	}
+
 	/// Adds every n-gram (up to `order`) of one class sequence.
 	pub fn train(self: *NGram, allocator: Allocator, sequence: []const u32) Allocator.Error!void {
 		for (sequence, 0..) |class, i| {
@@ -45,8 +74,8 @@ pub const NGram = struct {
 				if (k > i) break;
 				const ch = contextHash(sequence[i - k .. i]);
 				const event = try self.events[k].getOrPut(allocator, eventHash(ch, class));
-				if (!event.found_existing) event.value_ptr.* = 0;
-				event.value_ptr.* += 1;
+				if (!event.found_existing) event.value_ptr.* = .{ .context = ch, .count = 0 };
+				event.value_ptr.count += 1;
 				const totals = try self.contexts[k].getOrPut(allocator, ch);
 				if (!totals.found_existing) totals.value_ptr.* = .{};
 				totals.value_ptr.total += 1;
@@ -64,7 +93,7 @@ pub const NGram = struct {
 			const ctx = usable[usable.len - k ..];
 			const ch = contextHash(ctx);
 			const totals = self.contexts[k].get(ch) orelse break;
-			const count: f64 = @floatFromInt(self.events[k].get(eventHash(ch, class)) orelse 0);
+			const count: f64 = @floatFromInt(if (self.events[k].get(eventHash(ch, class))) |e| e.count else 0);
 			const total: f64 = @floatFromInt(totals.total);
 			const distinct: f64 = @floatFromInt(totals.distinct);
 			p = @max(count - discount, 0) / total + discount * distinct / total * p;
@@ -247,4 +276,18 @@ test "consecutive frames of one label collapse to a single label" {
 	const labels = try beamSearch(testing.allocator, &logits, 3, 3, null, .{ .lm_weight = 0 });
 	defer testing.allocator.free(labels);
 	try testing.expectEqualSlices(u32, &.{1}, labels);
+}
+
+test "pruning rare n-grams keeps probabilities normalized and shrinks the model" {
+	var lm = NGram.init(3, 5);
+	defer lm.deinit(testing.allocator);
+	try lm.train(testing.allocator, &.{ 1, 2, 3, 1, 2, 4, 1, 2, 3, 4, 2, 2, 1, 3 });
+	const before = lm.entries();
+	try lm.prune(testing.allocator, 2);
+	try testing.expect(lm.entries() < before);
+	for ([_][]const u32{ &.{}, &.{1}, &.{ 1, 2 }, &.{ 2, 2 }, &.{ 4, 4 } }) |ctx| {
+		var sum: f64 = 0;
+		for (1..5) |c| sum += lm.probability(ctx, @intCast(c));
+		try testing.expectApproxEqAbs(@as(f64, 1), sum, 1e-9);
+	}
 }

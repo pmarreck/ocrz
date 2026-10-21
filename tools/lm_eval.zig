@@ -1,7 +1,7 @@
 //! Developer tool (not shipped): measure language-model beam decoding
 //! (tools/lm.zig) against best-path decoding on an evaluation directory.
 //! Usage: ocrz-lm-eval --corpus DIR --model M --eval DIR [--order N] [--width N]
-//!                     [--threads N] [--weights a,b,...] [--bonuses a,b,...]
+//!                     [--threads N] [--weights a,b,...] [--bonuses a,b,...] [--min-count N]
 //! The n-gram model is trained on the corpus's training books with
 //! typographic quotes applied. Logits are computed once per line; each
 //! weight/bonus pair is then decoded and scored (CER over the whole set).
@@ -99,11 +99,12 @@ pub fn main(init: std.process.Init) !void {
 	var threads: usize = 8;
 	var weights: []const f32 = &.{ 0.3, 0.6, 1.0 };
 	var bonuses: []const f32 = &.{ 0, 1, 2 };
+	var min_count: u32 = 1;
 	var i: usize = 1;
 	while (i + 1 < args.len) : (i += 2) {
 		const flag = args[i];
 		const v = args[i + 1];
-		if (std.mem.eql(u8, flag, "--corpus")) corpus_dir = v else if (std.mem.eql(u8, flag, "--model")) model_path = v else if (std.mem.eql(u8, flag, "--eval")) eval_dir = v else if (std.mem.eql(u8, flag, "--order")) order = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--width")) width = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--threads")) threads = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--weights")) weights = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--bonuses")) bonuses = try parseList(arena, v) else usage();
+		if (std.mem.eql(u8, flag, "--corpus")) corpus_dir = v else if (std.mem.eql(u8, flag, "--model")) model_path = v else if (std.mem.eql(u8, flag, "--eval")) eval_dir = v else if (std.mem.eql(u8, flag, "--order")) order = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--width")) width = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--threads")) threads = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--weights")) weights = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--bonuses")) bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-count")) min_count = try std.fmt.parseInt(u32, v, 10) else usage();
 	}
 	if (i != args.len or corpus_dir == null or model_path == null or eval_dir == null) usage();
 
@@ -115,7 +116,9 @@ pub fn main(init: std.process.Init) !void {
 		defer gpa.free(curly);
 		try trainBook(gpa, &ngram, curly);
 	}
-	std.debug.print("{d}-gram model: {d} contexts of length {d}\n", .{ order, ngram.contexts[order - 1].count(), order - 1 });
+	const trained = ngram.entries();
+	if (min_count > 1) try ngram.prune(gpa, min_count);
+	std.debug.print("{d}-gram model: {d} n-grams ({d} before pruning below {d})\n", .{ order, ngram.entries(), trained, min_count });
 
 	const bytes = try std.Io.Dir.cwd().readFileAlloc(io, model_path.?, gpa, .limited(1 << 30));
 	const model = try ocrz.weights.decode(gpa, bytes);

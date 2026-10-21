@@ -37,3 +37,19 @@ validation; orders 7 and 8 tie, 5 is about 0.5 points worse.
 
 Shipping a language model is an open decision: it would add a per-language data
 file to the "small engine" and needs pruning and a compact format first.
+
+### Language-model size versus accuracy (validation, 7-gram)
+
+Pruning drops n-grams seen fewer than N times (`ocrz-lm-eval --min-count N`);
+the model stays normalized.
+
+| min count | n-grams | validation CER |
+|---|---|---|
+| 1 (no pruning) | 7.03 M | 7.13% |
+| 2 | 3.63 M | 7.40% |
+| 3 | 2.62 M | 7.50% |
+| 5 | 1.80 M | 7.78% |
+| 10 | 1.10 M | 8.06% |
+
+At a few bytes per n-gram in a compact format, 1-3 M n-grams would be a
+several-megabyte data file, comparable to the 4 MB recognizer itself.
