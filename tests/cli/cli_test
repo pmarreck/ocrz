@@ -207,6 +207,20 @@ if "$RANDOM_MODEL_TOOL" "$model" 7; then
 	capture "$OCRZ" --help
 	expect_match "--help documents --lm" '--lm FILE' "$out"
 	expect_match "--help documents --no-lm" '--no-lm' "$out"
+	capture "$OCRZ" read-line --model "$model" --lm "$lm" --lm-weight 0.22 --lm-bonus 0.25 "$work/line.pgm"
+	expect_eq "--lm-weight/--lm-bonus at the defaults read as the defaults" "$with_lm_line" "$out"
+	capture "$OCRZ" read-line --model "$model" --lm "$lm" --lm-weight 9 /lm-weight 0.22 /lm-bonus 0.25 "$work/line.pgm"
+	expect_eq "later --lm-weight overrides, / aliases" "$with_lm_line" "$out"
+	capture "$OCRZ" read-line --model "$model" --lm "$lm" --lm-weight abc "$work/line.pgm"
+	expect_eq "non-numeric --lm-weight is a usage error" 2 "$rc"
+	expect_match "non-numeric --lm-weight explains" '--lm-weight needs a number' "$err"
+	capture "$OCRZ" read-line --model "$model" --lm "$lm" --lm-bonus nan "$work/line.pgm"
+	expect_eq "non-finite --lm-bonus is a usage error" 2 "$rc"
+	capture "$OCRZ" read-line --model "$model" --lm "$lm" --lm-weight
+	expect_eq "--lm-weight without a value is a usage error" 2 "$rc"
+	capture "$OCRZ" --help
+	expect_match "--help documents --lm-weight" '--lm-weight W' "$out"
+	expect_match "--help documents --lm-bonus" '--lm-bonus B' "$out"
 	capture "$LM_BUILD_TOOL" --out "$work/empty.lm"
 	expect_eq "lm build without input text is a usage error" 2 "$rc"
 	capture "$LM_BUILD_TOOL" --out "$work/x.lm" "$work/missing.txt"

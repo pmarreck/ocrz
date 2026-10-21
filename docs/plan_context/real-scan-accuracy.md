@@ -761,3 +761,34 @@ measured; the multilingual books (French and German, like the BnL
 newspapers) may explain the BnL gain and do nothing for English NOD.
 ft-expanded also trained 2,000 more steps at the low end of the schedule.
 One seed per run.
+
+## Language-model weight is text-dependent (2026-10-21)
+
+With the language model in the reader (default file, lattice beam 5, width
+16, word scores +0.2/-0.1, min length 3), BnL validation lines and NOD pages,
+for run6b, the expanded-font fine-tune (ft-expanded) and run 7:
+
+| with LM, defaults (weight 0.22, bonus 0.25) | BnL validation | NOD strict | NOD folded |
+|---|---|---|---|
+| run6b | 2.02% | 2.68% | 2.58% |
+| ft-expanded | 2.18% | 2.52% | 2.44% |
+| run7 | 2.03% | 2.57% | 2.48% |
+
+Paired (ocrz-paired; NOD resampled by page): ft-expanded is 0.16 worse than
+run6b on BnL (CI 0.07 to 0.25) and 0.16 better on NOD (CI 0.04 to 0.32);
+run 7 ties run6b on BnL (+0.01, p = 0.86) and is 0.11 better on NOD
+(p = 0.085, not significant); run 7 is 0.15 better than ft-expanded on BnL
+and ties it on NOD (+0.05, p = 0.22).
+
+A grid over LM weight (0 to 0.22) and bonus (0, 0.1, 0.25) on BnL
+validation puts every model's optimum at weight 0.05-0.08, bonus 0.25:
+run 7 1.75%, run6b 1.83%, ft-expanded 1.89%. Checked on NOD (not used for
+tuning), that setting is significantly worse for all three: run6b +0.20
+(CI 0.13 to 0.29), ft-expanded +0.07 (0.03 to 0.12), run 7 +0.18
+(0.13 to 0.23). The best weight depends on the text: the language model
+knows English books well and helps more there, while BnL's French, German
+and Luxembourgish newspaper lines, full of names, are where it misleads. The
+default stays at 0.22. Next: a weight that varies per line with how well the
+LM knows the text (its per-character log probability of the best path, or
+the detected language). `ocrz read-line/read-page` now take `--lm-weight` and
+`--lm-bonus` for such experiments.

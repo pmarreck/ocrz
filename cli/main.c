@@ -2,6 +2,7 @@
  * through include/ocrz.h, so the C ABI is exercised by a real consumer. */
 #include <errno.h>
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -52,6 +53,8 @@ static const char USAGE[] =
 	"               with a character n-gram model and lexicon (word layer)\n"
 	"               instead of the best path\n"
 	"  --no-lm      Decode by best path, without a language model (default)\n"
+	"  --lm-weight W  Weight of the language model's score with --lm (default 0.22)\n"
+	"  --lm-bonus B   Per-character insertion bonus with --lm (default 0.25)\n"
 	"  --json       Machine-readable output (score)\n"
 	"  --no-json    Human-readable output (default)\n"
 	"  --fold-quotes     Score typographic and straight quotation marks as\n"
@@ -204,7 +207,13 @@ done:
 
 /* Read a line or a page; with lm_path, decode through the word layer
  * (language model loaded from that file, default decoding options). */
-static int command_read(const char *model_path, const char *lm_path, const char *image_path, int whole_page) {
+/* Decoder settings given on the command line; NAN means keep the default. */
+typedef struct {
+	float lm_weight;
+	float insertion_bonus;
+} decode_overrides;
+
+static int command_read(const char *model_path, const char *lm_path, decode_overrides overrides, const char *image_path, int whole_page) {
 	buffer model_bytes = {0}, image_bytes = {0}, lm_bytes = {0};
 	ocrz_model *model = NULL;
 	ocrz_lm *lm = NULL;
@@ -235,6 +244,8 @@ static int command_read(const char *model_path, const char *lm_path, const char 
 	ocrz_read_options options;
 	ocrz_read_options_default(&options);
 	options.lm = lm;
+	if (!isnan(overrides.lm_weight)) options.lm_weight = overrides.lm_weight;
+	if (!isnan(overrides.insertion_bonus)) options.insertion_bonus = overrides.insertion_bonus;
 	status = whole_page
 		? ocrz_read_page_with(model, image.pixels, image.width, image.height, image.width, &options, &text, &text_length)
 		: ocrz_read_line_with(model, image.pixels, image.width, image.height, image.width, &options, &text, &text_length);
@@ -268,6 +279,7 @@ int main(int argc, char **argv) {
 	int json = 0, fold_quotes = 0, only_positionals = 0;
 	const char *model_path = NULL;
 	const char *lm_path = NULL;
+	decode_overrides overrides = { NAN, NAN };
 	const char *positionals[3];
 	int positional_count = 0;
 	for (int i = 1; i < argc; i++) {
@@ -301,6 +313,17 @@ int main(int argc, char **argv) {
 				return EXIT_USAGE;
 			}
 			lm_path = argv[++i];
+		} else if (!only_positionals && (is_flag(arg, "--lm-weight", "/lm-weight") || is_flag(arg, "--lm-bonus", "/lm-bonus"))) {
+			int is_weight = is_flag(arg, "--lm-weight", "/lm-weight");
+			const char *name = is_weight ? "--lm-weight" : "--lm-bonus";
+			char *end = NULL;
+			float value = i + 1 < argc ? strtof(argv[i + 1], &end) : NAN;
+			if (i + 1 >= argc || end == argv[i + 1] || *end != '\0' || !isfinite(value)) {
+				fprintf(stderr, "ocrz: %s needs a number\n", name);
+				return EXIT_USAGE;
+			}
+			i++;
+			if (is_weight) overrides.lm_weight = value; else overrides.insertion_bonus = value;
 		} else if (!only_positionals && is_flag(arg, "--no-lm", "/no-lm")) {
 			lm_path = NULL;
 		} else if (is_option) {
@@ -343,7 +366,7 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "ocrz: %s needs --model FILE\n", positionals[0]);
 			return EXIT_USAGE;
 		}
-		return command_read(model_path, lm_path, positionals[1], !is_line);
+		return command_read(model_path, lm_path, overrides, positionals[1], !is_line);
 	}
 	fprintf(stderr, "ocrz: unknown command: %s\n", positionals[0]);
 	return EXIT_USAGE;
