@@ -33,6 +33,15 @@ pub fn defaultArchitecture(comptime classes: usize) [20]Layer {
 	};
 }
 
+/// Architecture v2: as the default but with one CTC frame per 2 input columns
+/// (second pool is 2x1), giving repeated narrow characters room for the blank
+/// that CTC needs between them. Parameter shapes match the default exactly.
+pub fn denseFramesArchitecture(comptime classes: usize) [20]Layer {
+	var arch = defaultArchitecture(classes);
+	arch[5] = .{ .pool = .{ .h = 2, .w = 1 } };
+	return arch;
+}
+
 pub const Shape = struct { channels: usize, height: usize, width: usize };
 
 fn layerOutput(layer: Layer, s: Shape) error{InvalidShape}!Shape {
@@ -321,4 +330,12 @@ test "a tiny model learns to read one synthetic line (overfit sanity check)" {
 	const decoded = try ctc.greedyDecode(testing.allocator, f32, scores, width / 2, 4);
 	defer testing.allocator.free(decoded);
 	try testing.expectEqualSlices(u32, &labels, decoded);
+}
+
+test "architecture v2 doubles the CTC frame rate with identical parameter shapes" {
+	const v1 = defaultArchitecture(100);
+	const v2 = denseFramesArchitecture(100);
+	const out = try outputShape(&v2, .{ .channels = 1, .height = 32, .width = 400 });
+	try testing.expectEqual(Shape{ .channels = 100, .height = 1, .width = 200 }, out);
+	try testing.expectEqual(parameterCount(&v1), parameterCount(&v2));
 }

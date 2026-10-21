@@ -30,8 +30,15 @@ const Allocator = std.mem.Allocator;
 pub const default_architecture = model.defaultArchitecture(charset.class_count);
 pub const default_architecture_id: u16 = 1;
 
+pub const dense_architecture = model.denseFramesArchitecture(charset.class_count);
+pub const dense_architecture_id: u16 = 2;
+
 pub fn architectureFor(id: u16) ?[]const model.Layer {
-	return if (id == default_architecture_id) &default_architecture else null;
+	return switch (id) {
+		default_architecture_id => &default_architecture,
+		dense_architecture_id => &dense_architecture,
+		else => null,
+	};
 }
 
 pub const ReadError = Allocator.Error || error{InvalidModel};
@@ -211,7 +218,7 @@ test "tiny images read without error and architecture ids resolve" {
 		try testing.expect(std.unicode.utf8ValidateSlice(text));
 	}
 	try testing.expect(architectureFor(1) != null);
-	try testing.expect(architectureFor(2) == null);
+	try testing.expect(architectureFor(3) == null);
 }
 
 test "readPage returns one newline-separated entry per detected line" {
@@ -231,4 +238,9 @@ test "readPage returns one newline-separated entry per detected line" {
 	const blank = try readPage(testing.allocator, &default_architecture, params, page);
 	defer testing.allocator.free(blank);
 	try testing.expectEqualStrings("", blank);
+}
+
+test "architecture id 2 resolves to the dense-frame recognizer" {
+	const arch = architectureFor(2) orelse return error.TestExpectedArchitecture;
+	try testing.expectEqual(model.parameterCount(&default_architecture), model.parameterCount(arch));
 }

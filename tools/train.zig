@@ -21,8 +21,9 @@ const corpus_split = @import("corpus_split");
 const Allocator = std.mem.Allocator;
 const model = ocrz.model;
 const classes = ocrz.charset.class_count;
-const architecture = model.defaultArchitecture(classes);
-const architecture_id: u16 = 1;
+/// Selected by --architecture at startup (see ocrz.recognize.architectureFor).
+var architecture: []const model.Layer = &ocrz.recognize.default_architecture;
+var architecture_id: u16 = ocrz.recognize.default_architecture_id;
 
 const Config = struct {
 	font_dirs: std.ArrayList([]const u8) = .empty,
@@ -38,6 +39,7 @@ const Config = struct {
 	eval_every: u64 = 250,
 	eval_size: usize = 200,
 	clip: f32 = 5,
+	architecture: u16 = 1,
 };
 
 fn usage() noreturn {
@@ -45,6 +47,7 @@ fn usage() noreturn {
 		\\usage: ocrz-train --fonts DIR [--fonts DIR ...] --corpus DIR --out MODEL
 		\\                  [--threads N] [--batch N] [--steps N] [--lr X] [--seed N]
 		\\                  [--eval-every N] [--eval-size N] [--warmup N] [--resume MODEL]
+		\\                  [--architecture 1|2]
 		\\
 	, .{});
 	std.process.exit(2);
@@ -83,6 +86,8 @@ fn parseArgs(arena: Allocator, args: []const [:0]const u8) !Config {
 			config.eval_every = try std.fmt.parseInt(u64, value, 10);
 		} else if (std.mem.eql(u8, flag, "--eval-size")) {
 			config.eval_size = try std.fmt.parseInt(usize, value, 10);
+		} else if (std.mem.eql(u8, flag, "--architecture")) {
+			config.architecture = try std.fmt.parseInt(u16, value, 10);
 		} else usage();
 	}
 	if (config.font_dirs.items.len == 0 or config.corpus_dir == null or config.out == null) usage();
@@ -135,7 +140,7 @@ const Worker = struct {
 		var prng = std.Random.DefaultPrng.init(sampleSeed(self.seed, self.step, index));
 		const s = try sample.make(gpa, prng.random(), self.source, self.options);
 		defer s.deinit(gpa);
-		var trace = try model.forward(f32, gpa, &architecture, self.params, s.pixels, ocrz.recognize.line_height, s.width);
+		var trace = try model.forward(f32, gpa, architecture, self.params, s.pixels, ocrz.recognize.line_height, s.width);
 		defer trace.deinit();
 		const scores = try model.logits(f32, gpa, &trace);
 		defer gpa.free(scores);
@@ -143,7 +148,7 @@ const Worker = struct {
 		defer gpa.free(grad_scores);
 		const frames = scores.len / classes;
 		const loss = try ocrz.ctc.loss(f32, gpa, scores, frames, classes, s.labels, grad_scores);
-		try model.backward(f32, &architecture, self.params, &trace, grad_scores, self.grads);
+		try model.backward(f32, architecture, self.params, &trace, grad_scores, self.grads);
 		self.loss_sum += loss;
 		self.frames += frames;
 	}
@@ -191,7 +196,7 @@ const Evaluator = struct {
 		var prng = std.Random.DefaultPrng.init(sampleSeed(0xe7a1, 0, index));
 		const s = try sample.make(gpa, prng.random(), self.source, self.options);
 		defer s.deinit(gpa);
-		var trace = try model.forward(f32, gpa, &architecture, self.params, s.pixels, ocrz.recognize.line_height, s.width);
+		var trace = try model.forward(f32, gpa, architecture, self.params, s.pixels, ocrz.recognize.line_height, s.width);
 		defer trace.deinit();
 		const scores = try model.logits(f32, gpa, &trace);
 		defer gpa.free(scores);
@@ -255,11 +260,13 @@ pub fn main(init: std.process.Init) !void {
 	const arena = init.arena.allocator();
 	const args = try init.minimal.args.toSlice(arena);
 	const config = try parseArgs(arena, args);
+	architecture = ocrz.recognize.architectureFor(config.architecture) orelse return error.UnknownArchitecture;
+	architecture_id = config.architecture;
 
 	const fonts = try corpus_split.loadFonts(arena, io, config.font_dirs.items);
 	const corpus = try corpus_split.loadCorpus(arena, io, config.corpus_dir.?);
 	std.debug.print("fonts: {d} train, {d} held out; books: {d} train, {d} held out; classes {d}; parameters {d}\n", .{
-		fonts.train.items.len, fonts.held_out.items.len, corpus.train.items.len, corpus.held_out.items.len, classes, model.parameterCount(&architecture),
+		fonts.train.items.len, fonts.held_out.items.len, corpus.train.items.len, corpus.held_out.items.len, classes, model.parameterCount(architecture),
 	});
 	if (fonts.train.items.len == 0 or fonts.held_out.items.len == 0) return error.NotEnoughFonts;
 
@@ -267,20 +274,21 @@ pub fn main(init: std.process.Init) !void {
 	const eval_source: sample.Source = .{ .fonts = fonts.held_out.items, .books = if (corpus.held_out.items.len > 0) corpus.held_out.items else corpus.train.items };
 	const options: sample.Options = .{};
 
-	const params = try gpa.alloc(f32, model.parameterCount(&architecture));
+	const params = try gpa.alloc(f32, model.parameterCount(architecture));
 	var start_step: u64 = 0;
 	if (config.resume_from) |path| {
 		const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 30));
 		defer gpa.free(bytes);
 		const loaded = try ocrz.weights.decode(gpa, bytes);
 		defer loaded.deinit(gpa);
-		if (loaded.meta.architecture != architecture_id or loaded.meta.classes != classes or loaded.params.len != params.len) return error.IncompatibleModel;
+		// Architectures with identical parameter shapes (v1 and v2) can warm-start each other.
+		if (loaded.meta.classes != classes or loaded.params.len != params.len) return error.IncompatibleModel;
 		@memcpy(params, loaded.params);
 		start_step = loaded.meta.steps;
 		std.debug.print("resumed from {s} at step {d}\n", .{ path, start_step });
 	} else {
 		var prng = std.Random.DefaultPrng.init(config.seed);
-		model.initParameters(f32, &architecture, prng.random(), params);
+		model.initParameters(f32, architecture, prng.random(), params);
 	}
 
 	var adam = try ocrz.adam.Adam(f32).init(gpa, params.len);
