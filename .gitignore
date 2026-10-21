@@ -13,3 +13,6 @@ zig-pkg/
 
 # Private scans, corpora and manifests (never committed)
 corpus/private/
+
+# Downloaded corpora (fetched by tools/fetch-text-corpus, verified by manifest)
+corpus/cache/

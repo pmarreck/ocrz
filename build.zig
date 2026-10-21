@@ -113,6 +113,14 @@ pub fn build(b: *std.Build) void {
 			.{ .name = "degrade", .module = degrade_mod },
 		},
 	});
+	const charset_mod = b.createModule(.{ .root_source_file = b.path("src/charset.zig"), .target = target, .optimize = optimize });
+	const text_mod = b.createModule(.{
+		.root_source_file = b.path("src/synth/text.zig"),
+		.target = target,
+		.optimize = optimize,
+		.imports = &.{.{ .name = "charset", .module = charset_mod }},
+	});
+	const text_tests = b.addTest(.{ .root_module = text_mod });
 	const policy_tests = b.addTest(.{ .root_module = policy_mod });
 	const synth_sample = b.addExecutable(.{
 		.name = "ocrz-synth-sample",
@@ -142,4 +150,5 @@ pub fn build(b: *std.Build) void {
 	test_step.dependOn(&b.addRunArtifact(synth_tests).step);
 	test_step.dependOn(&b.addRunArtifact(degrade_tests).step);
 	test_step.dependOn(&b.addRunArtifact(policy_tests).step);
+	test_step.dependOn(&b.addRunArtifact(text_tests).step);
 }

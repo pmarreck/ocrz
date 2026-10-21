@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Fetch public-domain Project Gutenberg texts listed in tools/text_corpus.manifest
+# into corpus/cache/gutenberg/, verifying each file's SHA-256. Idempotent: files
+# already present with the right hash are skipped. `--record` fills in hashes for
+# entries that have none (used once when adding books).
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MANIFEST="$ROOT/tools/text_corpus.manifest"
+DEST="$ROOT/corpus/cache/gutenberg"
+record=0
+[[ "${1:-}" == "--record" ]] && record=1
+mkdir -p "$DEST"
+failures=0
+tmp_manifest="$(mktemp)"
+while IFS= read -r line; do
+	if [[ -z "$line" || "$line" == \#* ]]; then printf '%s\n' "$line" >> "$tmp_manifest"; continue; fi
+	read -r id hash title <<< "$line"
+	file="$DEST/pg$id.txt"
+	if [[ ! -f "$file" ]] || { [[ "$hash" != "-" ]] && [[ "$(sha256sum "$file" | cut -d' ' -f1)" != "$hash" ]]; }; then
+		if ! curl -fsSL --retry 3 -A "ocrz-corpus-fetch (research OCR project)" -o "$file.part" "https://www.gutenberg.org/cache/epub/$id/pg$id.txt"; then
+			echo "fetch failed: $id $title" >&2; failures=$((failures + 1)); rm -f "$file.part"
+			printf '%s\n' "$line" >> "$tmp_manifest"; continue
+		fi
+		mv "$file.part" "$file"
+	fi
+	actual="$(sha256sum "$file" | cut -d' ' -f1)"
+	if [[ "$hash" == "-" ]]; then
+		if [[ $record -eq 1 ]]; then hash="$actual"; else echo "no hash recorded for $id (run --record)" >&2; failures=$((failures + 1)); fi
+	elif [[ "$actual" != "$hash" ]]; then
+		echo "hash mismatch: $id $title" >&2; failures=$((failures + 1))
+	fi
+	printf '%s %s %s\n' "$id" "$hash" "$title" >> "$tmp_manifest"
+done < "$MANIFEST"
+if [[ $record -eq 1 ]]; then cat "$tmp_manifest" > "$MANIFEST"; fi
+rm -f "$tmp_manifest"
+[[ $failures -eq 0 ]]

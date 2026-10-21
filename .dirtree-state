@@ -29,11 +29,14 @@ annotate=[
 	src/synth/render.zig = Training synth: stb_truetype line rendering (kerning, subpixel, missing-glyph errors)
 	src/synth/stb.h = Header translated for Zig bindings to stb_truetype
 	src/synth/stb_truetype_impl.c = stb_truetype implementation unit
+	src/synth/text.zig = Training text: Gutenberg strip, whitespace normalize, word-aligned span sampling, generated numbers/dates/money/citations/symbols
 	src/wasm.zig = Zero-import WASM entry points plus ocrz_alloc/ocrz_free
 	test = Complete test entry point
 	tests/cli/cli_test = Bash CLI contract tests
 	tests/repo/allowed_binary_files = Allowlist of permitted binary/image paths
 	tests/repo/private_data_gate = Gate: no private scans or unlisted images/PDFs tracked
 	tests/wasm/wasm_test.mjs = Node WASM contract test
+	tools/fetch-text-corpus = Fetch PD Gutenberg texts into corpus/cache with SHA-256 verification
 	tools/synth_sample.zig = Dev tool: render one degraded synthetic line to PGM
+	tools/text_corpus.manifest = Pinned Gutenberg ids + hashes for training text
 ]
