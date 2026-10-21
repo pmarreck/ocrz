@@ -4,7 +4,7 @@
 - [ ] Architecture 2 (dense frames) on the unframed recipe vs architecture 1; v1 keeps most real doubles (ss -11%, tt -13%, ff -19% vs references)
 - [x] Found why run2 read real scans worse: training-time framing (val 19.0% framed vs 8.8% unframed); framing now off (done 2026-10-21 04:31 EDT, 08f1b63) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Fix GPU-trainer host memory growth (cross-thread frees in SmpAllocator; run 4 OOM at step ~9400, 43 GB) (done 2026-10-21 05:31 EDT, cb45f0f)
-- [x] Run 4: unframed recipe to step 16500 on the GPU with Fraktur fonts, prior alpha 1.0; test CER 6.22% engine, 4.68% with LM (Tesseract-best 4.89%) (done 2026-10-21 06:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] Run 4: unframed recipe to step 16500 on the GPU with Fraktur fonts, prior alpha 1.0; test CER 6.22% engine, 4.68% with LM (Tesseract-best 4.89%) (done 2026-10-21 06:11 EDT, da12363) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Optional ablation: full recipe with framing (the queued v4 ran unframed by mistake)
 - [x] Label-prior correction tool; first model 15.6% -> 12.3% test CER (done 2026-10-21 03:30 EDT, c3cb524) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Fix scoring of a final newline (inflated all reported CERs by about 2.4 points) (done 2026-10-21 03:38 EDT, fb87ccb)
