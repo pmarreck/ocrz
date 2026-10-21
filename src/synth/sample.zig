@@ -47,7 +47,43 @@ pub const Options = struct {
 	/// word, as justified print breaks words across lines (words under four
 	/// letters are not split).
 	hyphenated_end: f32 = 0.15,
+	/// Probability of light-on-dark polarity: half of these lines are fully
+	/// inverted, half inverted on one side of a seam at a random angle and
+	/// position (a reversed box edge crossing the line).
+	polarity: f32 = 0,
 };
+
+/// A light-on-dark transform: the whole line, or the side of the seam line
+/// nx*x + ny*y = offset where nx*x + ny*y < offset.
+pub const Polarity = union(enum) {
+	invert,
+	seam: struct { nx: f32, ny: f32, offset: f32 },
+};
+
+/// Photographic negative of the whole image or of one side of a seam, in place.
+pub fn applyPolarity(image: ocrz.image.Gray, polarity: Polarity) void {
+	switch (polarity) {
+		.invert => for (image.pixels) |*p| {
+			p.* = 255 - p.*;
+		},
+		.seam => |s| for (0..image.height) |y| for (0..image.width) |x| {
+			if (s.nx * @as(f32, @floatFromInt(x)) + s.ny * @as(f32, @floatFromInt(y)) < s.offset) {
+				const p = &image.pixels[y * image.width + x];
+				p.* = 255 - p.*;
+			}
+		},
+	}
+}
+
+fn randomPolarity(random: std.Random, width: u32, height: u32) Polarity {
+	if (random.boolean()) return .invert;
+	const angle = random.float(f32) * 2 * std.math.pi;
+	const nx = @cos(angle);
+	const ny = @sin(angle);
+	const px = random.float(f32) * @as(f32, @floatFromInt(width));
+	const py = random.float(f32) * @as(f32, @floatFromInt(height));
+	return .{ .seam = .{ .nx = nx, .ny = ny, .offset = nx * px + ny * py } };
+}
 
 pub const Sample = struct {
 	/// Ink intensities, ocrz.recognize.line_height rows by `width` columns.
@@ -209,6 +245,7 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 			};
 		}
 		const final_line = cropped orelse line;
+		if (options.polarity > 0 and random.float(f32) < options.polarity) applyPolarity(final_line, randomPolarity(random, final_line.width, final_line.height));
 		// Frame exactly as inference does, so training and recognition see one pipeline.
 		const framed = if (options.frame) try ocrz.recognize.frameLine(allocator, final_line) else null;
 		defer if (framed) |fr| fr.deinit(allocator);
@@ -407,4 +444,24 @@ test "by default training lines are not framed: resizing the kept image reproduc
 	defer testing.allocator.free(ink);
 	ocrz.recognize.inkFromGray(f32, resized, ink);
 	try testing.expectEqualSlices(f32, s.pixels, ink);
+}
+
+test "polarity flips are their own inverse and a seam flips exactly one side" {
+	var pixels: [6 * 4]u8 = undefined;
+	for (&pixels, 0..) |*p, i| p.* = @intCast(i * 10);
+	const original = pixels;
+	const img: ocrz.image.Gray = .{ .width = 6, .height = 4, .pixels = &pixels };
+	applyPolarity(img, .invert);
+	for (pixels, original) |p, o| try testing.expectEqual(255 - o, p);
+	applyPolarity(img, .invert);
+	try testing.expectEqualSlices(u8, &original, &pixels);
+	// Vertical seam at x = 3: the side with x < 3 is flipped.
+	const seam: Polarity = .{ .seam = .{ .nx = 1, .ny = 0, .offset = 3 } };
+	applyPolarity(img, seam);
+	for (0..4) |y| for (0..6) |x| {
+		const i = y * 6 + x;
+		try testing.expectEqual(if (x < 3) 255 - original[i] else original[i], pixels[i]);
+	};
+	applyPolarity(img, seam);
+	try testing.expectEqualSlices(u8, &original, &pixels);
 }
