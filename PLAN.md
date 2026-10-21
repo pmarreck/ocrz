@@ -8,7 +8,7 @@
 - [ ] Handwriting generators (BDFN): ScribbleSync and other AI generators as labeled handwriting for reader marks now and handwriting recognition later; survey how each is driven, output, variety, terms (context: docs/plan_context/synthetic-pages.md)
 - [x] Synthetic line review: BDFN looked through the 120-line sample and found it realistic (no per-line verdicts saved) (done 2026-10-21 16:00 EDT)
 - [x] Reader marks batch 1: BDFN judged all 24 realistic, texts and colors as asked (done 2026-10-21 16:05 EDT)
-- [ ] Reader marks: a larger varied batch (tool x shape x text x color drawn at random) after BDFN checks the first batch's cost, then compositing onto synthetic pages, marks over text recorded as covering it
+- [ ] Reader marks, procedural (BDFN): parametric stroke and ink models per instrument, fitted by stroke statistics to reference marks (proposed: a scanned sheet of real marks by BDFN), gated by a blind real-vs-procedural review; generated images stay out of training and evaluation
 - [ ] Word layer next: end-of-line junk (28 lines), recognizer+LM both wrong (143 lines, 438 edits) need new evidence (word-shape layer), not weights
 - [ ] Decode scaling: lattice decode is 1.5 ms/line on one thread but about 14 ms/line per thread at 32 threads (load average ~11); find the contention (allocator? arena per call?) before parallel decoding in read-page
 - [x] Handoff format by experiment: tie on validation (3.73% both); lattice chosen as the more general container (test gap unconfirmed) (done 2026-10-21 14:05 EDT, aa9a640)
