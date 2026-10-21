@@ -49,6 +49,7 @@ const Config = struct {
 	architecture: u16 = 1,
 	device: enum { cpu, gpu } = .cpu,
 	gpu_columns: u32 = 32768,
+	gpu_profile: bool = false,
 };
 
 fn usage() noreturn {
@@ -58,6 +59,7 @@ fn usage() noreturn {
 		\\                  [--eval-every N] [--eval-size N] [--warmup N] [--resume MODEL]
 		\\                  [--architecture 1|2] [--device cpu|gpu] [--gpu-columns N]
 		\\                  [--set OPTION=VALUE ...]   (sample options, e.g. profile.bilevel=0)
+		\\                  [--gpu-profile true]   (time every GPU kernel; slow)
 		\\
 	, .{});
 	std.process.exit(2);
@@ -96,6 +98,8 @@ fn parseArgs(arena: Allocator, args: []const [:0]const u8) !Config {
 			config.eval_every = try std.fmt.parseInt(u64, value, 10);
 		} else if (std.mem.eql(u8, flag, "--eval-size")) {
 			config.eval_size = try std.fmt.parseInt(usize, value, 10);
+		} else if (std.mem.eql(u8, flag, "--gpu-profile")) {
+			config.gpu_profile = std.mem.eql(u8, value, "true") or std.mem.eql(u8, value, "1");
 		} else if (std.mem.eql(u8, flag, "--set")) {
 			try config.sets.append(arena, value);
 		} else if (std.mem.eql(u8, flag, "--architecture")) {
@@ -365,6 +369,7 @@ pub fn main(init: std.process.Init) !void {
 	if (config.device == .gpu) {
 		if (!gpu_device.available) std.debug.print("--device gpu needs a build with -Dgpu=true\n", .{});
 		device = try gpu_device.Device.create(gpa, architecture, config.gpu_columns);
+		if (config.gpu_profile) device.?.startProfiling();
 		var pair: [2][]?sample.Sample = undefined;
 		for (&pair) |*slots| {
 			slots.* = try gpa.alloc(?sample.Sample, config.batch);
@@ -441,4 +446,5 @@ pub fn main(init: std.process.Init) !void {
 			}
 		}
 	}
+	if (device) |d| if (config.gpu_profile) d.printProfile();
 }

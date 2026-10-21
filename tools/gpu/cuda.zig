@@ -50,6 +50,35 @@ const kernel_names = blk: {
 	break :blk names;
 };
 
+/// Per-kernel launch counts and synchronized wall time, filled while
+/// Context.profile points at it. Profiling synchronizes around every launch,
+/// so it measures each kernel alone and slows training; it is for diagnosis.
+pub const Profile = struct {
+	const gemm_names = [_][]const u8{ "sgemm_nn", "sgemm_nt", "sgemm_tn", "sgemm_tt" };
+	pub const slots = kernel_names.len + gemm_names.len;
+
+	calls: [slots]u64 = @splat(0),
+	ns: [slots]u64 = @splat(0),
+
+	pub fn kernelSlot(kernel: Kernel) usize {
+		return @intFromEnum(kernel);
+	}
+
+	pub fn gemmSlot(trans_a: bool, trans_b: bool) usize {
+		return kernel_names.len + @as(usize, @intFromBool(trans_a)) * 2 + @intFromBool(trans_b);
+	}
+
+	pub fn slotName(slot: usize) []const u8 {
+		return if (slot < kernel_names.len) kernel_names[slot] else gemm_names[slot - kernel_names.len];
+	}
+};
+
+fn monotonicNs() u64 {
+	var ts: std.c.timespec = undefined;
+	_ = std.c.clock_gettime(.MONOTONIC, &ts);
+	return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+}
+
 pub const Context = struct {
 	lib: std.DynLib,
 	api: Api,
@@ -57,6 +86,8 @@ pub const Context = struct {
 	module: ?*anyopaque,
 	gemm_kernels: [4]Function,
 	kernels: [kernel_names.len]Function,
+	/// When set, launches are synchronized and timed into it (see Profile).
+	profile: ?*Profile = null,
 
 	/// Open libcuda, create a context on device 0 and load the kernel PTX.
 	pub fn init(ptx: [:0]const u8) Error!Context {
@@ -137,7 +168,9 @@ pub const Context = struct {
 		var args: [13]?*anyopaque = undefined;
 		inline for (0..13) |i| args[i] = @ptrCast(&args_storage[i]);
 		const index: usize = @as(usize, @intFromBool(trans_a)) * 2 + @intFromBool(trans_b);
+		const t0 = try self.profileStart();
 		try check(self.api.cuLaunchKernel(self.gemm_kernels[index], (n + 63) / 64, (m + 63) / 64, slices, 16, 16, 1, 0, null, &args, null));
+		try self.profileEnd(Profile.gemmSlot(trans_a, trans_b), t0);
 	}
 
 	/// Launch an elementwise kernel over `threads` work items (256 per block).
@@ -156,7 +189,22 @@ pub const Context = struct {
 			storage[i] = if (f.type == Buffer) @field(args, f.name).ptr else @field(args, f.name);
 			pointers[i] = @ptrCast(&storage[i]);
 		}
+		const t0 = try self.profileStart();
 		try check(self.api.cuLaunchKernel(self.kernels[@intFromEnum(kernel)], blocks, 1, 1, block, 1, 1, 0, null, &pointers, null));
+		try self.profileEnd(Profile.kernelSlot(kernel), t0);
+	}
+
+	fn profileStart(self: *Context) Error!u64 {
+		if (self.profile == null) return 0;
+		try self.synchronize();
+		return monotonicNs();
+	}
+
+	fn profileEnd(self: *Context, slot: usize, t0: u64) Error!void {
+		const p = self.profile orelse return;
+		try self.synchronize();
+		p.calls[slot] += 1;
+		p.ns[slot] += monotonicNs() - t0;
 	}
 
 	pub fn zero(self: *Context, buffer: Buffer) Error!void {

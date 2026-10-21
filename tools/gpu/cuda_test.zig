@@ -355,3 +355,21 @@ test "GPU im2col, col2im, bias, ReLU, pooling and channel sums match the CPU lay
 	try ctx.launch(.mask_columns, @intCast(out.len), .{ d_masked, d_mask, @as(u32, 5 * h), @as(u32, w) });
 	try expectDevice(&ctx, masked, d_masked, 0);
 }
+
+test "profiling counts and times launches per kernel" {
+	var ctx = try openOrSkip();
+	defer ctx.deinit();
+	var profile: cuda.Profile = .{};
+	ctx.profile = &profile;
+	const buf = try ctx.alloc(64 * 64);
+	defer ctx.free(buf);
+	try ctx.zero(buf);
+	try ctx.launch(.relu, 64 * 64, .{ buf, @as(u32, 64 * 64) });
+	try ctx.launch(.relu, 64 * 64, .{ buf, @as(u32, 64 * 64) });
+	try ctx.gemm(false, true, 64, 64, 64, 1, buf, 64, buf, 64, 0, buf, 64);
+	try testing.expectEqual(@as(u64, 2), profile.calls[cuda.Profile.kernelSlot(.relu)]);
+	try testing.expectEqual(@as(u64, 1), profile.calls[cuda.Profile.gemmSlot(false, true)]);
+	try testing.expectEqual(@as(u64, 0), profile.calls[cuda.Profile.gemmSlot(false, false)]);
+	try testing.expect(profile.ns[cuda.Profile.kernelSlot(.relu)] > 0);
+	try testing.expectEqualStrings("sgemm_nt", cuda.Profile.slotName(cuda.Profile.gemmSlot(false, true)));
+}

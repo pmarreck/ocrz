@@ -23,6 +23,7 @@ pub const Device = struct {
 	ctx: cuda.Context,
 	engine: engine.Engine,
 	factor: u32,
+	profile: cuda.Profile = .{},
 
 	/// Heap-allocated because the engine keeps a pointer to the context.
 	pub fn create(allocator: Allocator, architecture: []const Layer, capacity: u32) !*Device {
@@ -32,7 +33,32 @@ pub const Device = struct {
 		errdefer self.ctx.deinit();
 		self.engine = try engine.Engine.init(allocator, &self.ctx, architecture, capacity);
 		self.factor = engine.widthFactor(architecture);
+		self.profile = .{};
 		return self;
+	}
+
+	/// Time every kernel from now on (synchronizes each launch; slows training).
+	pub fn startProfiling(self: *Device) void {
+		self.profile = .{};
+		self.ctx.profile = &self.profile;
+	}
+
+	/// Kernel time table, most expensive first, to stderr.
+	pub fn printProfile(self: *Device) void {
+		var order: [cuda.Profile.slots]usize = undefined;
+		for (&order, 0..) |*o, i| o.* = i;
+		std.mem.sort(usize, &order, &self.profile, struct {
+			fn more(p: *const cuda.Profile, a: usize, b: usize) bool {
+				return p.ns[a] > p.ns[b];
+			}
+		}.more);
+		var total: u64 = 0;
+		for (self.profile.ns) |ns| total += ns;
+		std.debug.print("GPU kernel time ({d} ms total):\n", .{total / std.time.ns_per_ms});
+		for (order) |slot| {
+			if (self.profile.calls[slot] == 0) continue;
+			std.debug.print("  {s:<18} {d:>8} ms {d:>5.1}% {d:>8} calls\n", .{ cuda.Profile.slotName(slot), self.profile.ns[slot] / std.time.ns_per_ms, 100 * @as(f64, @floatFromInt(self.profile.ns[slot])) / @as(f64, @floatFromInt(@max(total, 1))), self.profile.calls[slot] });
+		}
 	}
 
 	pub fn destroy(self: *Device, allocator: Allocator) void {

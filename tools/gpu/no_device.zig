@@ -17,6 +17,14 @@ pub const Device = struct {
 		return error.GpuNotBuilt;
 	}
 
+	pub fn startProfiling(self: *Device) void {
+		_ = self;
+	}
+
+	pub fn printProfile(self: *Device) void {
+		_ = self;
+	}
+
 	pub fn batchGradients(self: *Device, allocator: std.mem.Allocator, params: []const f32, lines: []const Line, grads: []f32) !f64 {
 		_ = .{ self, allocator, params, lines, grads };
 		unreachable;
