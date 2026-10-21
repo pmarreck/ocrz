@@ -28,3 +28,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [PLAN] CTC on the GPU: 2,300 lines/s with 16 render threads (done 2026-10-21 02:24 EDT, 74480d8)
 - [x] [PLAN] Layout: deskew (private page 16.3% -> 14.4% CER) and Sauvola binarization (done 2026-10-21 02:33 EDT, d19ae18)
 - [x] [PLAN] Simulate 1-bit (bilevel) scans in training; `--set` sample-option overrides for ablations (done 2026-10-21 02:42 EDT, 7b0c115)
+- [x] [PLAN] Non-text bands (halftones, photos, solid blocks) are not read as text (done 2026-10-21 02:49 EDT, 43ba3ab)

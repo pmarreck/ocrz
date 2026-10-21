@@ -4,7 +4,7 @@
 - [ ] Architecture 2 (dense frames) on the unframed recipe vs architecture 1; v1 keeps most real doubles (ss -11%, tt -13%, ff -19% vs references)
 - [x] Found why run2 read real scans worse: training-time framing (val 19.0% framed vs 8.8% unframed); framing now off (done 2026-10-21 04:31 EDT, 08f1b63) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Fix GPU-trainer host memory growth (cross-thread frees in SmpAllocator; run 4 OOM at step ~9400, 43 GB) (done 2026-10-21 05:31 EDT, cb45f0f)
-- [ ] Run 4: unframed recipe to step 16500 (resumed from the step-9000 checkpoint after the OOM) on the GPU with Fraktur fonts, prior-corrected, then one test-set measurement with and without the LM
+- [x] Run 4: unframed recipe to step 16500 on the GPU with Fraktur fonts, prior alpha 1.0; test CER 6.22% engine, 4.68% with LM (Tesseract-best 4.89%) (done 2026-10-21 06:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Optional ablation: full recipe with framing (the queued v4 ran unframed by mistake)
 - [x] Label-prior correction tool; first model 15.6% -> 12.3% test CER (done 2026-10-21 03:30 EDT, c3cb524) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Fix scoring of a final newline (inflated all reported CERs by about 2.4 points) (done 2026-10-21 03:38 EDT, fb87ccb)
@@ -15,7 +15,6 @@
 - [ ] Benchmark gates via the performance-profiling contract (./bm) for CTC, GEMM and trainer throughput
 - [ ] Speed: GEMM efficiency on small-K convolutions (CPU)
 - [x] Layout: headings spanning columns, including ones set close above them; speed measured fine (219 ms per 9-Mpixel page) (done 2026-10-21 03:10 EDT)
-- [x] Non-text bands (halftones, photos, solid blocks) are not read as text (done 2026-10-21 02:49 EDT, 43ba3ab)
 - [x] Layout: erase rules, bars and picture-sized components before XY-cut (done 2026-10-21 04:15 EDT, db1811b)
 - [ ] Layout: columns still merge on a dense reference sheet; cause not isolated (a dashed-rule test passes)
 - [ ] Layout: texture-based text/picture segmentation (engraving strokes next to a text column are character-sized)

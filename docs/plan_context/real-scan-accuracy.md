@@ -19,6 +19,29 @@ before then, for ocrz and Tesseract alike, carries about one extra edit per line
 (about 2.4 points on these sets). Comparisons between engines were still fair;
 absolute numbers were not.
 
+## Run 4 (run4-final, 16,500 steps), corrected scoring
+
+The unframed full recipe (ablation v5) continued on the GPU from step 4,500 to
+16,500 with two Fraktur fonts added. The first attempt was killed for running
+out of memory near step 9,400 (fixed in cb45f0f) and resumed from its step-9,000
+checkpoint. Every setting below was chosen on validation; the test set was
+scored once, after those choices.
+
+| Decoding | validation CER | test CER |
+|---|---|---|
+| best path, no prior | 5.73% | |
+| prior alpha 0.5 / 1.0 / 1.5 | 5.30% / 5.24% / 5.32% | |
+| best path, prior alpha 1.0 (engine as shipped) | 5.24% | 6.22% |
+| + 7-gram LM beam search (width 16, weight 0.22, bonus 0.25) | 3.89% | 4.68% |
+
+The step-9,000 checkpoint scored 6.13% best path and 5.49% with prior alpha 1.0
+on validation. Validation LM results were flat (3.89-3.92%) for weight 0.22-0.30
+and bonus 0-0.5; weight 0.45 and 0.6 were worse (4.10% and 4.38% at bonus 0.5 or 1).
+
+Against Tesseract 5.5.3 on the same test lines (eng+deu+fra, below): the engine
+alone (6.22%) is level with Tesseract's default model (6.29%), and with the
+language model (4.68%) it is below Tesseract's best model (4.89%).
+
 ## First trained model (run1-final, 3,000 CPU steps), corrected scoring
 
 | Decoding | validation CER | test CER |
