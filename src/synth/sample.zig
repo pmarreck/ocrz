@@ -13,6 +13,15 @@ pub const Source = struct {
 	fonts: []const render.Font,
 	/// Whitespace-normalized book bodies.
 	books: []const []const u8,
+	/// Real scanned lines with their transcriptions (drawn by `real_fraction`).
+	real: []const RealLine = &.{},
+};
+
+/// A scanned line image and its transcription, already encoded to classes.
+pub const RealLine = struct {
+	image: ocrz.image.Gray,
+	text: []const u8,
+	labels: []const u32,
 };
 
 pub const Options = struct {
@@ -51,6 +60,8 @@ pub const Options = struct {
 	/// inverted, half inverted on one side of a seam at a random angle and
 	/// position (a reversed box edge crossing the line).
 	polarity: f32 = 0,
+	/// Share of samples taken from `Source.real` (when it holds any lines).
+	real_fraction: f32 = 0,
 };
 
 /// A light-on-dark transform: the whole line, or the side of the seam line
@@ -126,6 +137,30 @@ pub fn chooseText(allocator: Allocator, random: Random, source: Source, options:
 	return text.generateLine(allocator, random);
 }
 
+/// One real line as inference reads it: framed with its border color
+/// (recognize.frameLine), resized to the model height, converted to ink.
+/// Polarity transforms apply as to synthetic lines. Null when the line is too
+/// wide or too short for its labels; the caller then renders a synthetic one.
+fn realSample(allocator: Allocator, random: Random, lines: []const RealLine, options: Options) Allocator.Error!?Sample {
+	const line = lines[random.uintLessThan(usize, lines.len)];
+	const copy = try allocator.dupe(u8, line.image.pixels);
+	const image: ocrz.image.Gray = .{ .width = line.image.width, .height = line.image.height, .pixels = copy };
+	defer image.deinit(allocator);
+	if (options.polarity > 0 and random.float(f32) < options.polarity) applyPolarity(image, randomPolarity(random, image.width, image.height));
+	const framed = try ocrz.recognize.frameLine(allocator, image);
+	defer framed.deinit(allocator);
+	const normalized = try ocrz.image.resizeToHeight(allocator, framed, ocrz.recognize.line_height);
+	defer normalized.deinit(allocator);
+	if (normalized.width > options.max_width or ctcFrames(normalized.width) < requiredFrames(line.labels)) return null;
+	const pixels = try allocator.alloc(f32, normalized.pixels.len);
+	errdefer allocator.free(pixels);
+	ocrz.recognize.inkFromGray(f32, normalized, pixels);
+	const labels = try allocator.dupe(u32, line.labels);
+	errdefer allocator.free(labels);
+	const line_text = try allocator.dupe(u8, line.text);
+	return .{ .pixels = pixels, .width = normalized.width, .labels = labels, .text = line_text, .font_index = 0, .degraded = null };
+}
+
 fn ctcFrames(width: u32) usize {
 	return width / 4;
 }
@@ -189,6 +224,9 @@ fn renderVerso(allocator: Allocator, font: *const render.Font, line_text: []cons
 /// Draw candidates until one renders with every glyph, fits the width limit
 /// and has enough CTC frames for its label; give up after a bounded number of tries.
 pub fn make(allocator: Allocator, random: Random, source: Source, options: Options) Error!Sample {
+	if (source.real.len > 0 and options.real_fraction > 0 and random.float(f32) < options.real_fraction) {
+		if (try realSample(allocator, random, source.real, options)) |s| return s;
+	}
 	if (source.fonts.len == 0) return error.NoFonts;
 	const attempts = 32;
 	for (0..attempts) |_| {
@@ -464,4 +502,34 @@ test "polarity flips are their own inverse and a seam flips exactly one side" {
 	};
 	applyPolarity(img, seam);
 	try testing.expectEqualSlices(u8, &original, &pixels);
+}
+
+test "a real line is framed, resized and converted exactly as inference reads it" {
+	var fonts: [1]render.Font = undefined;
+	const synthetic = try testSource(&fonts);
+	const image = try ocrz.image.Gray.init(testing.allocator, 120, 30);
+	defer image.deinit(testing.allocator);
+	for (image.pixels, 0..) |*p, i| p.* = if ((i % 120) % 7 < 2 and (i / 120) > 5 and (i / 120) < 25) 30 else 225;
+	const labels = try ocrz.charset.encode(testing.allocator, "real");
+	defer testing.allocator.free(labels);
+	const real = [_]RealLine{.{ .image = image, .text = "real", .labels = labels }};
+	const source: Source = .{ .fonts = synthetic.fonts, .books = synthetic.books, .real = &real };
+	var prng = std.Random.DefaultPrng.init(3);
+	const s = try make(testing.allocator, prng.random(), source, .{ .real_fraction = 1 });
+	defer s.deinit(testing.allocator);
+	try testing.expectEqualStrings("real", s.text);
+	try testing.expectEqualSlices(u32, labels, s.labels);
+	const framed = try ocrz.recognize.frameLine(testing.allocator, image);
+	defer framed.deinit(testing.allocator);
+	const resized = try ocrz.image.resizeToHeight(testing.allocator, framed, ocrz.recognize.line_height);
+	defer resized.deinit(testing.allocator);
+	const expected = try testing.allocator.alloc(f32, resized.pixels.len);
+	defer testing.allocator.free(expected);
+	ocrz.recognize.inkFromGray(f32, resized, expected);
+	try testing.expectEqual(resized.width, s.width);
+	try testing.expectEqualSlices(f32, expected, s.pixels);
+	// With no real share, samples come from the books as before.
+	const t = try make(testing.allocator, prng.random(), source, .{});
+	defer t.deinit(testing.allocator);
+	try testing.expect(!std.mem.eql(u8, "real", t.text));
 }
