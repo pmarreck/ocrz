@@ -15,7 +15,7 @@
 - [ ] Inventory private scanned PDFs (NAS "Textfiles & PDF", Mac ~/Documents/Books, ~/Documents on reachable hosts): full-page image + text overlay = OCR by another engine; evaluation only, never committed or trained on
 - [ ] Strip-and-re-OCR comparison on inventoried scans (existing text layer as a weak second opinion)
 - [ ] Page dewarping (book-spine curvature) as an OCR preprocessing step; saving corrected page images is out of scope
-- [ ] Synthetic text-line renderer with scan-degradation augmentation (stains, water damage, skew, browning)
+- [x] Synthetic text-line renderer with scan-degradation augmentation (stains, water damage, skew, browning) (2026-10-20 22:47 EDT)
 - [ ] Non-text region detection (halftones, photos, line art) so imagery is never read as text
 - [ ] Page layout analysis: columns, lines, reading order
 - [ ] Zig tensor/autograd core with SIMD; CUDA path for the 3080 Ti

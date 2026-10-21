@@ -104,6 +104,16 @@ pub fn build(b: *std.Build) void {
 		.optimize = optimize,
 		.imports = &.{.{ .name = "image", .module = image_mod }},
 	});
+	const policy_mod = b.createModule(.{
+		.root_source_file = b.path("src/synth/policy.zig"),
+		.target = target,
+		.optimize = optimize,
+		.imports = &.{
+			.{ .name = "image", .module = image_mod },
+			.{ .name = "degrade", .module = degrade_mod },
+		},
+	});
+	const policy_tests = b.addTest(.{ .root_module = policy_mod });
 	const synth_sample = b.addExecutable(.{
 		.name = "ocrz-synth-sample",
 		.root_module = b.createModule(.{
@@ -112,7 +122,7 @@ pub fn build(b: *std.Build) void {
 			.optimize = optimize,
 			.imports = &.{
 				.{ .name = "render", .module = synth_mod },
-				.{ .name = "degrade", .module = degrade_mod },
+				.{ .name = "policy", .module = policy_mod },
 				.{ .name = "image", .module = image_mod },
 			},
 		}),
@@ -131,4 +141,5 @@ pub fn build(b: *std.Build) void {
 	test_step.dependOn(&b.addRunArtifact(tests).step);
 	test_step.dependOn(&b.addRunArtifact(synth_tests).step);
 	test_step.dependOn(&b.addRunArtifact(degrade_tests).step);
+	test_step.dependOn(&b.addRunArtifact(policy_tests).step);
 }
