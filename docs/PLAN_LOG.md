@@ -15,3 +15,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [PLAN] Inference: readLine in core, C ABI model load/read_line, `ocrz read-line` (2026-10-20 23:30 EDT)
 - [x] [PLAN] Tesseract harness on held-out synthetic lines; step 500: ocrz 23.9% CER vs Tesseract best 19.7% (2026-10-20 23:45 EDT)
 - [x] [PLAN] Private scan inventory: 342 OCR-layered scans of 2,501 PDFs, in corpus/private/ (2026-10-20 23:05 EDT)
+- [x] [PLAN] WASM exports model load, read_line, read_page; differential test vs native (2026-10-21 00:10 EDT)
