@@ -142,7 +142,7 @@ pub fn build(b: *std.Build) void {
 	const lm_tool_mod = b.createModule(.{ .root_source_file = b.path("tools/lm.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "ocrz", .module = core_mod }} });
 	const wordfix_mod = synth.module("tools/wordfix.zig", &.{.{ .name = "lm", .module = lm_tool_mod }});
 	const lattice_mod = synth.module("tools/lattice.zig", &.{.{ .name = "lm", .module = lm_tool_mod }});
-	const lm_file_mod = synth.module("tools/lm_file_test.zig", &.{.{ .name = "lm", .module = lm_tool_mod }});
+	const lm_file_mod = synth.module("tools/lm_file_test.zig", &.{ .{ .name = "lm", .module = lm_tool_mod }, .{ .name = "lattice", .module = lattice_mod } });
 	const paired_mod = b.createModule(.{ .root_source_file = b.path("tools/paired.zig"), .target = target, .optimize = optimize });
 	const lm_eval = b.addExecutable(.{
 		.name = "ocrz-lm-eval",

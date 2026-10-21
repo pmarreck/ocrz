@@ -82,11 +82,45 @@ pub fn lineLogits(allocator: Allocator, architecture: []const model.Layer, param
 /// network, best-path CTC decode, and return UTF-8 text (caller owns).
 /// Lines too narrow to yield a CTC frame read as empty.
 pub fn readLine(allocator: Allocator, architecture: []const model.Layer, params: []const f32, line: Gray) ReadError![]u8 {
+	return readLineWith(allocator, architecture, params, line, null);
+}
+
+/// readLine, decoded by the word layer when one is given (decodeLogits).
+pub fn readLineWith(allocator: Allocator, architecture: []const model.Layer, params: []const f32, line: Gray, word_layer: ?WordLayer) ReadError![]u8 {
 	const lg = try lineLogits(allocator, architecture, params, line);
 	defer allocator.free(lg.scores);
-	const decoded = try ctc.greedyDecode(allocator, f32, lg.scores, lg.frames, lg.classes);
-	defer allocator.free(decoded);
-	return charset.decode(allocator, decoded) catch |err| switch (err) {
+	return decodeLogits(allocator, lg, word_layer);
+}
+
+const lm_file = @import("lm_file.zig");
+const beam = @import("beam.zig");
+const lattice = @import("lattice.zig");
+
+/// The word layer: a character n-gram LM and lexicon (a loaded LM file, which
+/// views bytes that must outlive it) and the decoder settings. Defaults are
+/// the best settings measured on BnL validation
+/// (docs/plan_context/real-scan-accuracy.md).
+pub const WordLayer = struct {
+	lm: *const lm_file.Model,
+	beam: beam.BeamOptions = .{ .width = 16, .lm_weight = 0.22, .insertion_bonus = 0.25, .word_bonus = 0.2, .unknown_penalty = 0.1, .min_word_length = 3 },
+	/// Lattice pruning: classes within this many nats of each frame's best.
+	lattice_beam: f32 = 5,
+};
+
+/// Turn a line's logits into UTF-8 text (caller owns). Without a word layer:
+/// best-path CTC. With one: the layered handoff, a pruned lattice
+/// (lattice.build, merged single-class runs, scores rounded to the handoff
+/// encoding's 1/16-nat steps) decoded by prefix beam search with the LM and
+/// word scores (beam.latticeSearch), as measured.
+pub fn decodeLogits(allocator: Allocator, lg: Logits, word_layer: ?WordLayer) ReadError![]u8 {
+	const labels = if (word_layer) |layer| blk: {
+		const built = try lattice.build(allocator, lg.scores, lg.frames, lg.classes, layer.lattice_beam, true);
+		defer built.deinit(allocator);
+		built.quantize();
+		break :blk try beam.latticeSearch(allocator, built.slots(), lg.classes, @as(?*const lm_file.Model, layer.lm), @as(?*const lm_file.Model, layer.lm), layer.beam);
+	} else try ctc.greedyDecode(allocator, f32, lg.scores, lg.frames, lg.classes);
+	defer allocator.free(labels);
+	return charset.decode(allocator, labels) catch |err| switch (err) {
 		error.OutOfMemory => return error.OutOfMemory,
 		error.Unsupported => return error.InvalidModel,
 	};
@@ -160,6 +194,8 @@ pub const PageOptions = struct {
 	/// ornaments that layout analysis mistook for text read as confident-looking
 	/// junk otherwise. Real BnL newspaper lines: 1st percentile 0.78.
 	min_confidence: f64 = 0.6,
+	/// Decode each line with this word layer (decodeLogits); null reads best path.
+	word_layer: ?WordLayer = null,
 };
 
 /// Read a whole page: level its skew (deskew.zig), find its text lines in
@@ -189,8 +225,8 @@ const PageLines = struct {
 };
 
 /// Finds and reads the lines of one (leveled) page image, in reading order,
-/// keeping those read at least as confidently as `min_confidence`.
-fn readLines(allocator: Allocator, architecture: []const model.Layer, params: []const f32, level: Gray, min_confidence: f64, into: *PageLines) ReadError!void {
+/// keeping those read at least as confidently as `options.min_confidence`.
+fn readLines(allocator: Allocator, architecture: []const model.Layer, params: []const f32, level: Gray, options: PageOptions, into: *PageLines) ReadError!void {
 	const boxes = try layout.findLines(allocator, level);
 	defer allocator.free(boxes);
 	for (boxes) |box| {
@@ -202,13 +238,8 @@ fn readLines(allocator: Allocator, architecture: []const model.Layer, params: []
 		const lg = try lineLogits(allocator, architecture, params, line);
 		defer allocator.free(lg.scores);
 		const confidence = lineConfidence(lg);
-		if (confidence < min_confidence) continue;
-		const decoded = try ctc.greedyDecode(allocator, f32, lg.scores, lg.frames, lg.classes);
-		defer allocator.free(decoded);
-		const text = charset.decode(allocator, decoded) catch |err| switch (err) {
-			error.OutOfMemory => return error.OutOfMemory,
-			error.Unsupported => return error.InvalidModel,
-		};
+		if (confidence < options.min_confidence) continue;
+		const text = try decodeLogits(allocator, lg, options.word_layer);
 		errdefer allocator.free(text);
 		try into.boxes.append(allocator, box);
 		try into.confidence.append(allocator, confidence);
@@ -241,13 +272,13 @@ pub fn readPageWith(allocator: Allocator, architecture: []const model.Layer, par
 	defer level.deinit(allocator);
 	var lines: PageLines = .{};
 	defer lines.deinit(allocator);
-	try readLines(allocator, architecture, params, level, options.min_confidence, &lines);
+	try readLines(allocator, architecture, params, level, options, &lines);
 	const split = lines.boxes.items.len;
 	if (image_mod.darkShare(level, dark_level) >= dark_share_for_negative) {
 		// The negative of the leveled page, so both passes share coordinates.
 		const negative = try image_mod.invert(allocator, level);
 		defer negative.deinit(allocator);
-		try readLines(allocator, architecture, params, negative, options.min_confidence, &lines);
+		try readLines(allocator, architecture, params, negative, options, &lines);
 	}
 	const keep = try allocator.alloc(bool, lines.boxes.items.len);
 	defer allocator.free(keep);
@@ -509,6 +540,115 @@ test "line confidence is the mean best-class probability over non-blank frames" 
 	try testing.expectApproxEqAbs(std.math.e / (1 + 3 * std.math.e), lineConfidence(one), 1e-6);
 	var all_blank = [_]f32{ 5, 0, 0, 0 };
 	try testing.expectEqual(@as(f64, 0), lineConfidence(.{ .scores = &all_blank, .frames = 1, .classes = classes }));
+}
+
+/// A compact LM file over the charset trained on `text` (letters a-z, A-Z
+/// folded), for word-layer tests.
+fn testLmFile(allocator: Allocator, text: []const u8, order: usize) ![]u8 {
+	const classes = charset.class_count;
+	var counts = lm_file.Counts.init(order, classes);
+	defer counts.deinit(allocator);
+	const sequence = try charset.encode(allocator, text);
+	defer allocator.free(sequence);
+	try counts.train(allocator, sequence);
+	const letter = try allocator.alloc(bool, classes);
+	defer allocator.free(letter);
+	const fold = try allocator.alloc(u32, classes);
+	defer allocator.free(fold);
+	for (letter, fold, 0..) |*l, *f, c| {
+		const cp = charset.symbolOf(@intCast(c)) orelse 0;
+		l.* = cp < 128 and std.ascii.isAlphabetic(@intCast(cp));
+		f.* = if (l.*) charset.classOf(std.ascii.toLower(@intCast(cp))).? else @intCast(c);
+	}
+	var words: std.AutoArrayHashMapUnmanaged(u64, void) = .empty;
+	defer words.deinit(allocator);
+	var it = std.mem.tokenizeScalar(u8, text, ' ');
+	while (it.next()) |w| {
+		const word = try charset.encode(allocator, w);
+		defer allocator.free(word);
+		try words.put(allocator, lm_file.wordHash(fold, word), {});
+	}
+	return lm_file.build(allocator, &counts, words.keys(), letter, fold, .{});
+}
+
+/// Logits for a line "t?e" where the middle frame is "h" (0.45) or "b" (0.55),
+/// with blank frames between letters.
+fn ambiguousLogits(allocator: Allocator) !Logits {
+	const classes = charset.class_count;
+	const frames = 5;
+	const scores = try allocator.alloc(f32, frames * classes);
+	@memset(scores, @log(@as(f32, 1e-4)));
+	const set = struct {
+		fn at(s: []f32, t: usize, class: u32, p: f32) void {
+			s[t * charset.class_count + class] = @log(p);
+		}
+	}.at;
+	const cls = struct {
+		fn of(ch: u8) u32 {
+			return charset.classOf(ch).?;
+		}
+	}.of;
+	set(scores, 0, cls('t'), 0.98);
+	set(scores, 1, 0, 0.98);
+	set(scores, 2, cls('h'), 0.45);
+	set(scores, 2, cls('b'), 0.53);
+	set(scores, 3, 0, 0.98);
+	set(scores, 4, cls('e'), 0.98);
+	return .{ .scores = scores, .frames = frames, .classes = classes };
+}
+
+test "without a word layer, decoding is best path; with one, the LM resolves a visual tie" {
+	const lg = try ambiguousLogits(testing.allocator);
+	defer testing.allocator.free(lg.scores);
+	const plain = try decodeLogits(testing.allocator, lg, null);
+	defer testing.allocator.free(plain);
+	try testing.expectEqualStrings("tbe", plain);
+	const bytes = try testLmFile(testing.allocator, "the then the other the they the", 3);
+	defer testing.allocator.free(bytes);
+	const lm_model = try lm_file.Model.load(bytes);
+	const guided = try decodeLogits(testing.allocator, lg, .{ .lm = &lm_model });
+	defer testing.allocator.free(guided);
+	try testing.expectEqualStrings("the", guided);
+}
+
+test "the word layer's defaults are the measured best decoder settings" {
+	const d: WordLayer = .{ .lm = undefined };
+	try testing.expectEqual(@as(usize, 16), d.beam.width);
+	try testing.expectEqual(@as(f32, 0.22), d.beam.lm_weight);
+	try testing.expectEqual(@as(f32, 0.25), d.beam.insertion_bonus);
+	try testing.expectEqual(@as(f32, 0.2), d.beam.word_bonus);
+	try testing.expectEqual(@as(f32, 0.1), d.beam.unknown_penalty);
+	try testing.expectEqual(@as(usize, 3), d.beam.min_word_length);
+	try testing.expectEqual(@as(f32, 5), d.lattice_beam);
+}
+
+test "reading a line or a page with a word layer returns valid UTF-8, and nothing for no frames" {
+	const params = try testParams(testing.allocator);
+	defer testing.allocator.free(params);
+	const bytes = try testLmFile(testing.allocator, "the quick brown fox jumps over the lazy dog", 4);
+	defer testing.allocator.free(bytes);
+	const lm_model = try lm_file.Model.load(bytes);
+	const layer: WordLayer = .{ .lm = &lm_model };
+	const img = try stripes(testing.allocator, 300, 32);
+	defer img.deinit(testing.allocator);
+	const text = try readLineWith(testing.allocator, &default_architecture, params, img, layer);
+	defer testing.allocator.free(text);
+	try testing.expect(std.unicode.utf8ValidateSlice(text));
+	const tiny = try stripes(testing.allocator, 1, 1);
+	defer tiny.deinit(testing.allocator);
+	const none = try readLineWith(testing.allocator, &default_architecture, params, tiny, layer);
+	defer testing.allocator.free(none);
+	try testing.expectEqualStrings("", none);
+	const page = try Gray.init(testing.allocator, 500, 200);
+	defer page.deinit(testing.allocator);
+	@memset(page.pixels, 235);
+	for ([_]u32{ 20, 70, 120 }) |top| for (top..top + 28) |y| for (30..430) |x| {
+		if (x % 7 < 2) page.pixels[y * page.width + x] = 25;
+	};
+	const read = try readPageWith(testing.allocator, &default_architecture, params, page, .{ .min_confidence = 0, .word_layer = layer });
+	defer testing.allocator.free(read);
+	try testing.expectEqual(@as(usize, 2), std.mem.count(u8, read, "\n"));
+	try testing.expect(std.unicode.utf8ValidateSlice(read));
 }
 
 test "page reading drops lines the recognizer is unsure of, unless asked not to" {

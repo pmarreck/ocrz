@@ -218,6 +218,77 @@ test "beam search over a loaded exact file decodes exactly like the in-memory mo
 	}
 }
 
+test "the reader's word layer decodes exactly like ocrz-lm-eval's lattice pipeline" {
+	// ocrz-lm-eval: lattice.build (merged) -> encode -> decode -> beam search
+	// with the loaded file as LM and lexicon. The core reader must pick the
+	// same reading from the same logits and settings.
+	const ocrz = @import("ocrz");
+	const lattice = @import("lattice");
+	const classes = ocrz.charset.class_count;
+	const text = "the quick brown fox jumps over the lazy dog and then the other dog barks at the fox";
+	var counts = Counts.init(5, classes);
+	defer counts.deinit(testing.allocator);
+	const sequence = try ocrz.charset.encode(testing.allocator, text);
+	defer testing.allocator.free(sequence);
+	try counts.train(testing.allocator, sequence);
+	const letter = try testing.allocator.alloc(bool, classes);
+	defer testing.allocator.free(letter);
+	const fold = try testing.allocator.alloc(u32, classes);
+	defer testing.allocator.free(fold);
+	for (letter, fold, 0..) |*l, *f, c| {
+		const cp = ocrz.charset.symbolOf(@intCast(c)) orelse 0;
+		l.* = cp >= 'a' and cp <= 'z';
+		f.* = @intCast(c);
+	}
+	var words: std.ArrayList(u64) = .empty;
+	defer words.deinit(testing.allocator);
+	var it = std.mem.tokenizeScalar(u8, text, ' ');
+	while (it.next()) |w| {
+		const word = try ocrz.charset.encode(testing.allocator, w);
+		defer testing.allocator.free(word);
+		try words.append(testing.allocator, lm_file.wordHash(fold, word));
+	}
+	const bytes = try build(testing.allocator, &counts, words.items, letter, fold, .{ .value_bits = 4 });
+	defer testing.allocator.free(bytes);
+	const model = try Model.load(bytes);
+	const layer: ocrz.recognize.WordLayer = .{ .lm = &model };
+
+	var prng = std.Random.DefaultPrng.init(17);
+	const r = prng.random();
+	const frames = 48;
+	const scores = try testing.allocator.alloc(f32, frames * classes);
+	defer testing.allocator.free(scores);
+	var differs_from_best_path: usize = 0;
+	for (0..60) |_| {
+		// Each frame: blank or a few lowercase letters and the space near the top.
+		for (0..frames) |t| {
+			const row = scores[t * classes ..][0..classes];
+			for (row) |*v| v.* = r.floatNorm(f32) - 8;
+			row[0] = r.float(f32) * 6;
+			for (0..3) |_| row[ocrz.charset.classOf(" etaoinshr"[r.uintLessThan(usize, 10)]).?] = r.float(f32) * 6;
+		}
+		const lg: ocrz.recognize.Logits = .{ .scores = scores, .frames = frames, .classes = classes };
+		const built = try lattice.build(testing.allocator, scores, frames, classes, layer.lattice_beam, true);
+		defer built.deinit(testing.allocator);
+		const encoded = try lattice.encode(testing.allocator, built.slots());
+		defer testing.allocator.free(encoded);
+		const received = try lattice.decode(testing.allocator, encoded);
+		defer received.deinit(testing.allocator);
+		const labels = try lm.beamSearchLatticeWith(testing.allocator, received.slots(), classes, @as(?*const Model, &model), @as(?*const Model, &model), layer.beam);
+		defer testing.allocator.free(labels);
+		const want = try ocrz.charset.decode(testing.allocator, labels);
+		defer testing.allocator.free(want);
+		const got = try ocrz.recognize.decodeLogits(testing.allocator, lg, layer);
+		defer testing.allocator.free(got);
+		try testing.expectEqualStrings(want, got);
+		const plain = try ocrz.recognize.decodeLogits(testing.allocator, lg, null);
+		defer testing.allocator.free(plain);
+		if (!std.mem.eql(u8, plain, got)) differs_from_best_path += 1;
+	}
+	// The word layer is not a no-op on these lines.
+	try testing.expect(differs_from_best_path > 10);
+}
+
 
 /// Distinct event shares (count - D) / total among level k's events.
 fn distinctShares(allocator: Allocator, counts: *const Counts, k: usize) !usize {
