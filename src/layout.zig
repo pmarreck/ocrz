@@ -188,7 +188,33 @@ const Analyzer = struct {
 			try self.cut(.{ .x0 = r.x0, .y0 = g.end, .x1 = r.x1, .y1 = r.y1 });
 			return;
 		}
+		if (self.headingSplit(r, column_gap)) |g| {
+			try self.cut(.{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = g.start });
+			try self.cut(.{ .x0 = r.x0, .y0 = g.end, .x1 = r.x1, .y1 = r.y1 });
+			return;
+		}
 		try self.emitLines(r);
+	}
+
+	/// A wide heading set close above (or below) columns hides their gutter
+	/// from the whole-region test, and no row gap is block-sized. Returns the
+	/// first interior row gap, top to bottom, that leaves a column-width
+	/// gutter on either side, so the columns can still be cut apart.
+	fn headingSplit(self: *const Analyzer, r: Region, column_gap: u32) ?Gap {
+		var y = r.y0;
+		while (y < r.y1 and self.rowCount(r, y) < minCount(r.x1 - r.x0)) y += 1;
+		while (y < r.y1) {
+			while (y < r.y1 and self.rowCount(r, y) >= minCount(r.x1 - r.x0)) y += 1;
+			const start = y;
+			while (y < r.y1 and self.rowCount(r, y) < minCount(r.x1 - r.x0)) y += 1;
+			if (y == r.y1) return null;
+			const sides = [_]Region{ .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = start }, .{ .x0 = r.x0, .y0 = y, .x1 = r.x1, .y1 = r.y1 } };
+			for (sides) |side| {
+				const t = self.trim(side) orelse continue;
+				if (self.widestGap(t, true)) |g| if (g.end - g.start >= column_gap) return .{ .start = start, .end = y };
+			}
+		}
+		return null;
 	}
 
 	/// Pictures are not text: a halftone or photo makes one band as tall as the
@@ -394,4 +420,39 @@ test "a solid bar one line tall (redaction, thick rule) is not a text line" {
 	const lines = try findLines(testing.allocator, page);
 	defer testing.allocator.free(lines);
 	try testing.expectEqual(@as(usize, 2), lines.len);
+}
+
+test "a heading spanning two columns is read before them, then column by column" {
+	const page = try blankPage(testing.allocator, 700, 260);
+	defer page.deinit(testing.allocator);
+	const heading: Box = .{ .x = 60, .y = 20, .width = 560, .height = 40 };
+	const left = [_]Box{ .{ .x = 20, .y = 100, .width = 280, .height = 20 }, .{ .x = 20, .y = 132, .width = 280, .height = 20 }, .{ .x = 20, .y = 164, .width = 250, .height = 20 } };
+	const right = [_]Box{ .{ .x = 380, .y = 100, .width = 290, .height = 20 }, .{ .x = 380, .y = 132, .width = 270, .height = 20 } };
+	drawLine(page, heading);
+	for (left) |b| drawLine(page, b);
+	for (right) |b| drawLine(page, b);
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 6), lines.len);
+	try expectNear(heading, lines[0], 6);
+	for (left, lines[1..4]) |t, l| try expectNear(t, l, 6);
+	for (right, lines[4..6]) |t, l| try expectNear(t, l, 6);
+}
+
+test "a heading close above two columns still lets the columns separate" {
+	const page = try blankPage(testing.allocator, 700, 220);
+	defer page.deinit(testing.allocator);
+	// Only 16 px (under one body line) between the heading and the columns.
+	const heading: Box = .{ .x = 60, .y = 20, .width = 560, .height = 30 };
+	const left = [_]Box{ .{ .x = 20, .y = 66, .width = 280, .height = 20 }, .{ .x = 20, .y = 98, .width = 280, .height = 20 }, .{ .x = 20, .y = 130, .width = 250, .height = 20 } };
+	const right = [_]Box{ .{ .x = 380, .y = 66, .width = 290, .height = 20 }, .{ .x = 380, .y = 98, .width = 270, .height = 20 }, .{ .x = 380, .y = 130, .width = 200, .height = 20 } };
+	drawLine(page, heading);
+	for (left) |b| drawLine(page, b);
+	for (right) |b| drawLine(page, b);
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 7), lines.len);
+	try expectNear(heading, lines[0], 6);
+	for (left, lines[1..4]) |t, l| try expectNear(t, l, 6);
+	for (right, lines[4..7]) |t, l| try expectNear(t, l, 6);
 }
