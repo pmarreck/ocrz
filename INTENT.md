@@ -76,9 +76,11 @@ capable of."
   their normal speed.
 - License: all rights reserved, repository private (BDFN, 2026-10-21): the
   aim is to exceed existing engines and evaluate the model's value before
-  deciding what to publish. Earlier commits were public under MIT. CC BY-SA
-  text and public-domain text (Project Gutenberg and similar) are acceptable
-  training material.
+  deciding what to publish. Earlier commits were public under MIT.
+- Every training source is logged in docs/training_sources.md (license,
+  duties, which models used it) before it is used. Public-domain, CC0, CC-BY
+  and OFL/Apache fonts are acceptable; share-alike (CC BY-SA), non-commercial
+  or no-training terms need BDFN's approval first.
 - Augmentation must model real-world paper damage: coffee stains, water
   damage and smearing, text that is not perfectly level or vertical,
   browning and yellowing of old books and newspapers.

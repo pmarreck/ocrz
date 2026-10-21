@@ -12,6 +12,7 @@ annotate=[
 	docs/corpus_sources.md = License survey: fonts, text corpora, eval sets, benchmarks
 	docs/gpu.md = GPU feasibility notes: Zig -> LLVM IR (alias fix) -> llc PTX -> CUDA driver API
 	docs/plan_context/real-scan-accuracy.md = Real-scan eval sets, scoring correction, and accuracy by decoding method
+	docs/training_sources.md = Ledger of every training source: license, duties, and which models used it
 	flake.nix = Nix flake: package, ReleaseSafe test check, dev shell with tesseract
 	fuzz = Bounded fuzz campaign entry point (zig --fuzz)
 	include/ocrz.h = Public C header for the FFI (pointer+length buffers)
