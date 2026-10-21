@@ -241,3 +241,19 @@ reproduced baseline, framing with the border median (863c1d1) cost 425 valid
 words (38,672): layout crops are trimmed to the ink, so strokes fill their
 border. The mirrored-percentile paper level that replaces it reproduces the
 baseline exactly (39,097) while still giving inverted lines a dark frame.
+
+## Multilingual character language model (2026-10-21)
+
+Same decoder (CTC beam width 16, bonus 0.25), run4-final with prior 1.0, BnL
+validation, 7-gram models pruned below count 2:
+
+| Text | n-grams | weight 0.22 | 0.30 | 0.40 | peak RSS of ocrz-lm-eval |
+|---|---|---|---|---|---|
+| 45 mostly English books | 3.63 M | 3.94% | 3.96% | 4.11% | 0.77 GB |
+| + 72 German, French, Dutch, Spanish, Italian, Portuguese books | 8.48 M | 3.75% | 3.76% | 3.78% | 1.27 GB |
+
+Best path without a language model: 5.24%. The multilingual model is 0.19
+points better on these German and French lines and less sensitive to the
+weight. The RSS figures are the evaluation tool's in-memory counting tables
+(GNU time), not the size of a compact model file, which is still to be
+designed.
