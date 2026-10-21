@@ -4,6 +4,9 @@
 //!                     [--threads N] [--weights a,b,...] [--bonuses a,b,...] [--min-count N]
 //!                     [--word-bonuses a,b,...] [--unknown-penalties a,b,...]
 //!                     [--min-word-lengths a,b,...]   (per letter; lexicon from the same books)
+//!                     [--wordfix true] [--fix-confidences a,b] [--fix-edits a,b]
+//!                     [--fix-bonuses a,b] [--fix-margins a,b] [--fix-lm a,b]
+//!                     (whole-word layer, tools/wordfix.zig, over the best path)
 //! The n-gram model is trained on the corpus's training books with
 //! typographic quotes applied. Logits are computed once per line; each
 //! weight/bonus pair is then decoded and scored (CER over the whole set).
@@ -12,6 +15,7 @@ const ocrz = @import("ocrz");
 const text = @import("text");
 const corpus_split = @import("corpus_split");
 const lm = @import("lm");
+const wordfix = @import("wordfix");
 
 const Line = struct { logits: ocrz.recognize.Logits, truth: []const u8 };
 
@@ -28,8 +32,8 @@ fn parseList(arena: std.mem.Allocator, value: []const u8) ![]f32 {
 }
 
 /// Trains on runs of known characters; an unknown character restarts context.
-/// The runs' words also go into `lexicon`.
-fn trainBook(gpa: std.mem.Allocator, model: *lm.NGram, lexicon: *lm.Lexicon, book: []const u8) !void {
+/// The runs' words also go into `lexicon` (and `words`, if given).
+fn trainBook(gpa: std.mem.Allocator, model: *lm.NGram, lexicon: *lm.Lexicon, words: ?*wordfix.WordList, book: []const u8) !void {
 	var run: std.ArrayList(u32) = .empty;
 	defer run.deinit(gpa);
 	var it = (std.unicode.Utf8View.init(book) catch return).iterator();
@@ -39,11 +43,13 @@ fn trainBook(gpa: std.mem.Allocator, model: *lm.NGram, lexicon: *lm.Lexicon, boo
 		} else {
 			try model.train(gpa, run.items);
 			try lexicon.addText(gpa, run.items);
+			if (words) |w| try w.addText(gpa, run.items);
 			run.clearRetainingCapacity();
 		}
 	}
 	try model.train(gpa, run.items);
 	try lexicon.addText(gpa, run.items);
+	if (words) |w| try w.addText(gpa, run.items);
 }
 
 /// Letters of the alphabet's scripts: Latin (with Latin-1, Extended-A/B and
@@ -95,6 +101,9 @@ const Job = struct {
 	model: *const lm.NGram,
 	lexicon: *const lm.Lexicon,
 	options: lm.BeamOptions,
+	/// When set, decode with the whole-word layer instead.
+	fix: ?wordfix.FixOptions = null,
+	words: ?*const wordfix.WordList = null,
 	use_lm: bool,
 	next: *std.atomic.Value(usize),
 	edits: u64 = 0,
@@ -108,7 +117,21 @@ const Job = struct {
 			const i = self.next.fetchAdd(1, .monotonic);
 			if (i >= self.lines.len) break;
 			const line = self.lines[i];
-			const labels = if (self.use_lm)
+			const labels = if (self.fix) |fix_options| fix: {
+				if (!self.use_lm) break :fix wordfix.fixLine(gpa, line.logits.scores, line.logits.frames, line.logits.classes, self.words.?, self.model, fix_options) catch {
+					self.failed += 1;
+					continue;
+				};
+				const base = lm.beamSearchWords(gpa, line.logits.scores, line.logits.frames, line.logits.classes, self.model, self.lexicon, self.options) catch {
+					self.failed += 1;
+					continue;
+				};
+				defer gpa.free(base);
+				break :fix wordfix.fixReading(gpa, line.logits.scores, line.logits.frames, line.logits.classes, base, self.words.?, self.model, fix_options) catch {
+					self.failed += 1;
+					continue;
+				};
+			} else if (self.use_lm)
 				lm.beamSearchWords(gpa, line.logits.scores, line.logits.frames, line.logits.classes, self.model, self.lexicon, self.options) catch {
 				self.failed += 1;
 				continue;
@@ -153,11 +176,18 @@ pub fn main(init: std.process.Init) !void {
 	var word_bonuses: []const f32 = &.{0};
 	var unknown_penalties: []const f32 = &.{0};
 	var min_lengths: []const f32 = &.{1};
+	var use_fix = false;
+	var fix_over_beam = false;
+	var fix_confidences: []const f32 = &.{0.9};
+	var fix_edits: []const f32 = &.{2};
+	var fix_bonuses: []const f32 = &.{1};
+	var fix_margins: []const f32 = &.{0.5};
+	var fix_lm: []const f32 = &.{0};
 	var i: usize = 1;
 	while (i + 1 < args.len) : (i += 2) {
 		const flag = args[i];
 		const v = args[i + 1];
-		if (std.mem.eql(u8, flag, "--corpus")) corpus_dir = v else if (std.mem.eql(u8, flag, "--model")) model_path = v else if (std.mem.eql(u8, flag, "--eval")) eval_dir = v else if (std.mem.eql(u8, flag, "--order")) order = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--width")) width = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--threads")) threads = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--weights")) weights = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--bonuses")) bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-count")) min_count = try std.fmt.parseInt(u32, v, 10) else if (std.mem.eql(u8, flag, "--word-bonuses")) word_bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--unknown-penalties")) unknown_penalties = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-word-lengths")) min_lengths = try parseList(arena, v) else usage();
+		if (std.mem.eql(u8, flag, "--corpus")) corpus_dir = v else if (std.mem.eql(u8, flag, "--model")) model_path = v else if (std.mem.eql(u8, flag, "--eval")) eval_dir = v else if (std.mem.eql(u8, flag, "--order")) order = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--width")) width = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--threads")) threads = try std.fmt.parseInt(usize, v, 10) else if (std.mem.eql(u8, flag, "--weights")) weights = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--bonuses")) bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-count")) min_count = try std.fmt.parseInt(u32, v, 10) else if (std.mem.eql(u8, flag, "--word-bonuses")) word_bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--unknown-penalties")) unknown_penalties = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--min-word-lengths")) min_lengths = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--wordfix")) use_fix = std.mem.eql(u8, v, "true") else if (std.mem.eql(u8, flag, "--fix-over-beam")) fix_over_beam = std.mem.eql(u8, v, "true") else if (std.mem.eql(u8, flag, "--fix-confidences")) fix_confidences = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-edits")) fix_edits = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-bonuses")) fix_bonuses = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-margins")) fix_margins = try parseList(arena, v) else if (std.mem.eql(u8, flag, "--fix-lm")) fix_lm = try parseList(arena, v) else usage();
 	}
 	if (i != args.len or corpus_dir == null or model_path == null or eval_dir == null) usage();
 
@@ -165,11 +195,12 @@ pub fn main(init: std.process.Init) !void {
 	var ngram = lm.NGram.init(order, classes);
 	const tables = try letterTables(arena);
 	var lexicon = lm.Lexicon.init(tables.letter, tables.fold);
+	var word_list = wordfix.WordList.init(tables.letter, tables.fold);
 	const corpus = try corpus_split.loadCorpus(arena, io, corpus_dir.?);
 	for (corpus.train.items) |book| {
 		const curly = try text.smartQuotes(gpa, book);
 		defer gpa.free(curly);
-		try trainBook(gpa, &ngram, &lexicon, curly);
+		try trainBook(gpa, &ngram, &lexicon, if (use_fix) &word_list else null, curly);
 	}
 	std.debug.print("lexicon: {d} words\n", .{lexicon.words.count()});
 	const trained = ngram.entries();
@@ -196,19 +227,24 @@ pub fn main(init: std.process.Init) !void {
 	}
 
 	// Best path first (null), then every combination of the decoding knobs.
-	var configs: std.ArrayList(?lm.BeamOptions) = .empty;
-	try configs.append(arena, null);
+	const Config = struct { beam: ?lm.BeamOptions = null, fix: ?wordfix.FixOptions = null };
+	var configs: std.ArrayList(Config) = .empty;
+	try configs.append(arena, .{});
 	for (weights) |w| for (bonuses) |b| for (word_bonuses) |wb| for (unknown_penalties) |up| for (min_lengths) |ml| {
-		try configs.append(arena, .{ .width = width, .lm_weight = w, .insertion_bonus = b, .word_bonus = wb, .unknown_penalty = up, .min_word_length = @intFromFloat(ml) });
+		try configs.append(arena, .{ .beam = .{ .width = width, .lm_weight = w, .insertion_bonus = b, .word_bonus = wb, .unknown_penalty = up, .min_word_length = @intFromFloat(ml) } });
 	};
+	if (use_fix) for (fix_confidences) |fc| for (fix_edits) |fe| for (fix_bonuses) |fb| for (fix_margins) |fm| for (fix_lm) |fl| {
+		try configs.append(arena, .{ .beam = if (fix_over_beam) configs.items[1].beam else null, .fix = .{ .word_confidence = fc, .max_edits = @intFromFloat(fe), .known_bonus = fb, .margin = fm, .lm_weight = fl } });
+	};
+	if (use_fix) std.debug.print("word list: {d} words\n", .{word_list.count()});
 	for (configs.items) |config| {
-		const use_lm = config != null;
-		const options = config orelse lm.BeamOptions{};
+		const use_lm = config.beam != null;
+		const options = config.beam orelse lm.BeamOptions{};
 		var next = std.atomic.Value(usize).init(0);
 		const jobs = try arena.alloc(Job, threads);
 		const handles = try arena.alloc(std.Thread, threads);
 		for (jobs, handles) |*j, *h| {
-			j.* = .{ .lines = lines.items, .model = &ngram, .lexicon = &lexicon, .options = options, .use_lm = use_lm, .next = &next };
+			j.* = .{ .lines = lines.items, .model = &ngram, .lexicon = &lexicon, .options = options, .use_lm = use_lm, .fix = config.fix, .words = &word_list, .next = &next };
 			h.* = try std.Thread.spawn(.{}, Job.run, .{j});
 		}
 		var edits: u64 = 0;
@@ -223,7 +259,7 @@ pub fn main(init: std.process.Init) !void {
 			failed += j.failed;
 		}
 		const cer = 100 * @as(f64, @floatFromInt(edits)) / @as(f64, @floatFromInt(@max(chars, 1)));
-		if (use_lm) std.debug.print("beam w={d} lm={d:.2} bonus={d:.2} word={d:.2} unknown={d:.2} min={d}: CER {d:.2}%\n", .{ width, options.lm_weight, options.insertion_bonus, options.word_bonus, options.unknown_penalty, options.min_word_length, cer }) else std.debug.print("best path: CER {d:.2}% ({d} lines scored, {d} failed, {d} reference characters)\n", .{ cer, scored, failed, chars });
+		if (config.fix) |fo| std.debug.print("wordfix{s} conf={d:.2} edits={d} bonus={d:.2} margin={d:.2} lm={d:.2}: CER {d:.2}%\n", .{ if (use_lm) " over beam" else "", fo.word_confidence, fo.max_edits, fo.known_bonus, fo.margin, fo.lm_weight, cer }) else if (use_lm) std.debug.print("beam w={d} lm={d:.2} bonus={d:.2} word={d:.2} unknown={d:.2} min={d}: CER {d:.2}%\n", .{ width, options.lm_weight, options.insertion_bonus, options.word_bonus, options.unknown_penalty, options.min_word_length, cer }) else std.debug.print("best path: CER {d:.2}% ({d} lines scored, {d} failed, {d} reference characters)\n", .{ cer, scored, failed, chars });
 	}
 }
 

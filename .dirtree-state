@@ -68,4 +68,5 @@ annotate=[
 	tools/synth_sample.zig = Dev tool: render one degraded synthetic line to PGM
 	tools/text_corpus.manifest = Pinned Gutenberg ids + hashes for training text
 	tools/train.zig = Dev tool: data-parallel CTC trainer (threads, Adam, cosine LR, held-out CER eval, atomic checkpoints)
+	tools/wordfix.zig = Experimental whole-word layer: low-confidence words replaced by known words scored by CTC forced alignment, LM and lexicon
 ]
