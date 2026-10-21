@@ -16,7 +16,7 @@
 - [x] Layout: erase rules, bars and picture-sized components before XY-cut (done 2026-10-21 04:15 EDT, db1811b)
 - [x] Layout: line height from vertical strips and component erasure relative to it; engraving page 9 -> 255 words, dense reference sheet 322 -> 1136 (done 2026-10-21 06:52 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Layout: texture-based text/picture segmentation (engraving strokes next to a text column are character-sized)
-- [ ] Adjudication on private scans (tools/adjudicate-scans): ocrz 90.0% vs Tesseract 90.4% valid words over 10 pages, equal word counts; grow to all local scans
+- [ ] Private scans (tools/adjudicate-scans, 145 pages): ocrz 38,621 valid words vs Tesseract 39,421; next look at the remaining worst pages (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Page dewarping (book-spine curvature) as OCR preprocessing; saving corrected images is out of scope
 - [ ] Strip-and-re-OCR comparison on private scans; adjudicate disagreements by lexicon validity, BDFN for the rest
 - [ ] Ground-truth review page for BDFN to judge close calls
