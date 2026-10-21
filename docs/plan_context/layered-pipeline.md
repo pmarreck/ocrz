@@ -43,7 +43,12 @@ example Kaldi's composition of acoustic, lexicon and grammar models.
   everything. "Clear" is measured by the margin between the best and second
   reading, so a decision whose best reading itself scores very low (junk, a
   picture, an unknown script) is not clear. It is kept and flagged, because
-  that is where errors concentrate.
+  that is where errors concentrate. Every decision still keeps a few-byte
+  summary (best reading, runner-up, margin). A dropped trail is recoverable:
+  reading is deterministic, so rerunning the same image with the same model
+  in debug mode regenerates it. Confidently wrong readings are found by
+  scoring against ground truth and by calibration checks (does a 99% margin
+  mean 99% correct?), then traced that way.
 - RTL detection combines two cues (BDFN): the line's alignment within its
   column (right-aligned among left-aligned lines) and its characters (glyph
   recognizer output in a Hebrew or Arabic script). Neither alone suffices:
