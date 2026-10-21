@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# ocrz-paired: paired bootstrap / sign-flip comparison of two per-line files
+# written by `ocrz-lm-eval --lines-out`.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PAIRED="${OCRZ_PAIRED:-$ROOT/zig-out/bin/ocrz-paired}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/paired-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+printf 'line\tref_chars\tedits\nl1\t40\t2\nl2\t40\t0\nl3\t40\t1\n' > "$work/a.tsv"
+printf 'line\tref_chars\tedits\nl3\t40\t3\nl1\t40\t4\nl2\t40\t2\n' > "$work/b.tsv"   # every line +2, other order
+printf 'line\tref_chars\tedits\nl1\t40\t2\nl2\t40\t0\n' > "$work/short.tsv"
+mkdir -p "$work/with space"
+cp "$work/a.tsv" "$work/with space/a copy.tsv"
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+out="$("$PAIRED" --json "$work/a.tsv" "$work/b.tsv" 2> "$work/err")"
+expect "exit status" "$?" "0"
+expect "lines" "$(jq -r .lines <<< "$out")" "3"
+expect "delta is B - A" "$(jq -r .delta <<< "$out")" "0.05"
+expect "constant shift: interval collapses" "$(jq -r '"\(.ci_low) \(.ci_high)"' <<< "$out")" "0.05 0.05"
+expect "resamples and seed reported" "$(jq -r '"\(.resamples) \(.seed)"' <<< "$out")" "10000 1"
+expect "quiet stderr" "$(cat "$work/err")" ""
+same="$("$PAIRED" --json "$work/with space/a copy.tsv" "$work/a.tsv" 2> /dev/null)"
+expect "identical systems: p = 1, paths with spaces" "$(jq -r '"\(.delta) \(.p)"' <<< "$same")" "0 1"
+again="$("$PAIRED" --json --seed 7 "$work/a.tsv" "$work/b.tsv")"
+expect "seeded output present" "$(jq -r .lines <<< "$again")" "3"
+expect "seeded runs repeat" "$("$PAIRED" --json --seed 7 "$work/a.tsv" "$work/b.tsv")" "$again"
+"$PAIRED" "$work/a.tsv" "$work/short.tsv" > /dev/null 2> "$work/err"
+expect "different line sets fail" "$?" "1"
+expect "and say why" "$(grep -c LineSetsDiffer "$work/err")" "1"
+human="$("$PAIRED" "$work/a.tsv" "$work/b.tsv" 2> /dev/null)"
+expect "human output names the interval" "$(grep -c '95% CI' <<< "$human")" "1"
+"$PAIRED" --help > "$work/help" 2>&1
+expect "help" "$(grep -c 'usage: ocrz-paired' "$work/help")" "1"
+[[ $failures -eq 0 ]]
