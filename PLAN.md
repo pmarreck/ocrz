@@ -19,6 +19,10 @@
 - [ ] Layout: texture-based text/picture segmentation (engraving strokes next to a text column are character-sized)
 - [ ] Private scans (tools/adjudicate-scans, 145 pages): ocrz 38,621 valid words vs Tesseract 39,421; next look at the remaining worst pages (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Polarity-blind layout: ink as strong deviation from the local median (either direction); tests on inverted and diagonal-seam pages; then drop the two-pass read (fe4125b)
+- [ ] Whole-word shape layer for low-confidence words: lexicon candidates scored by CTC forced alignment over the word's frames plus an ascender/descender profile match (own weight) plus LM context; measure on BnL validation with cost
+- [ ] Human baseline for muddled text: ~100 badly degraded real lines (BnL plus worst private crops), a review page, BDFN transcribes blind; measure human CER vs ocrz
+- [ ] Paired significance test (per-line bootstrap) in the evaluation tools, reported with every comparison
+- [ ] Apple Vision baseline on a fixed set (on the Mac, once BDFN allows; files on local disk only)
 - [ ] Learned line detector: page composer for synthetic pages, small U-Net line-core map, compared with findLines on held-out synthetic pages and the 145-page valid-word check (context: docs/plan_context/learned-line-detection.md)
 - [ ] Run 6: run 5 (from scratch, seed 31, 16500 steps) plus polarity 0.5 in training lines (half full inversions, half seams); compare on validation as scanned, inverted, half and diagonal
 - [ ] Page dewarping (book-spine curvature) as OCR preprocessing; saving corrected images is out of scope

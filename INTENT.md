@@ -26,6 +26,11 @@ capable of."
   agreed corpora, then wins on speed, binary size and memory.
 - A WebAssembly build as a first-class target, alongside native builds for the
   five fleet platforms.
+- (BDFN, 2026-10-21) Match or exceed humans at reading muddled text (smudged,
+  broken, faded or blurred print) while remaining fast, and keep driving the
+  error rate toward 0%. A machine can know every word that fits a smudge,
+  where a given reader may not. Reliability's utility is nonlinear: near 0%
+  error, every statistically significant reduction is valuable.
 
 ## Scope
 
@@ -52,6 +57,12 @@ capable of."
 - Corpus-level error rates aggregate edit counts, sum(edits) / sum(reference
   length), as computed by `src/metrics.zig`.
 - Close calls in ground truth go to BDFN as the final human judge.
+- Every accuracy change is reported with its cost in time, memory or size
+  ("this adds X points of accuracy at Y% more time"), and small differences
+  with a paired significance test or an independent confirmation set.
+- The human baseline for muddled text is measured, not assumed: BDFN
+  transcribes a fixed set of badly degraded real lines blind, and ocrz is
+  compared with that human error rate.
 - Evaluation pages never appear in training data.
 - Text layers already present in scanned PDFs come from other OCR engines,
   so they are not ground truth. They locate disagreements. A disagreement is
