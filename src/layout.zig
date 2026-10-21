@@ -155,6 +155,99 @@ fn removeRules(allocator: Allocator, ink: []bool, width: u32, height: u32) Alloc
 	}
 }
 
+/// Components this many times taller than the median component (a character),
+/// or this many times wider, are pictures, frames or connected line art.
+const max_component_height_multiple = 5;
+const max_component_width_multiple = 25;
+/// Components shorter than this are specks and do not set the median.
+const min_character_height = 3;
+
+fn findRoot(parent: []u32, label: u32) u32 {
+	var root = label;
+	while (parent[root] != root) root = parent[root];
+	var l = label;
+	while (parent[l] != root) {
+		const next = parent[l];
+		parent[l] = root;
+		l = next;
+	}
+	return root;
+}
+
+/// Erases ink components (8-connected, two-pass union-find labeling) far
+/// larger than a character: picture frames, engravings whose hatching
+/// connects, large solid shapes. Their extent otherwise sets the line-height
+/// estimate and hides the gutters between pictures and text.
+fn removeLargeComponents(allocator: Allocator, ink: []bool, width: u32, height: u32) Allocator.Error!void {
+	const labels = try allocator.alloc(u32, ink.len);
+	defer allocator.free(labels);
+	var parent: std.ArrayList(u32) = .empty;
+	defer parent.deinit(allocator);
+	try parent.append(allocator, 0); // label 0 is background
+	for (0..height) |y| for (0..width) |x| {
+		const i = y * width + x;
+		if (!ink[i]) {
+			labels[i] = 0;
+			continue;
+		}
+		var label: u32 = 0;
+		const neighbors = [_]?usize{
+			if (x > 0) i - 1 else null,
+			if (y > 0 and x > 0) i - width - 1 else null,
+			if (y > 0) i - width else null,
+			if (y > 0 and x + 1 < width) i - width + 1 else null,
+		};
+		for (neighbors) |maybe| {
+			const n = maybe orelse continue;
+			if (labels[n] == 0) continue;
+			const r = findRoot(parent.items, labels[n]);
+			if (label == 0) {
+				label = r;
+			} else if (r != label) {
+				const lo = @min(r, label);
+				parent.items[@max(r, label)] = lo;
+				label = lo;
+			}
+		}
+		if (label == 0) {
+			label = @intCast(parent.items.len);
+			try parent.append(allocator, label);
+		}
+		labels[i] = label;
+	};
+	const count = parent.items.len;
+	const Bounds = struct { x0: u32, y0: u32, x1: u32, y1: u32 };
+	const bounds = try allocator.alloc(Bounds, count);
+	defer allocator.free(bounds);
+	@memset(bounds, .{ .x0 = std.math.maxInt(u32), .y0 = std.math.maxInt(u32), .x1 = 0, .y1 = 0 });
+	for (labels, 0..) |*l, i| {
+		if (l.* == 0) continue;
+		l.* = findRoot(parent.items, l.*);
+		const b = &bounds[l.*];
+		const x: u32 = @intCast(i % width);
+		const y: u32 = @intCast(i / width);
+		b.x0 = @min(b.x0, x);
+		b.y0 = @min(b.y0, y);
+		b.x1 = @max(b.x1, x + 1);
+		b.y1 = @max(b.y1, y + 1);
+	}
+	var heights: std.ArrayList(u32) = .empty;
+	defer heights.deinit(allocator);
+	for (bounds[1..], 1..) |b, l| {
+		if (parent.items[l] != l or b.y1 == 0) continue;
+		const hgt = b.y1 - b.y0;
+		if (hgt >= min_character_height) try heights.append(allocator, hgt);
+	}
+	if (heights.items.len == 0) return;
+	std.mem.sort(u32, heights.items, {}, std.sort.asc(u32));
+	const character = heights.items[heights.items.len / 2];
+	for (ink, labels) |*i, l| {
+		if (l == 0) continue;
+		const b = bounds[l];
+		if (b.y1 - b.y0 > max_component_height_multiple * character or b.x1 - b.x0 > max_component_width_multiple * character) i.* = false;
+	}
+}
+
 /// Minimum gray-level spread for a page to contain any ink at all.
 pub const min_contrast = 48;
 
@@ -330,6 +423,7 @@ pub fn findLines(allocator: Allocator, page: Gray) Allocator.Error![]Box {
 	const ink = try inkMask(allocator, page);
 	defer allocator.free(ink);
 	try removeRules(allocator, ink, page.width, page.height);
+	try removeLargeComponents(allocator, ink, page.width, page.height);
 	var analyzer: Analyzer = .{ .allocator = allocator, .width = page.width, .ink = ink, .line_height = 0 };
 	errdefer analyzer.lines.deinit(allocator);
 	const whole: Region = .{ .x0 = 0, .y0 = 0, .x1 = page.width, .y1 = page.height };
@@ -538,4 +632,25 @@ test "column rules, banner bars and edge bars do not hide the columns" {
 	try testing.expectEqual(@as(usize, 5), lines.len);
 	for (left, lines[0..3]) |t, l| try expectNear(t, l, 6);
 	for (right, lines[3..5]) |t, l| try expectNear(t, l, 6);
+}
+
+test "a framed engraving beside a text column does not swallow the column" {
+	const page = try blankPage(testing.allocator, 800, 500);
+	defer page.deinit(testing.allocator);
+	const text = [_]Box{ .{ .x = 20, .y = 40, .width = 200, .height = 20 }, .{ .x = 20, .y = 72, .width = 210, .height = 20 }, .{ .x = 20, .y = 104, .width = 190, .height = 20 }, .{ .x = 20, .y = 136, .width = 205, .height = 20 } };
+	for (text) |b| drawLine(page, b);
+	// An engraving 30 px to the right: a frame around diagonal hatching whose
+	// strokes connect into one large component.
+	for (30..470) |y| for (260..780) |x| {
+		const frame = y < 33 or y >= 467 or x < 263 or x >= 777;
+		const hatch = (x + y) % 9 < 2 or (x + 2 * y) % 23 < 2;
+		if (frame or hatch) page.pixels[y * page.width + x] = 25;
+	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	// The column comes first and intact; crumbs of hatching cut off where the
+	// frame was erased may remain, but none larger than a character.
+	try testing.expect(lines.len >= text.len);
+	for (text, lines[0..text.len]) |t, l| try expectNear(t, l, 6);
+	for (lines[text.len..]) |l| try testing.expect(l.width <= 20 and l.height <= 20);
 }
