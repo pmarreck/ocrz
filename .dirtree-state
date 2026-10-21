@@ -13,6 +13,7 @@ annotate=[
 	docs/gpu.md = GPU feasibility notes: Zig -> LLVM IR (alias fix) -> llc PTX -> CUDA driver API
 	docs/plan_context/layered-pipeline.md = Design of the layered reading pipeline (lattice, word layer, joiner, dehyphenator, provenance)
 	docs/plan_context/real-scan-accuracy.md = Real-scan eval sets, scoring correction, and accuracy by decoding method
+	docs/plan_context/synthetic-pages.md = Design: synthetic pages with exact ground truth and realistic damage
 	docs/training_sources.md = Ledger of every training source: license, duties, and which models used it
 	flake.nix = Nix flake: package, ReleaseSafe test check, dev shell with tesseract
 	fuzz = Bounded fuzz campaign entry point (zig --fuzz)

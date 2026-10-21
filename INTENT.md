@@ -92,6 +92,18 @@ capable of."
   duties, which models used it) before it is used. Public-domain, CC0, CC-BY
   and OFL/Apache fonts are acceptable; share-alike (CC BY-SA), non-commercial
   or no-training terms need BDFN's approval first.
+- Fonts (BDFN, 2026-10-21): every font available on the development machines
+  may be used for training, including operating-system and commercial fonts,
+  with per-file provenance (source, family, the font's own copyright and
+  license fields, file hash) and a per-model record of which fonts it saw.
+  When a font's terms do not clearly address training, it is used. A font
+  whose license text explicitly forbids training or machine learning is
+  excluded and its exclusion logged. Font files are never committed.
+- Synthetic ground truth (BDFN, 2026-10-21): rendered text with exact labels,
+  degraded the way real documents are, is the main source of exact training
+  truth. Because synthetic gains have failed to carry over to real scans
+  before (training-time framing), every synthetic change is accepted only on
+  real held-out lines and pages, with the paired significance test.
 - Augmentation must model real-world paper damage: coffee stains, water
   damage and smearing, text that is not perfectly level or vertical,
   browning and yellowing of old books and newspapers.
