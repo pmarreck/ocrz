@@ -140,12 +140,23 @@ const Worker = struct {
 	failures: usize = 0,
 	/// GPU mode: render samples into these slots (by index) instead of training.
 	rendered: ?[]?sample.Sample = null,
+	/// GPU mode: the memory of each double-buffered batch this worker rendered,
+	/// reset when that buffer is rendered again. The worker must own it because
+	/// the main thread drops the samples, and a per-thread allocator would keep
+	/// those frees on the main thread's freelist, out of the worker's reach.
+	render_arenas: [2]std.heap.ArenaAllocator = @splat(std.heap.ArenaAllocator.init(std.heap.page_allocator)),
+
+	fn deinit(self: *Worker) void {
+		self.arena.deinit();
+		for (&self.render_arenas) |*a| a.deinit();
+	}
 
 	fn run(self: *Worker) void {
 		@memset(self.grads, 0);
 		self.loss_sum = 0;
 		self.frames = 0;
 		self.failures = 0;
+		if (self.rendered != null) _ = self.render_arenas[self.step % 2].reset(.retain_capacity);
 		// Pull indices dynamically so fast threads absorb the variable cost of
 		// wide lines; each sample is still seeded by its index alone.
 		while (true) {
@@ -164,7 +175,7 @@ const Worker = struct {
 
 	fn render(self: *Worker, index: usize) !sample.Sample {
 		var prng = std.Random.DefaultPrng.init(sampleSeed(self.seed, self.step, index));
-		return sample.make(std.heap.smp_allocator, prng.random(), self.source, self.options);
+		return sample.make(self.render_arenas[self.step % 2].allocator(), prng.random(), self.source, self.options);
 	}
 
 	fn trainOne(self: *Worker, gpa: Allocator, index: usize) !void {
@@ -295,14 +306,12 @@ fn spawnWorkers(workers: []Worker, threads: []std.Thread, next: *std.atomic.Valu
 	}
 }
 
-/// Sends the rendered batch to the GPU and frees it; failed renders count as failures.
+/// Sends the rendered batch to the GPU and empties the slots (the workers own
+/// the memory); failed renders count as failures.
 fn gpuGradients(device: *gpu_device.Device, gpa: Allocator, params: []const f32, slots: []?sample.Sample, total_grad: []f32) !struct { loss: f64, failures: usize } {
 	var lines: std.ArrayList(gpu_device.Line) = .empty;
 	defer lines.deinit(gpa);
-	defer for (slots) |*slot| if (slot.*) |s| {
-		s.deinit(std.heap.smp_allocator);
-		slot.* = null;
-	};
+	defer @memset(slots, null);
 	var failures: usize = 0;
 	for (slots) |slot| {
 		if (slot) |s| try lines.append(gpa, .{ .pixels = s.pixels, .width = s.width, .labels = s.labels }) else failures += 1;
@@ -447,4 +456,34 @@ pub fn main(init: std.process.Init) !void {
 		}
 	}
 	if (device) |d| if (config.gpu_profile) d.printProfile();
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+
+const testing = std.testing;
+
+test "re-rendering a GPU batch reuses the worker's memory for that buffer" {
+	// Rendered samples are freed by the main thread after the GPU step. With a
+	// per-thread allocator that free would land on the main thread's freelist
+	// and the worker would take fresh pages every step (run 4 grew to 43 GB),
+	// so each worker owns the samples of each buffer and resets them on reuse.
+	var fonts = [1]render.Font{try render.Font.init(@embedFile("test_font_serif"))};
+	const source: sample.Source = .{ .fonts = &fonts, .books = &.{"It was the best of times, it was the worst of times, it was the age of wisdom, it was the age of foolishness."} };
+	var next = std.atomic.Value(usize).init(0);
+	var worker: Worker = .{ .params = &.{}, .grads = &.{}, .source = source, .options = .{}, .seed = 7, .step = 0, .next = &next, .count = 6 };
+	defer worker.deinit();
+	var slots: [6]?sample.Sample = @splat(null);
+	var capacity: [3]usize = undefined;
+	for (&capacity) |*c| {
+		next.store(0, .monotonic);
+		worker.rendered = &slots;
+		worker.run();
+		for (slots) |s| try testing.expect(s != null);
+		c.* = worker.render_arenas[0].queryCapacity();
+		@memset(&slots, null);
+	}
+	try testing.expect(capacity[0] > 0);
+	try testing.expectEqual(capacity[0], capacity[1]);
+	try testing.expectEqual(capacity[0], capacity[2]);
+	try testing.expectEqual(@as(usize, 0), worker.render_arenas[1].queryCapacity());
 }
