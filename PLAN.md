@@ -13,12 +13,16 @@
 - [x] Private scan inventory: 342 OCR-layered scans of 2,501 PDFs, in corpus/private/ (2026-10-20 23:05 EDT)
 - [ ] Real-scan eval: BnL antiqua newspaper lines (CC0), 1,015-line fixed subset vs Tesseract eng+deu+fra best
 - [ ] Email BDFN: run1 results, real-scan comparison, Mac data volume nearly full (112 MiB free)
-- [ ] Doubled characters lost (18% of pairs at step 1000): test a 2-pixel CTC frame rate (architecture v2)
-- [ ] Export ocrz_read_line from the WASM module (zero imports) with a Node contract test
+- [x] Architecture v2 (one CTC frame per 2 columns, same parameter shapes) implemented, --architecture 2 (2026-10-21 01:00 EDT)
+- [ ] Train v2 warm-started from v1 and compare doubled-character loss (18% of pairs at v1 step 1000)
+- [x] WASM exports model load, read_line, read_page; differential test vs native (2026-10-21 00:10 EDT)
+- [x] Inference framing with paper-colored margins: BnL 150 lines 66.9% -> 22.9% CER (2026-10-21 00:30 EDT)
+- [x] Training: four-sided tight crops, inference-identical framing, ASCII-weighted symbol soup; run2 at SCHED_IDLE (2026-10-21 01:08 EDT)
 - [x] GPU spike: Zig kernel -> PTX -> CUDA driver API runs correctly on the 3080 Ti; docs/gpu.md (2026-10-21 01:15 EDT)
 - [ ] GPU training: tiled SGEMM kernel vs CPU reference, device-resident activations, conv/pool/ReLU kernels
 - [ ] Speed: GEMM efficiency on small-K convolutions (CPU)
-- [ ] Line segmentation and page layout analysis: columns, lines, reading order
+- [x] Layout v1: Otsu + recursive XY-cut, read_page in core/C ABI/WASM/CLI (2026-10-21 00:45 EDT)
+- [ ] Layout: deskew, Sauvola binarization for uneven paper, speed (prefix sums), headings spanning columns
 - [ ] Non-text region detection (halftones, photos, line art) so imagery is never read as text
 - [ ] Page dewarping (book-spine curvature) as OCR preprocessing; saving corrected images is out of scope
 - [ ] Strip-and-re-OCR comparison on private scans; adjudicate disagreements by lexicon validity, BDFN for the rest
