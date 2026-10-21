@@ -39,7 +39,8 @@ capable of."
 - Architecture: pure Zig core with no I/O, a C ABI as the public API, a C CLI
   that dogfoods it, and a WebAssembly module.
 - Training data, fonts and evaluation sets must have licenses that permit
-  training and redistributing the resulting model weights in a public repo.
+  training and commercial use of the resulting model weights (no
+  non-commercial or no-training terms).
 - No spending money or downloading large datasets with unclear licenses
   without asking.
 
@@ -73,8 +74,11 @@ capable of."
   orchestration agents first. They run at idle CPU priority
   (`chrt --idle 0 nice -n 19`), so other projects' builds and CI keep
   their normal speed.
-- License: MIT. CC BY-SA text and public-domain text (Project Gutenberg
-  and similar) are acceptable training material.
+- License: all rights reserved, repository private (BDFN, 2026-10-21): the
+  aim is to exceed existing engines and evaluate the model's value before
+  deciding what to publish. Earlier commits were public under MIT. CC BY-SA
+  text and public-domain text (Project Gutenberg and similar) are acceptable
+  training material.
 - Augmentation must model real-world paper damage: coffee stains, water
   damage and smearing, text that is not perfectly level or vertical,
   browning and yellowing of old books and newspapers.

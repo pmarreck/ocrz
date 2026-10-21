@@ -98,4 +98,4 @@ Nix build service, for every push to `yolo`.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+All rights reserved; the repository is private for now. See [LICENSE](LICENSE).
