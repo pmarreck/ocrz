@@ -35,9 +35,11 @@ pub const Options = struct {
 	/// and bottom margins (descenders above, ascenders below), as tight crops of
 	/// real pages capture them.
 	neighbor_lines: f32 = 0.4,
-	/// Frame lines with paper margins as inference does (recognize.frameLine);
-	/// off only for ablations.
-	frame: bool = true,
+	/// Frame lines with the paper margins inference adds (recognize.frameLine).
+	/// Off by default: rendered lines already carry 0-50% padding, and framing
+	/// them as well made the text far smaller than in framed real lines (BnL
+	/// validation CER 19.0% framed vs 8.8% unframed after the same training).
+	frame: bool = false,
 	/// Share of book lines whose ASCII quotes become typographic (‘ ’ “ ”),
 	/// as printed pages and their transcriptions have them.
 	smart_quotes: f32 = 0.6,
@@ -272,7 +274,7 @@ test "framing the kept degraded image reproduces the training pixels" {
 	var fonts: [1]render.Font = undefined;
 	const source = try testSource(&fonts);
 	var prng = Random.DefaultPrng.init(8);
-	const s = try make(testing.allocator, prng.random(), source, .{ .keep_degraded = true });
+	const s = try make(testing.allocator, prng.random(), source, .{ .keep_degraded = true, .frame = true });
 	defer s.deinit(testing.allocator);
 	const degraded = s.degraded orelse return error.TestExpectedDegraded;
 	try testing.expect(degraded.height > ocrz.recognize.line_height / 2);
@@ -340,7 +342,7 @@ test "framing can be switched off: framed lines keep paper above and below the t
 	for (0..10) |seed| {
 		var a = Random.DefaultPrng.init(seed);
 		var b = Random.DefaultPrng.init(seed);
-		const plain: Options = .{ .tight_crop = 1, .neighbor_lines = 0, .profile = policy.Profile.none };
+		const plain: Options = .{ .tight_crop = 1, .neighbor_lines = 0, .profile = policy.Profile.none, .frame = true };
 		var unframed = plain;
 		unframed.frame = false;
 		const framed = try make(testing.allocator, a.random(), source, plain);
@@ -390,4 +392,19 @@ fn inkRows(pixels: []const f32, width: u32) usize {
 		if (std.mem.max(f32, pixels[y * width ..][0..width]) > 0.5) rows += 1;
 	}
 	return rows;
+}
+
+test "by default training lines are not framed: resizing the kept image reproduces them" {
+	var fonts: [1]render.Font = undefined;
+	const source = try testSource(&fonts);
+	var prng = Random.DefaultPrng.init(8);
+	const s = try make(testing.allocator, prng.random(), source, .{ .keep_degraded = true });
+	defer s.deinit(testing.allocator);
+	const degraded = s.degraded orelse return error.TestExpectedDegraded;
+	const resized = try ocrz.image.resizeToHeight(testing.allocator, degraded, ocrz.recognize.line_height);
+	defer resized.deinit(testing.allocator);
+	const ink = try testing.allocator.alloc(f32, resized.pixels.len);
+	defer testing.allocator.free(ink);
+	ocrz.recognize.inkFromGray(f32, resized, ink);
+	try testing.expectEqualSlices(f32, s.pixels, ink);
 }
