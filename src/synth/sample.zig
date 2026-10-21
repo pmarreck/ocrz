@@ -28,6 +28,9 @@ pub const Options = struct {
 	/// Also return the degraded image at its rendered resolution (for exporting
 	/// evaluation sets that other engines read).
 	keep_degraded: bool = false,
+	/// Probability of cropping the vertical margins to between 0 and the
+	/// rendered padding, like a tight line detector (ascenders may touch the edge).
+	tight_crop: f32 = 0.5,
 };
 
 pub const Sample = struct {
@@ -122,7 +125,22 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 		defer if (verso) |v| v.deinit(allocator);
 
 		try policy.degradeLine(allocator, line, verso, random, options.profile);
-		const normalized = try ocrz.image.resizeToHeight(allocator, line, ocrz.recognize.line_height);
+		// Optionally crop vertical margins to 0..padding on each side, keeping the
+		// font body (ascent to descent) intact, as tight line detectors do.
+		var cropped: ?ocrz.image.Gray = null;
+		var keep_cropped = false;
+		defer if (cropped) |c| if (!keep_cropped) c.deinit(allocator);
+		if (random.float(f32) < options.tight_crop and line.height > 2 * style.padding) {
+			const body = line.height - 2 * style.padding;
+			const above = random.uintAtMost(u32, style.padding);
+			const below = random.uintAtMost(u32, style.padding);
+			cropped = ocrz.image.cropRows(allocator, line, style.padding - above, body + above + below) catch |err| switch (err) {
+				error.OutOfMemory => return error.OutOfMemory,
+				error.OutOfBounds => unreachable,
+			};
+		}
+		const final_line = cropped orelse line;
+		const normalized = try ocrz.image.resizeToHeight(allocator, final_line, ocrz.recognize.line_height);
 		defer normalized.deinit(allocator);
 		if (normalized.width > options.max_width) continue;
 		if (ctcFrames(normalized.width) < requiredFrames(labels)) continue;
@@ -131,8 +149,9 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 		ocrz.recognize.inkFromGray(f32, normalized, pixels);
 		keep_text = true;
 		keep_labels = true;
-		keep_line = options.keep_degraded;
-		return .{ .pixels = pixels, .width = normalized.width, .labels = labels, .text = line_text, .font_index = font_index, .degraded = if (options.keep_degraded) line else null };
+		keep_line = options.keep_degraded and cropped == null;
+		keep_cropped = options.keep_degraded;
+		return .{ .pixels = pixels, .width = normalized.width, .labels = labels, .text = line_text, .font_index = font_index, .degraded = if (options.keep_degraded) final_line else null };
 	}
 	return error.NoUsableLine;
 }
@@ -193,4 +212,24 @@ test "the kept degraded image reproduces the training pixels" {
 	defer testing.allocator.free(ink);
 	ocrz.recognize.inkFromGray(f32, resized, ink);
 	try testing.expectEqualSlices(f32, s.pixels, ink);
+}
+
+test "tight cropping trims vertical margins without changing the line" {
+	var fonts: [1]render.Font = undefined;
+	const source = try testSource(&fonts);
+	var trimmed: usize = 0;
+	for (0..20) |seed| {
+		var a = Random.DefaultPrng.init(seed);
+		var b = Random.DefaultPrng.init(seed);
+		const loose = try make(testing.allocator, a.random(), source, .{ .keep_degraded = true, .tight_crop = 0 });
+		defer loose.deinit(testing.allocator);
+		const tight = try make(testing.allocator, b.random(), source, .{ .keep_degraded = true, .tight_crop = 1 });
+		defer tight.deinit(testing.allocator);
+		try testing.expectEqualStrings(loose.text, tight.text);
+		try testing.expectEqual(loose.degraded.?.width, tight.degraded.?.width);
+		try testing.expect(tight.degraded.?.height <= loose.degraded.?.height);
+		if (tight.degraded.?.height < loose.degraded.?.height) trimmed += 1;
+		try testing.expect(std.mem.max(f32, tight.pixels) > 0.5);
+	}
+	try testing.expect(trimmed >= 15);
 }

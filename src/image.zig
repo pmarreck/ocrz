@@ -200,6 +200,15 @@ pub fn resizeToHeight(allocator: Allocator, line: Gray, target_height: u32) Allo
 	return out;
 }
 
+/// Copy rows [top, top + rows) into a new image (caller owns). Used to crop a
+/// rendered line's vertical margins the way a tight line detector would.
+pub fn cropRows(allocator: Allocator, image: Gray, top: u32, rows: u32) (Allocator.Error || error{OutOfBounds})!Gray {
+	if (rows == 0 or @as(u64, top) + rows > image.height) return error.OutOfBounds;
+	const out = try Gray.init(allocator, image.width, rows);
+	@memcpy(out.pixels, image.pixels[@as(usize, top) * image.width ..][0 .. @as(usize, rows) * image.width]);
+	return out;
+}
+
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;
@@ -317,4 +326,18 @@ fn strokeLine(allocator: Allocator) !Gray {
 		img.pixels[y * img.width + x] = if (x % 12 < 3 and y > 10 and y < 38) 0 else 255;
 	};
 	return img;
+}
+
+test "cropRows copies exactly the requested rows and rejects out-of-bounds ranges" {
+	const img = try Gray.init(testing.allocator, 3, 4);
+	defer img.deinit(testing.allocator);
+	for (img.pixels, 0..) |*p, i| p.* = @intCast(i);
+	const middle = try cropRows(testing.allocator, img, 1, 2);
+	defer middle.deinit(testing.allocator);
+	try expectImage(3, 2, &.{ 3, 4, 5, 6, 7, 8 }, middle);
+	const all = try cropRows(testing.allocator, img, 0, 4);
+	defer all.deinit(testing.allocator);
+	try testing.expectEqualSlices(u8, img.pixels, all.pixels);
+	try testing.expectError(error.OutOfBounds, cropRows(testing.allocator, img, 3, 2));
+	try testing.expectError(error.OutOfBounds, cropRows(testing.allocator, img, 0, 0));
 }
