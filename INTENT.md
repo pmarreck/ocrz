@@ -53,14 +53,22 @@ capable of."
 - Close calls in ground truth go to BDFN as the final human judge.
 - Evaluation pages never appear in training data.
 
-## Open questions
+## Decisions (BDFN, 2026-10-20)
 
-1. Which existing OCR systems beyond Tesseract the "beat" claim covers, and on
-   which axes (accuracy alone, or accuracy for a given model size and CPU
-   time).
-2. Training stack: training in Zig sharing the inference code, or another
-   framework.
-3. Compute budget: local GPUs only, or paid cloud GPU time.
+- Claim: ocrz aims to be "the best small CPU/WASM engine in existence",
+  measured as accuracy for a given model size and CPU time. Beating
+  Tesseract on raw accuracy is the first gate; going further is welcome.
+- Training stack: all Zig, using SIMD on CPU and the local GPU (RTX 3080 Ti).
+  Local hardware only, no paid compute. Long CPU-saturating runs are capped
+  at 100 of 128 threads and announced to the machine's admin and
+  orchestration agents first.
+- License: MIT. CC BY-SA text and public-domain text (Project Gutenberg
+  and similar) are acceptable training material.
+- Augmentation must model real-world paper damage: coffee stains, water
+  damage and smearing, text that is not perfectly level or vertical,
+  browning and yellowing of old books and newspapers.
+- Non-text imagery (newspaper halftones, photos, line art) must be detected
+  and not recognized as text.
 
 ## Related documents
 
