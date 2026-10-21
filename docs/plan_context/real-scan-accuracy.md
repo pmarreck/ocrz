@@ -257,3 +257,23 @@ points better on these German and French lines and less sensitive to the
 weight. The RSS figures are the evaluation tool's in-memory counting tables
 (GNU time), not the size of a compact model file, which is still to be
 designed.
+
+## Apple Vision on the BnL lines (2026-10-21)
+
+`tools/apple_vision.swift` (macOS developer tool) reads line images with
+Apple's Vision framework, the recognizer behind Live Text: accurate level,
+languages fr-FR, de-DE, en-US. Run on an Apple M4 Max with macOS 26.7.2 over
+PNG copies of the same lines, scored with `ocrz score` like every engine:
+
+| | validation | test |
+|---|---|---|
+| Apple Vision, language correction on (default) | 3.92% | 4.98% |
+| Apple Vision, language correction off | 4.19% | 5.29% |
+| Tesseract 5.5.3 best, eng+deu+fra | | 4.89% |
+| ocrz run4-final + English 7-gram LM (w 0.22, b 0.25) | 3.94% | 4.68% |
+| ocrz run4-final + multilingual 7-gram + word scores | 3.70% | |
+
+About 35 ms per line on the Mac's own hardware; ocrz's 28 ms per line was
+one Thelio core under load, so speeds are not yet comparable. The 21
+validation lines with truncated references (pending BDFN's audit) penalize
+every engine alike.
