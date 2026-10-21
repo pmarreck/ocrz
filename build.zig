@@ -66,6 +66,59 @@ pub fn build(b: *std.Build) void {
 	const install_wasm = b.addInstallArtifact(wasm, .{ .dest_dir = .{ .override = .{ .custom = "wasm" } } });
 	b.step("wasm", "Build the WebAssembly module").dependOn(&install_wasm.step);
 
+	// Training-data synthesis (not part of the shipped library): stb_truetype rendering.
+	const stb = b.dependency("stb", .{});
+	const stb_c = b.addTranslateC(.{
+		.root_source_file = b.path("src/synth/stb.h"),
+		.target = target,
+		.optimize = optimize,
+	});
+	stb_c.addIncludePath(stb.path(""));
+	const image_mod = b.createModule(.{ .root_source_file = b.path("src/image.zig"), .target = target, .optimize = optimize });
+	const synth_mod = b.createModule(.{
+		.root_source_file = b.path("src/synth/render.zig"),
+		.target = target,
+		.optimize = optimize,
+		.link_libc = true,
+		.imports = &.{
+			.{ .name = "c", .module = stb_c.createModule() },
+			.{ .name = "image", .module = image_mod },
+		},
+	});
+	const degrade_tests = b.addTest(.{ .root_module = b.createModule(.{
+		.root_source_file = b.path("src/synth/degrade.zig"),
+		.target = target,
+		.optimize = optimize,
+		.imports = &.{.{ .name = "image", .module = image_mod }},
+	}) });
+	synth_mod.addIncludePath(stb.path(""));
+	synth_mod.addCSourceFile(.{ .file = b.path("src/synth/stb_truetype_impl.c"), .flags = &.{"-std=c99"} });
+	// Test fonts come from the environment (Nix supplies Liberation, OFL) so no font binaries are committed.
+	const font_dir = b.graph.environ_map.get("OCRZ_TEST_FONT_DIR") orelse "missing-OCRZ_TEST_FONT_DIR";
+	synth_mod.addAnonymousImport("test_font_serif", .{ .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ font_dir, "LiberationSerif-Regular.ttf" }) } });
+	const synth_tests = b.addTest(.{ .root_module = synth_mod });
+
+	const degrade_mod = b.createModule(.{
+		.root_source_file = b.path("src/synth/degrade.zig"),
+		.target = target,
+		.optimize = optimize,
+		.imports = &.{.{ .name = "image", .module = image_mod }},
+	});
+	const synth_sample = b.addExecutable(.{
+		.name = "ocrz-synth-sample",
+		.root_module = b.createModule(.{
+			.root_source_file = b.path("tools/synth_sample.zig"),
+			.target = target,
+			.optimize = optimize,
+			.imports = &.{
+				.{ .name = "render", .module = synth_mod },
+				.{ .name = "degrade", .module = degrade_mod },
+				.{ .name = "image", .module = image_mod },
+			},
+		}),
+	});
+	b.step("tools", "Build developer tools").dependOn(&b.addInstallArtifact(synth_sample, .{}).step);
+
 	const tests = b.addTest(.{
 		.root_module = b.createModule(.{
 			.root_source_file = b.path("src/ffi.zig"),
@@ -74,5 +127,8 @@ pub fn build(b: *std.Build) void {
 			.link_libc = true,
 		}),
 	});
-	b.step("test", "Run unit tests").dependOn(&b.addRunArtifact(tests).step);
+	const test_step = b.step("test", "Run unit tests");
+	test_step.dependOn(&b.addRunArtifact(tests).step);
+	test_step.dependOn(&b.addRunArtifact(synth_tests).step);
+	test_step.dependOn(&b.addRunArtifact(degrade_tests).step);
 }

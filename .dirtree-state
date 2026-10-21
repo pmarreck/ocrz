@@ -18,10 +18,15 @@ annotate=[
 	src/image.zig = Gray image type; Netpbm P5/P6 decode (luma, maxval rescale, size cap) and P5 encode
 	src/lib.zig = Core root (pure, no I/O): version, metrics
 	src/metrics.zig = CER/WER: Levenshtein edit distance over scalars/words; exhaustive oracle tests
+	src/synth/degrade.zig = Training synth: pure seeded degradations (aging, stains, water, bleed, curl, skew, blur, noise, low-res)
+	src/synth/render.zig = Training synth: stb_truetype line rendering (kerning, subpixel, missing-glyph errors)
+	src/synth/stb.h = Header translated for Zig bindings to stb_truetype
+	src/synth/stb_truetype_impl.c = stb_truetype implementation unit
 	src/wasm.zig = Zero-import WASM entry points plus ocrz_alloc/ocrz_free
 	test = Complete test entry point
 	tests/cli/cli_test = Bash CLI contract tests
 	tests/repo/allowed_binary_files = Allowlist of permitted binary/image paths
 	tests/repo/private_data_gate = Gate: no private scans or unlisted images/PDFs tracked
 	tests/wasm/wasm_test.mjs = Node WASM contract test
+	tools/synth_sample.zig = Dev tool: render one degraded synthetic line to PGM
 ]

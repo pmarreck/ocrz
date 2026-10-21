@@ -1,14 +1,19 @@
 .{
-	.name = .ocrz,
-	.version = "0.1.0",
-	.fingerprint = 0xa549ce666add5366,
-	.minimum_zig_version = "0.16.0",
-	.dependencies = .{},
-	.paths = .{
-		"build.zig",
-		"build.zig.zon",
-		"src",
-		"include",
-		"cli",
-	},
+    .name = .ocrz,
+    .version = "0.1.0",
+    .fingerprint = 0xa549ce666add5366,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        .stb = .{
+            .url = "https://github.com/nothings/stb/archive/a7d4c2175630e1ea5b6f8dd00ab96fed0b97b96d.tar.gz",
+            .hash = "N-V-__8AAFNETgDxQPwefsoBQhY7el1SUgPWt8Q8IYvZyOt9",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "include",
+        "cli",
+    },
 }

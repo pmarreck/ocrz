@@ -1,0 +1,179 @@
+//! Synthetic text-line rendering for training data: rasterizes UTF-8 text with a
+//! TrueType font (stb_truetype) into a grayscale line image, dark ink on white.
+//! Pure: font bytes and text in, pixels out. The caller keeps font bytes alive.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const c = @import("c");
+const Gray = @import("image").Gray;
+
+pub const Font = struct {
+	info: c.stbtt_fontinfo,
+
+	/// Parse the first face in a TrueType/OpenType font. `bytes` must outlive the Font.
+	pub fn init(bytes: []const u8) error{InvalidFont}!Font {
+		var font: Font = .{ .info = undefined };
+		const offset = c.stbtt_GetFontOffsetForIndex(bytes.ptr, 0);
+		if (offset < 0) return error.InvalidFont;
+		if (c.stbtt_InitFont(&font.info, bytes.ptr, offset) == 0) return error.InvalidFont;
+		return font;
+	}
+
+	pub fn hasGlyph(self: *const Font, codepoint: u21) bool {
+		return c.stbtt_FindGlyphIndex(&self.info, @intCast(codepoint)) != 0;
+	}
+};
+
+pub const LineStyle = struct {
+	/// Font size in pixels (ascent to descent).
+	pixel_height: f32 = 32,
+	/// White margin on every side, in pixels.
+	padding: u32 = 4,
+};
+
+pub const RenderError = Allocator.Error || error{ InvalidUtf8, EmptyText, MissingGlyph };
+
+fn isBlank(codepoint: u21) bool {
+	return codepoint == ' ' or codepoint == '\t' or codepoint == 0xA0;
+}
+
+/// Lay out glyphs left to right on one baseline using advance widths and kern
+/// pairs, rasterize each with stb_truetype's antialiased coverage, and composite
+/// coverage as ink (darker = more ink). Every non-blank codepoint must exist in
+/// the font so the image always matches its text label.
+pub fn renderLine(allocator: Allocator, font: *const Font, text: []const u8, style: LineStyle) RenderError!Gray {
+	if (text.len == 0) return error.EmptyText;
+	const view = std.unicode.Utf8View.init(text) catch return error.InvalidUtf8;
+
+	var codepoints: std.ArrayList(u21) = .empty;
+	defer codepoints.deinit(allocator);
+	var it = view.iterator();
+	while (it.nextCodepoint()) |cp| {
+		if (!isBlank(cp) and !font.hasGlyph(cp)) return error.MissingGlyph;
+		try codepoints.append(allocator, cp);
+	}
+
+	const scale = c.stbtt_ScaleForPixelHeight(&font.info, style.pixel_height);
+	var ascent: c_int = 0;
+	var descent: c_int = 0;
+	var line_gap: c_int = 0;
+	c.stbtt_GetFontVMetrics(&font.info, &ascent, &descent, &line_gap);
+	const baseline: f32 = @ceil(@as(f32, @floatFromInt(ascent)) * scale);
+	const body: u32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(ascent - descent)) * scale));
+
+	// Pass 1: pen positions, to size the canvas.
+	const pens = try allocator.alloc(f32, codepoints.items.len);
+	defer allocator.free(pens);
+	var pen: f32 = 0;
+	for (codepoints.items, 0..) |cp, i| {
+		pens[i] = pen;
+		var advance: c_int = 0;
+		var bearing: c_int = 0;
+		c.stbtt_GetCodepointHMetrics(&font.info, @intCast(cp), &advance, &bearing);
+		pen += @as(f32, @floatFromInt(advance)) * scale;
+		if (i + 1 < codepoints.items.len)
+			pen += @as(f32, @floatFromInt(c.stbtt_GetCodepointKernAdvance(&font.info, @intCast(cp), @intCast(codepoints.items[i + 1])))) * scale;
+	}
+
+	const width = @as(u32, @intFromFloat(@ceil(pen))) + 2 * style.padding + 1;
+	const height = body + 2 * style.padding;
+	const img = try Gray.init(allocator, width, height);
+	errdefer img.deinit(allocator);
+	@memset(img.pixels, 255);
+
+	// Pass 2: rasterize each glyph at its subpixel pen position and darken the canvas.
+	const pad: f32 = @floatFromInt(style.padding);
+	for (codepoints.items, pens) |cp, pen_x| {
+		if (isBlank(cp)) continue;
+		const origin_x = pad + pen_x;
+		const shift_x = origin_x - @floor(origin_x);
+		var x0: c_int = 0;
+		var y0: c_int = 0;
+		var x1: c_int = 0;
+		var y1: c_int = 0;
+		c.stbtt_GetCodepointBitmapBoxSubpixel(&font.info, @intCast(cp), scale, scale, shift_x, 0, &x0, &y0, &x1, &y1);
+		const gw = x1 - x0;
+		const gh = y1 - y0;
+		if (gw <= 0 or gh <= 0) continue;
+		const glyph = try allocator.alloc(u8, @intCast(gw * gh));
+		defer allocator.free(glyph);
+		c.stbtt_MakeCodepointBitmapSubpixel(&font.info, glyph.ptr, gw, gh, gw, scale, scale, shift_x, 0, @intCast(cp));
+		const left: i64 = @as(i64, @intFromFloat(@floor(origin_x))) + x0;
+		const top: i64 = @as(i64, @intFromFloat(pad + baseline)) + y0;
+		for (0..@intCast(gh)) |gy| for (0..@intCast(gw)) |gx| {
+			const coverage = glyph[gy * @as(usize, @intCast(gw)) + gx];
+			if (coverage == 0) continue;
+			const px = left + @as(i64, @intCast(gx));
+			const py = top + @as(i64, @intCast(gy));
+			if (px < 0 or py < 0 or px >= width or py >= height) continue;
+			const index = @as(usize, @intCast(py)) * width + @as(usize, @intCast(px));
+			img.pixels[index] = @min(img.pixels[index], 255 - coverage);
+		};
+	}
+	return img;
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+
+const testing = std.testing;
+const serif_bytes = @embedFile("test_font_serif");
+
+fn testFont() !Font {
+	return Font.init(serif_bytes);
+}
+
+fn minPixel(img: Gray) u8 {
+	return std.mem.min(u8, img.pixels);
+}
+
+fn columnIsWhite(img: Gray, x: u32) bool {
+	for (0..img.height) |y| if (img.at(x, @intCast(y)) != 255) return false;
+	return true;
+}
+
+test "rejects bytes that are not a font" {
+	try testing.expectError(error.InvalidFont, Font.init("not a font at all"));
+}
+
+test "renders dark ink on white with the requested height and padding" {
+	const font = try testFont();
+	const img = try renderLine(testing.allocator, &font, "Hello", .{ .pixel_height = 32, .padding = 4 });
+	defer img.deinit(testing.allocator);
+	try testing.expect(img.height >= 32 + 2 * 4);
+	try testing.expect(img.height <= 32 + 2 * 4 + 2);
+	try testing.expect(minPixel(img) < 64);
+	for (0..4) |x| {
+		try testing.expect(columnIsWhite(img, @intCast(x)));
+		try testing.expect(columnIsWhite(img, img.width - 1 - @as(u32, @intCast(x))));
+	}
+}
+
+test "longer text is wider; rendering is deterministic" {
+	const font = try testFont();
+	const a = try renderLine(testing.allocator, &font, "Hel", .{});
+	defer a.deinit(testing.allocator);
+	const b = try renderLine(testing.allocator, &font, "Hello", .{});
+	defer b.deinit(testing.allocator);
+	const b2 = try renderLine(testing.allocator, &font, "Hello", .{});
+	defer b2.deinit(testing.allocator);
+	try testing.expect(b.width > a.width);
+	try testing.expectEqualSlices(u8, b.pixels, b2.pixels);
+}
+
+test "spaces render no ink; accented Latin renders" {
+	const font = try testFont();
+	const blank = try renderLine(testing.allocator, &font, "   ", .{});
+	defer blank.deinit(testing.allocator);
+	try testing.expectEqual(@as(u8, 255), minPixel(blank));
+	const accented = try renderLine(testing.allocator, &font, "café", .{});
+	defer accented.deinit(testing.allocator);
+	try testing.expect(minPixel(accented) < 64);
+}
+
+test "text whose glyphs the font lacks is an error, never a silent label mismatch" {
+	const font = try testFont();
+	try testing.expect(font.hasGlyph('A'));
+	try testing.expect(!font.hasGlyph(0x4E2D));
+	try testing.expectError(error.MissingGlyph, renderLine(testing.allocator, &font, "A中", .{}));
+	try testing.expectError(error.EmptyText, renderLine(testing.allocator, &font, "", .{}));
+	try testing.expectError(error.InvalidUtf8, renderLine(testing.allocator, &font, "\xff", .{}));
+}
