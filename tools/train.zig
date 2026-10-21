@@ -275,6 +275,16 @@ fn evaluate(config: Config, params: []const f32, source: sample.Source, options:
 	return .{ .cer = cer, .text = evaluators[0].example_text, .read = evaluators[0].example_read };
 }
 
+/// Starts every worker on `step`: training, or rendering into `slots` if given.
+fn spawnWorkers(workers: []Worker, threads: []std.Thread, next: *std.atomic.Value(usize), step: u64, slots: ?[]?sample.Sample) !void {
+	next.store(0, .monotonic);
+	for (workers, threads) |*w, *t| {
+		w.step = step;
+		w.rendered = slots;
+		t.* = try std.Thread.spawn(.{}, Worker.run, .{w});
+	}
+}
+
 /// Sends the rendered batch to the GPU and frees it; failed renders count as failures.
 fn gpuGradients(device: *gpu_device.Device, gpa: Allocator, params: []const f32, slots: []?sample.Sample, total_grad: []f32) !struct { loss: f64, failures: usize } {
 	var lines: std.ArrayList(gpu_device.Line) = .empty;
@@ -337,14 +347,20 @@ pub fn main(init: std.process.Init) !void {
 	const reducers = try gpa.alloc(Reducer, config.threads);
 	const chunk = (params.len + config.threads - 1) / config.threads;
 	for (reducers, 0..) |*r, i| r.* = .{ .workers = workers, .total = total_grad, .begin = @min(i * chunk, params.len), .end = @min((i + 1) * chunk, params.len) };
-	const rendered: ?[]?sample.Sample = if (config.device == .gpu) try gpa.alloc(?sample.Sample, config.batch) else null;
+	// GPU mode double-buffers rendered batches: step N+1 renders while the GPU
+	// trains on step N (rendering depends only on the seed, not the weights).
+	var rendered: ?[2][]?sample.Sample = null;
 	var device: ?*gpu_device.Device = null;
-	if (rendered) |slots| {
+	if (config.device == .gpu) {
 		if (!gpu_device.available) std.debug.print("--device gpu needs a build with -Dgpu=true\n", .{});
-		@memset(slots, null);
 		device = try gpu_device.Device.create(gpa, architecture, config.gpu_columns);
 		device.?.setHostThreads(config.threads);
-		for (workers) |*w| w.rendered = slots;
+		var pair: [2][]?sample.Sample = undefined;
+		for (&pair) |*slots| {
+			slots.* = try gpa.alloc(?sample.Sample, config.batch);
+			@memset(slots.*, null);
+		}
+		rendered = pair;
 	}
 
 	var best_cer: f64 = std.math.inf(f64);
@@ -354,25 +370,28 @@ pub fn main(init: std.process.Init) !void {
 	var window_gpu_ns: i96 = 0;
 	var step = start_step;
 	while (step < config.steps) : (step += 1) {
-		next_sample.store(0, .monotonic);
-		for (workers, threads) |*w, *t| {
-			w.step = step;
-			t.* = try std.Thread.spawn(.{}, Worker.run, .{w});
-		}
 		var loss_sum: f64 = 0;
 		var failures: usize = 0;
-		for (workers, threads) |*w, t| {
-			t.join();
-			loss_sum += w.loss_sum;
-			failures += w.failures;
-		}
-		if (rendered) |slots| {
+		if (rendered) |pair| {
+			if (step == start_step) {
+				try spawnWorkers(workers, threads, &next_sample, step, pair[step % 2]);
+				for (threads) |t| t.join();
+			}
+			const ahead = step + 1 < config.steps;
+			if (ahead) try spawnWorkers(workers, threads, &next_sample, step + 1, pair[(step + 1) % 2]);
 			const gpu_start = std.Io.Timestamp.now(io, .awake);
-			const result = try gpuGradients(device.?, gpa, params, slots, total_grad);
+			const result = try gpuGradients(device.?, gpa, params, pair[step % 2], total_grad);
 			window_gpu_ns += gpu_start.durationTo(std.Io.Timestamp.now(io, .awake)).nanoseconds;
+			if (ahead) for (threads) |t| t.join();
 			loss_sum = result.loss;
 			failures = result.failures;
 		} else {
+			try spawnWorkers(workers, threads, &next_sample, step, null);
+			for (workers, threads) |*w, t| {
+				t.join();
+				loss_sum += w.loss_sum;
+				failures += w.failures;
+			}
 			for (reducers, threads) |*r, *t| t.* = try std.Thread.spawn(.{}, Reducer.run, .{r});
 			for (threads) |t| t.join();
 		}
