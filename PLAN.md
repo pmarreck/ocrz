@@ -1,28 +1,26 @@
 # PLAN
 
-- [x] Settle core INTENT.md questions with BDFN: own model, broad corpus, public repo, WASM (2026-10-20 21:55 EDT)
-- [x] Resolve remaining intent questions: all-Zig training, local GPU, MIT, beat-all claim (2026-10-20 22:10 EDT)
-- [ ] Send orchestrator a receipt with the settled intent
-- [ ] Mark the three walking-brief questions answered (answered in chat 2026-10-20)
-- [x] Public GitHub repo pmarreck/ocrz, default branch yolo (2026-10-20 21:58 EDT)
-
-- [x] Zero-import wasm32 module with Node contract test and Nix check (2026-10-20 22:27 EDT)
-- [x] Scaffold Zig project: core, C FFI, C CLI, flake.nix, ./build, ./test (2026-10-20 16:05 EDT)
-- [x] CER/WER metrics in core and C ABI, oracle-checked exhaustively on small domain (2026-10-20 16:05 EDT)
-- [x] CLI `score` subcommand (reference/hypothesis files, `-`/@stdin, JSON output) (2026-10-20 22:29 EDT)
-- [x] Grayscale image input in core (PGM/PNM decode from bytes) with fuzz target (2026-10-20 22:33 EDT)
-- [x] Survey license-clean training sources and evaluation sets: docs/corpus_sources.md (2026-10-20 22:33 EDT)
-- [ ] Inventory private scanned PDFs (NAS "Textfiles & PDF", Mac ~/Documents/Books, ~/Documents on reachable hosts): full-page image + text overlay = OCR by another engine; evaluation only, never committed or trained on
-- [ ] Strip-and-re-OCR comparison on inventoried scans (existing text layer as a weak second opinion)
-- [ ] Page dewarping (book-spine curvature) as an OCR preprocessing step; saving corrected page images is out of scope
-- [x] Synthetic text-line renderer with scan-degradation augmentation (stains, water damage, skew, browning) (2026-10-20 22:47 EDT)
+- [x] Settle INTENT.md with BDFN: own model, broad corpus, public MIT repo, WASM, all-Zig training on local hardware (2026-10-20 22:10 EDT)
+- [x] Receipt to orchestrator; walking-brief questions reported answered in chat (2026-10-20 22:00 EDT)
+- [x] Public GitHub repo pmarreck/ocrz with Mechatron Prime CI (package, ReleaseSafe tests, WASM) (2026-10-20 22:28 EDT)
+- [x] Scaffold: Zig core, C ABI, C CLI, flake.nix, ./build, ./test, ./fuzz, private-data gate (2026-10-20 22:40 EDT)
+- [x] CER/WER metrics, `ocrz score`, PNM decode, corpus license survey (2026-10-20 22:33 EDT)
+- [x] Synthetic line renderer, scan degradations, ordered policy with ink-margin caps (2026-10-20 22:47 EDT)
+- [x] NN core: packed SIMD GEMM, CTC, conv/pool/ReLU/linear layers, model, Adam, weights format (2026-10-20 23:10 EDT)
+- [x] Trainer: data-parallel CTC, 600 lines/s on 64 cores; run1 started (2026-10-20 23:21 EDT)
+- [x] Inference: readLine in core, C ABI model load/read_line, `ocrz read-line` (2026-10-20 23:30 EDT)
+- [x] Tesseract harness on held-out synthetic lines; step 500: ocrz 23.9% CER vs Tesseract best 19.7% (2026-10-20 23:45 EDT)
+- [x] Private scan inventory: 342 OCR-layered scans of 2,501 PDFs, in corpus/private/ (2026-10-20 23:05 EDT)
+- [ ] Real-scan eval: BnL antiqua newspaper lines (CC0), 1,015-line fixed subset vs Tesseract eng+deu+fra best
+- [ ] Email BDFN: run1 results, real-scan comparison, Mac data volume nearly full (112 MiB free)
+- [ ] Doubled characters lost (18% of pairs at step 1000): test a 2-pixel CTC frame rate (architecture v2)
+- [ ] Export ocrz_read_line from the WASM module (zero imports) with a Node contract test
+- [ ] Speed: GEMM efficiency on small-K convolutions; CUDA path for the 3080 Ti
+- [ ] Line segmentation and page layout analysis: columns, lines, reading order
 - [ ] Non-text region detection (halftones, photos, line art) so imagery is never read as text
-- [ ] Page layout analysis: columns, lines, reading order
-- [ ] Zig tensor/autograd core with SIMD; CUDA path for the 3080 Ti
-- [ ] Differential harness: ocrz vs pinned Tesseract 5.5.3, CER/WER and timing
+- [ ] Page dewarping (book-spine curvature) as OCR preprocessing; saving corrected images is out of scope
+- [ ] Strip-and-re-OCR comparison on private scans; adjudicate disagreements by lexicon validity, BDFN for the rest
 - [ ] Ground-truth review page for BDFN to judge close calls
 - [ ] Tell BDFN "NEED MOAR DATA" when attic scans would help the verification set
-- [ ] Email BDFN progress at milestones with examples of nasty synthetic training data
-- [ ] First recognition vertical slice: printed English text lines
-- [ ] Notify docscan when a stable recognition C FFI exists
+- [ ] Notify docscan when a stable recognition C FFI exists (ocrz_read_line exists; needs page-level API first)
 - [ ] Rename project to "orcz" (Optical Recognition of Characters in Zig): repo, binaries, C prefix, WASM, notify docscan and orchestrator (BDFN idea, deferred)

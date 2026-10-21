@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Build a fixed evaluation set from the BnL antiqua lines: every 19th line
+# (1,015 of 19,282), converted to 8-bit grayscale PGM, with its transcription.
+# Output: corpus/cache/eval/bnl-antiqua-v1/NNNNN.{pgm,txt}. Idempotent.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SRC="$ROOT/corpus/cache/bnl"
+OUT="$ROOT/corpus/cache/eval/bnl-antiqua-v1"
+mkdir -p "$OUT"
+work="$(mktemp -d "${TMPDIR:-/tmp}/ocrz-bnl.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+zcat "$SRC/antiqua.jsonl.gz" | nix shell nixpkgs#jq -c jq -r 'select(.font == "antiqua") | [.img, .text] | @tsv' | awk -F'\t' 'NR % 19 == 1' > "$work/selected.tsv"
+cut -f1 "$work/selected.tsv" > "$work/names"
+nix shell nixpkgs#unzip -c unzip -q -o -j "$SRC/antiqua.zip" $(cat "$work/names") -d "$work/png"
+n=0
+while IFS=$'\t' read -r img text; do
+	id=$(printf '%05d' "$n")
+	if [[ ! -f "$OUT/$id.pgm" ]]; then
+		nix shell nixpkgs#imagemagick -c magick "$work/png/$img" -colorspace Gray -depth 8 "pgm:$OUT/$id.pgm"
+	fi
+	printf '%s' "$text" > "$OUT/$id.txt"
+	n=$((n + 1))
+done < "$work/selected.tsv"
+echo "prepared $n lines in $OUT"

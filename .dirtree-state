@@ -38,6 +38,7 @@ annotate=[
 	tests/cli/cli_test = Bash CLI contract tests
 	tests/repo/allowed_binary_files = Allowlist of permitted binary/image paths
 	tests/repo/private_data_gate = Gate: no private scans or unlisted images/PDFs tracked
+	tests/wasm/read_line_test = Differential test: WASM ocrz_read_line equals native CLI output
 	tests/wasm/wasm_test.mjs = Node WASM contract test
 	tools/compare-tesseract = Differential harness: ocrz vs Tesseract default/best on an eval dir; CER/WER/time
 	tools/corpus_split.zig = Dev support: font/book loading and stable held-out split shared by trainer and exporter

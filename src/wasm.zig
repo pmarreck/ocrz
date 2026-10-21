@@ -41,3 +41,27 @@ export fn ocrz_word_score(
 ) abi.Status {
 	return abi.wordScore(allocator, reference, reference_length, hypothesis, hypothesis_length, out);
 }
+
+export fn ocrz_model_load(bytes: ?[*]const u8, length: usize, out: ?*?*abi.Model) abi.Status {
+	return abi.modelLoad(allocator, bytes, length, out);
+}
+
+export fn ocrz_model_free(model: ?*abi.Model) void {
+	abi.modelFree(allocator, model);
+}
+
+export fn ocrz_image_decode_pnm(bytes: ?[*]const u8, length: usize, out: ?*abi.Image) abi.Status {
+	return abi.imageDecodePnm(allocator, bytes, length, out);
+}
+
+export fn ocrz_image_free(image: ?*abi.Image) void {
+	abi.imageFree(allocator, image);
+}
+
+export fn ocrz_read_line(model: ?*const abi.Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, text: ?*?[*]u8, text_length: ?*usize) abi.Status {
+	return abi.readLine(allocator, model, pixels, width, height, stride, text, text_length);
+}
+
+export fn ocrz_text_free(text: ?[*]u8, text_length: usize) void {
+	abi.textFree(allocator, text, text_length);
+}

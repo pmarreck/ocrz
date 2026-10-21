@@ -6,98 +6,32 @@ const abi = @import("abi.zig");
 pub const Status = abi.Status;
 pub const Score = abi.Score;
 
-/// Opaque model handle behind ocrz_model.
-pub const Model = struct {
-	architecture: []const core.model.Layer,
-	params: []f32,
-};
-
-pub const Image = extern struct {
-	width: u32,
-	height: u32,
-	pixels: ?[*]u8,
-};
+pub const Model = abi.Model;
+pub const Image = abi.Image;
+const c_allocator = std.heap.c_allocator;
 
 export fn ocrz_model_load(bytes: ?[*]const u8, length: usize, out: ?*?*Model) Status {
-	const dest = out orelse return .invalid_argument;
-	const data = bytes orelse return .invalid_argument;
-	const allocator = std.heap.c_allocator;
-	const decoded = core.weights.decode(allocator, data[0..length]) catch |err| return switch (err) {
-		error.OutOfMemory => .out_of_memory,
-		else => .invalid_model,
-	};
-	const architecture = core.recognize.architectureFor(decoded.meta.architecture) orelse {
-		decoded.deinit(allocator);
-		return .invalid_model;
-	};
-	if (decoded.meta.classes != core.charset.class_count or decoded.params.len != core.model.parameterCount(architecture)) {
-		decoded.deinit(allocator);
-		return .invalid_model;
-	}
-	const model = allocator.create(Model) catch {
-		decoded.deinit(allocator);
-		return .out_of_memory;
-	};
-	model.* = .{ .architecture = architecture, .params = decoded.params };
-	dest.* = model;
-	return .ok;
+	return abi.modelLoad(c_allocator, bytes, length, out);
 }
 
 export fn ocrz_model_free(model: ?*Model) void {
-	const m = model orelse return;
-	std.heap.c_allocator.free(m.params);
-	std.heap.c_allocator.destroy(m);
+	abi.modelFree(c_allocator, model);
 }
 
 export fn ocrz_image_decode_pnm(bytes: ?[*]const u8, length: usize, out: ?*Image) Status {
-	const dest = out orelse return .invalid_argument;
-	const data = bytes orelse return .invalid_argument;
-	const img = core.image.decodePnm(std.heap.c_allocator, data[0..length]) catch |err| return switch (err) {
-		error.OutOfMemory => .out_of_memory,
-		else => .invalid_image,
-	};
-	dest.* = .{ .width = img.width, .height = img.height, .pixels = img.pixels.ptr };
-	return .ok;
+	return abi.imageDecodePnm(c_allocator, bytes, length, out);
 }
 
 export fn ocrz_image_free(image: ?*Image) void {
-	const img = image orelse return;
-	const pixels = img.pixels orelse return;
-	std.heap.c_allocator.free(pixels[0 .. @as(usize, img.width) * img.height]);
-	img.pixels = null;
+	abi.imageFree(c_allocator, image);
 }
 
 export fn ocrz_read_line(model: ?*const Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, text: ?*?[*]u8, text_length: ?*usize) Status {
-	const m = model orelse return .invalid_argument;
-	const src = pixels orelse return .invalid_argument;
-	const text_out = text orelse return .invalid_argument;
-	const len_out = text_length orelse return .invalid_argument;
-	if (width == 0 or height == 0 or stride < width) return .invalid_image;
-	if (@as(u64, width) * height > core.image.max_pixels) return .invalid_image;
-	const allocator = std.heap.c_allocator;
-	// Copy the strided rows into a packed image owned by the core.
-	const line = core.image.Gray.init(allocator, width, height) catch return .out_of_memory;
-	defer line.deinit(allocator);
-	for (0..height) |y| @memcpy(line.pixels[y * width ..][0..width], src[y * stride ..][0..width]);
-	const read = core.recognize.readLine(allocator, m.architecture, m.params, line) catch |err| return switch (err) {
-		error.OutOfMemory => .out_of_memory,
-		error.InvalidModel => .invalid_model,
-	};
-	if (read.len == 0) {
-		allocator.free(read);
-		text_out.* = null;
-		len_out.* = 0;
-	} else {
-		text_out.* = read.ptr;
-		len_out.* = read.len;
-	}
-	return .ok;
+	return abi.readLine(c_allocator, model, pixels, width, height, stride, text, text_length);
 }
 
 export fn ocrz_text_free(text: ?[*]u8, text_length: usize) void {
-	const t = text orelse return;
-	if (text_length == 0) return;
-	std.heap.c_allocator.free(t[0..text_length]);
+	abi.textFree(c_allocator, text, text_length);
 }
 
 export fn ocrz_version() [*:0]const u8 {

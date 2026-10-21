@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Builds a random model and a synthetic line image, reads it with the native
+# CLI, then checks the WASM module returns the identical text.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/ocrz-wasm.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+"$ROOT/zig-out/bin/ocrz-random-model" "$work/model.ocrz" 11 || exit 1
+{ printf 'P5\n90 24\n255\n'; LC_ALL=C awk 'BEGIN { for (y = 0; y < 24; y++) for (x = 0; x < 90; x++) printf "%c", ((x % 11 < 3 && y > 5 && y < 18) ? 10 : 240) }'; } > "$work/line.pgm"
+MUTE_DEBUG_STATUS=1 "$ROOT/zig-out/bin/ocrz" read-line --model "$work/model.ocrz" "$work/line.pgm" > "$work/native.txt" || exit 1
+node "$ROOT/tests/wasm/read_line_test.mjs" "$ROOT/zig-out/wasm/ocrz.wasm" "$work/model.ocrz" "$work/line.pgm" "$work/native.txt"

@@ -58,7 +58,7 @@ pub fn build(b: *std.Build) void {
 		.name = "ocrz",
 		.root_module = b.createModule(.{
 			.root_source_file = b.path("src/wasm.zig"),
-			.target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
+			.target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding, .cpu_features_add = std.Target.wasm.featureSet(&.{.simd128}) }),
 			.optimize = if (optimize == .Debug) .Debug else .ReleaseSmall,
 		}),
 	});

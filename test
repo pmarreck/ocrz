@@ -21,6 +21,7 @@ run "build developer tools" in_nix zig build tools -Doptimize=ReleaseSafe
 run "CLI contract" "$ROOT/tests/cli/cli_test"
 run "build WASM module" in_nix zig build wasm
 run "WASM contract" in_nix node "$ROOT/tests/wasm/wasm_test.mjs" "$ROOT/zig-out/wasm/ocrz.wasm"
+run "WASM read-line matches native" in_nix "$ROOT/tests/wasm/read_line_test"
 
 if [[ ${#failed[@]} -gt 0 ]]; then
 	printf '%d suite(s) failed: %s\n' "${#failed[@]}" "${failed[*]}"

@@ -21,7 +21,7 @@ pub const Score = extern struct {
 const ScoreFn = fn (std.mem.Allocator, []const u8, []const u8) core.metrics.Error!core.metrics.Score;
 
 /// Convert a (pointer, length) pair to a slice; NULL is valid only for length 0.
-fn bytes(ptr: ?[*]const u8, len: usize) ?[]const u8 {
+fn sliceOf(ptr: ?[*]const u8, len: usize) ?[]const u8 {
 	if (len == 0) return &.{};
 	const p = ptr orelse return null;
 	return p[0..len];
@@ -38,8 +38,8 @@ pub fn scoreWith(
 	out: ?*Score,
 ) Status {
 	const dest = out orelse return .invalid_argument;
-	const ref = bytes(reference, reference_length) orelse return .invalid_argument;
-	const hyp = bytes(hypothesis, hypothesis_length) orelse return .invalid_argument;
+	const ref = sliceOf(reference, reference_length) orelse return .invalid_argument;
+	const hyp = sliceOf(hypothesis, hypothesis_length) orelse return .invalid_argument;
 	const result = score(allocator, ref, hyp) catch |err| return switch (err) {
 		error.InvalidUtf8 => .invalid_utf8,
 		error.OutOfMemory => .out_of_memory,
@@ -68,4 +68,98 @@ pub fn wordScore(
 	out: ?*Score,
 ) Status {
 	return scoreWith(core.metrics.wordScore, allocator, reference, reference_length, hypothesis, hypothesis_length, out);
+}
+
+/// Opaque model handle behind ocrz_model.
+pub const Model = struct {
+	architecture: []const core.model.Layer,
+	params: []f32,
+};
+
+pub const Image = extern struct {
+	width: u32,
+	height: u32,
+	pixels: ?[*]u8,
+};
+
+/// Decode and validate a model file (architecture, class count, parameter count).
+pub fn modelLoad(allocator: std.mem.Allocator, bytes: ?[*]const u8, length: usize, out: ?*?*Model) Status {
+	const dest = out orelse return .invalid_argument;
+	const data = bytes orelse return .invalid_argument;
+	const decoded = core.weights.decode(allocator, data[0..length]) catch |err| return switch (err) {
+		error.OutOfMemory => .out_of_memory,
+		else => .invalid_model,
+	};
+	const architecture = core.recognize.architectureFor(decoded.meta.architecture) orelse {
+		decoded.deinit(allocator);
+		return .invalid_model;
+	};
+	if (decoded.meta.classes != core.charset.class_count or decoded.params.len != core.model.parameterCount(architecture)) {
+		decoded.deinit(allocator);
+		return .invalid_model;
+	}
+	const model = allocator.create(Model) catch {
+		decoded.deinit(allocator);
+		return .out_of_memory;
+	};
+	model.* = .{ .architecture = architecture, .params = decoded.params };
+	dest.* = model;
+	return .ok;
+}
+
+pub fn modelFree(allocator: std.mem.Allocator, model: ?*Model) void {
+	const m = model orelse return;
+	allocator.free(m.params);
+	allocator.destroy(m);
+}
+
+pub fn imageDecodePnm(allocator: std.mem.Allocator, bytes: ?[*]const u8, length: usize, out: ?*Image) Status {
+	const dest = out orelse return .invalid_argument;
+	const data = bytes orelse return .invalid_argument;
+	const img = core.image.decodePnm(allocator, data[0..length]) catch |err| return switch (err) {
+		error.OutOfMemory => .out_of_memory,
+		else => .invalid_image,
+	};
+	dest.* = .{ .width = img.width, .height = img.height, .pixels = img.pixels.ptr };
+	return .ok;
+}
+
+pub fn imageFree(allocator: std.mem.Allocator, image: ?*Image) void {
+	const img = image orelse return;
+	const pixels = img.pixels orelse return;
+	allocator.free(pixels[0 .. @as(usize, img.width) * img.height]);
+	img.pixels = null;
+}
+
+/// Copy strided rows into a packed line image and recognize it; the returned
+/// text is owned by `allocator` (null with length 0 for an empty result).
+pub fn readLine(allocator: std.mem.Allocator, model: ?*const Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, text: ?*?[*]u8, text_length: ?*usize) Status {
+	const m = model orelse return .invalid_argument;
+	const src = pixels orelse return .invalid_argument;
+	const text_out = text orelse return .invalid_argument;
+	const len_out = text_length orelse return .invalid_argument;
+	if (width == 0 or height == 0 or stride < width) return .invalid_image;
+	if (@as(u64, width) * height > core.image.max_pixels) return .invalid_image;
+	const line = core.image.Gray.init(allocator, width, height) catch return .out_of_memory;
+	defer line.deinit(allocator);
+	for (0..height) |y| @memcpy(line.pixels[y * width ..][0..width], src[y * stride ..][0..width]);
+	const read = core.recognize.readLine(allocator, m.architecture, m.params, line) catch |err| return switch (err) {
+		error.OutOfMemory => .out_of_memory,
+		error.InvalidModel => .invalid_model,
+	};
+	if (read.len == 0) {
+		allocator.free(read);
+		text_out.* = null;
+		len_out.* = 0;
+	} else {
+		text_out.* = read.ptr;
+		len_out.* = read.len;
+	}
+	return .ok;
+}
+
+pub fn textFree(allocator: std.mem.Allocator, text: ?[*]u8, text_length: usize) void {
+	const t = text orelse return;
+	if (text_length == 0) return;
+	allocator.free(t[0..text_length]);
 }
