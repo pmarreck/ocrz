@@ -3,19 +3,20 @@
 # with Tesseract (single-line mode, default and best English models), score
 # each against NNNNN.txt with `ocrz score`, and print corpus-level character
 # and word error rates (summed edits / summed reference length) and wall time.
-# Usage: tools/compare-tesseract EVAL_DIR MODEL
+# Usage: [TESSERACT_LANGS=eng+deu+fra] tools/compare-tesseract EVAL_DIR MODEL
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EVAL_DIR="${1:?usage: compare-tesseract EVAL_DIR MODEL}"
 MODEL="${2:?usage: compare-tesseract EVAL_DIR MODEL}"
 OCRZ="${OCRZ_BIN:-$ROOT/zig-out/bin/ocrz}"
-BEST="${TESSDATA_BEST:-$(nix build "$ROOT#tessdata-best-eng" --no-link --print-out-paths)}"
+BEST="${TESSDATA_BEST:-$(nix build "$ROOT#tessdata-best" --no-link --print-out-paths)}"
+LANGS="${TESSERACT_LANGS:-eng}"
 DEFAULT="$(dirname "$(readlink -f "$(command -v tesseract)")")/../share/tessdata"
 work="$(mktemp -d "${TMPDIR:-/tmp}/ocrz-compare.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 read_ocrz() { "$OCRZ" read-line --model "$MODEL" "$1"; }
-read_tess() { tesseract "$1" stdout --psm 7 -l eng --tessdata-dir "$2" 2>/dev/null; }
+read_tess() { tesseract "$1" stdout --psm 7 -l "$LANGS" --tessdata-dir "$2" 2>/dev/null; }
 
 engines=(ocrz tesseract-default tesseract-best)
 declare -A char_edits char_ref word_edits word_ref seconds

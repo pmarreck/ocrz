@@ -107,14 +107,20 @@
         # Fonts for synthetic training data: OFL-1.1, Apache-2.0 or Bitstream Vera
         # (DejaVu) licensed, pinned by flake.lock. The trainer splits them into
         # training and held-out sets by file-name hash.
-        # Tesseract's best-accuracy English LSTM model (Apache-2.0), the comparison
-        # baseline, pinned to a tessdata_best commit.
-        packages.tessdata-best-eng = pkgs.runCommandLocal "tessdata-best-eng" { } ''
+
+        # Tesseract's best-accuracy LSTM models (Apache-2.0) for English, German and
+        # French, the comparison baseline, pinned to one tessdata_best commit.
+        packages.tessdata-best = let
+          commit = "e12c65a915945e4c28e237a9b52bc4a8f39a0cec";
+          model = lang: hash: pkgs.fetchurl {
+            url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/${commit}/${lang}.traineddata";
+            inherit hash;
+          };
+        in pkgs.runCommandLocal "tessdata-best" { } ''
           mkdir -p $out
-          cp ${pkgs.fetchurl {
-            url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/e12c65a915945e4c28e237a9b52bc4a8f39a0cec/eng.traineddata";
-            hash = "sha256-goCu0Hgv4nJXpo6hD+fvMkyg+Nhb0v0UXRwrVgvLZro=";
-          }} $out/eng.traineddata
+          cp ${model "eng" "sha256-goCu0Hgv4nJXpo6hD+fvMkyg+Nhb0v0UXRwrVgvLZro="} $out/eng.traineddata
+          cp ${model "deu" "sha256-hAczHWqgIp3JJ2hcAaeTj8WmQdGpUk90g4zaxZnw0G4="} $out/deu.traineddata
+          cp ${model "fra" "sha256-kHdD2YkVyRo5Bt+/bki5dZg0Zpj+U6qnl+GgZP/KyRM="} $out/fra.traineddata
         '';
 
         packages.training-fonts = pkgs.symlinkJoin {

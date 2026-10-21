@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Fetch the BnL "ground truth newspapers before 1878" antiqua subset (CC0-1.0:
+# real 19th-century newspaper line scans with double-keyed transcriptions) into
+# corpus/cache/bnl/, verifying SHA-256. Idempotent.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DEST="$ROOT/corpus/cache/bnl"
+BASE="https://huggingface.co/datasets/biglam/bnl_ground_truth_newspapers_before_1878/resolve/ff6c9d603c72d917a7f5d0c4d27da16838c1ed51"
+mkdir -p "$DEST"
+failures=0
+fetch() { # name sha256
+	local file="$DEST/$1"
+	if [[ -f "$file" ]] && [[ "$(sha256sum "$file" | cut -d' ' -f1)" == "$2" ]]; then return 0; fi
+	curl -fsSL --retry 3 -o "$file.part" "$BASE/$1" || { echo "fetch failed: $1" >&2; failures=$((failures + 1)); return 1; }
+	if [[ "$(sha256sum "$file.part" | cut -d' ' -f1)" != "$2" ]]; then echo "hash mismatch: $1" >&2; failures=$((failures + 1)); return 1; fi
+	mv "$file.part" "$file"
+}
+fetch antiqua.jsonl.gz 5d42bebccbafeb7d74a5cb5edf8b9f31f3285c50a4285e7c727caaf3812eb200
+fetch antiqua.zip f17a41c4fbd24104d65161753106cfbc5e1122449281c1dd240d8c9d0cc118dc
+[[ $failures -eq 0 ]]
