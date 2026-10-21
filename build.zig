@@ -161,6 +161,17 @@ pub fn build(b: *std.Build) void {
 		engine_mod.addImport("cuda", cuda_mod);
 		engine_mod.addAnonymousImport("kernels_ptx", .{ .root_source_file = ptx });
 		gpu_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod })).step);
+		const device_mod = b.createModule(.{ .root_source_file = b.path("tools/gpu/device.zig"), .target = target, .optimize = optimize, .link_libc = true });
+		device_mod.addImport("ocrz", core_mod);
+		device_mod.addImport("cuda", cuda_mod);
+		device_mod.addImport("engine", engine_mod);
+		device_mod.addAnonymousImport("kernels_ptx", .{ .root_source_file = ptx });
+		gpu_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = device_mod })).step);
+		train.root_module.addImport("gpu_device", device_mod);
+	} else {
+		const no_device_mod = b.createModule(.{ .root_source_file = b.path("tools/gpu/no_device.zig") });
+		no_device_mod.addImport("ocrz", core_mod);
+		train.root_module.addImport("gpu_device", no_device_mod);
 	}
 
 	const tests = b.addTest(.{

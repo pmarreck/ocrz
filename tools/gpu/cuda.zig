@@ -36,7 +36,7 @@ pub const Buffer = struct {
 };
 
 /// Elementwise and layout kernels exported by tools/gpu/kernels.zig.
-pub const Kernel = enum(u8) { im2col, col2im, fill_bias, relu, relu_backward, mask_columns, max_pool, max_pool_backward, channel_sums };
+pub const Kernel = enum(u8) { im2col, col2im, fill_bias, relu, relu_backward, mask_columns, max_pool, max_pool_backward, channel_sums, sum_slices };
 const kernel_names = blk: {
 	const fields = @typeInfo(Kernel).@"enum".fields;
 	var names: [fields.len][:0]const u8 = undefined;
@@ -107,12 +107,29 @@ pub const Context = struct {
 	/// C = alpha * op(A) * op(B) + beta * C on device buffers (row-major,
 	/// leading dimensions as for the CPU gemm). Asynchronous; call synchronize.
 	pub fn gemm(self: *Context, trans_a: bool, trans_b: bool, m: u32, n: u32, k: u32, alpha: f32, a: Buffer, lda: u32, b: Buffer, ldb: u32, beta: f32, c: Buffer, ldc: u32) Error!void {
+		try self.launchGemm(trans_a, trans_b, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc, k, 0, 1);
+	}
+
+	/// gemm with the depth split into `splits` chunks computed in parallel into
+	/// `workspace` (at least splits * m * n floats), then summed in chunk order.
+	/// For small outputs with long reductions, such as weight gradients.
+	pub fn gemmSplitK(self: *Context, trans_a: bool, trans_b: bool, m: u32, n: u32, k: u32, alpha: f32, a: Buffer, lda: u32, b: Buffer, ldb: u32, beta: f32, c: Buffer, ldc: u32, workspace: Buffer, splits: u32) Error!void {
+		if (splits <= 1) return self.gemm(trans_a, trans_b, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+		const depth = 16;
+		const chunk = (k + splits - 1) / splits;
+		const k_chunk = (chunk + depth - 1) / depth * depth;
+		const used = (k + k_chunk - 1) / k_chunk;
+		try self.launchGemm(trans_a, trans_b, m, n, k, 1, a, lda, b, ldb, 0, workspace, n, k_chunk, m * n, used);
+		try self.launch(.sum_slices, m * n, .{ workspace, c, ldc, m, n, used, m * n, alpha, beta });
+	}
+
+	fn launchGemm(self: *Context, trans_a: bool, trans_b: bool, m: u32, n: u32, k: u32, alpha: f32, a: Buffer, lda: u32, b: Buffer, ldb: u32, beta: f32, c: Buffer, ldc: u32, k_chunk: u32, c_stride: u32, slices: u32) Error!void {
 		if (m == 0 or n == 0) return;
-		var args_storage = .{ a.ptr, lda, b.ptr, ldb, c.ptr, ldc, m, n, k, alpha, beta };
-		var args: [11]?*anyopaque = undefined;
-		inline for (0..11) |i| args[i] = @ptrCast(&args_storage[i]);
+		var args_storage = .{ a.ptr, lda, b.ptr, ldb, c.ptr, ldc, m, n, k, alpha, beta, k_chunk, c_stride };
+		var args: [13]?*anyopaque = undefined;
+		inline for (0..13) |i| args[i] = @ptrCast(&args_storage[i]);
 		const index: usize = @as(usize, @intFromBool(trans_a)) * 2 + @intFromBool(trans_b);
-		try check(self.api.cuLaunchKernel(self.gemm_kernels[index], (n + 63) / 64, (m + 63) / 64, 1, 16, 16, 1, 0, null, &args, null));
+		try check(self.api.cuLaunchKernel(self.gemm_kernels[index], (n + 63) / 64, (m + 63) / 64, slices, 16, 16, 1, 0, null, &args, null));
 	}
 
 	/// Launch an elementwise kernel over `threads` work items (256 per block).

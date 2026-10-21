@@ -24,6 +24,19 @@ pub const Sample = struct {
 /// Zero columns between packed samples, in input pixels.
 pub const separator: u32 = 16;
 
+const max_splits = 64;
+/// Enough thread blocks to fill an RTX 3080 Ti-class GPU several times over.
+const target_blocks = 512;
+/// Shortest depth chunk worth a split of its own.
+const min_split_depth = 1024;
+
+/// Split-K factor for an m x n output with depth k: the 64x64-tile GEMM
+/// launches only ceil(m/64)*ceil(n/64) blocks, too few for weight gradients.
+fn splitsFor(m: u32, n: u32, k: u32) u32 {
+	const tiles = ((m + 63) / 64) * ((n + 63) / 64);
+	return @max(1, @min(max_splits, target_blocks / tiles, k / min_split_depth));
+}
+
 /// Total horizontal downsampling of an architecture (product of pool widths).
 pub fn widthFactor(architecture: []const Layer) u32 {
 	var f: u32 = 1;
@@ -51,7 +64,50 @@ pub const Engine = struct {
 	grad_a: Buffer,
 	grad_b: Buffer,
 	grad_cols: Buffer,
+	/// Split-K partial products for weight gradients.
+	split_workspace: Buffer,
 	factor: u32,
+
+	/// Host threads for the per-sample CTC between the forward and backward passes.
+	ctc_threads: usize = 1,
+
+	/// Per-sample CTC loss and logit gradients over the downloaded classes x
+	/// frames map, striped across threads; each sample writes only its own frames.
+	const CtcJob = struct {
+		samples: []const Sample,
+		starts: []const u32,
+		factor: u32,
+		frames: usize,
+		map: []const f32,
+		grad_map: []f32,
+		losses: []f64,
+		failed: std.atomic.Value(bool) = .init(false),
+
+		fn run(self: *CtcJob, first: usize, stride: usize) void {
+			var i = first;
+			while (i < self.samples.len) : (i += stride) {
+				self.lossOne(i) catch self.failed.store(true, .monotonic);
+			}
+		}
+
+		fn lossOne(self: *CtcJob, i: usize) !void {
+			const gpa = std.heap.smp_allocator;
+			const classes = ocrz.charset.class_count;
+			const f0 = self.starts[i] / self.factor;
+			const n = self.samples[i].width / self.factor;
+			const scores = try gpa.alloc(f32, n * classes);
+			defer gpa.free(scores);
+			const grad_scores = try gpa.alloc(f32, n * classes);
+			defer gpa.free(grad_scores);
+			for (0..n) |t| for (0..classes) |cl| {
+				scores[t * classes + cl] = self.map[cl * self.frames + f0 + t];
+			};
+			self.losses[i] = try ocrz.ctc.loss(f32, gpa, scores, n, classes, self.samples[i].labels, grad_scores);
+			for (0..n) |t| for (0..classes) |cl| {
+				self.grad_map[cl * self.frames + f0 + t] = grad_scores[t * classes + cl];
+			};
+		}
+	};
 
 	fn shapeAt(architecture: []const Layer, layers: usize, width: u32) model.Shape {
 		return model.outputShape(architecture[0..layers], .{ .channels = 1, .height = ocrz.recognize.line_height, .width = width }) catch unreachable;
@@ -81,6 +137,7 @@ pub const Engine = struct {
 			.grad_a = undefined,
 			.grad_b = undefined,
 			.grad_cols = undefined,
+			.split_workspace = undefined,
 			.factor = factor,
 		};
 		errdefer self.deinit(allocator);
@@ -115,6 +172,12 @@ pub const Engine = struct {
 		self.grad_a = try self.own(allocator, max_activation);
 		self.grad_b = try self.own(allocator, max_activation);
 		self.grad_cols = try self.own(allocator, max_cols);
+		var max_weight: usize = 1;
+		for (architecture) |layer| switch (layer) {
+			.conv => |c| max_weight = @max(max_weight, c.weightLen()),
+			else => {},
+		};
+		self.split_workspace = try self.own(allocator, max_splits * max_weight);
 		return self;
 	}
 
@@ -226,22 +289,19 @@ pub const Engine = struct {
 		const grad_map = try allocator.alloc(f32, map.len);
 		defer allocator.free(grad_map);
 		@memset(grad_map, 0);
+		const losses = try allocator.alloc(f64, samples.len);
+		defer allocator.free(losses);
+		var ctc: CtcJob = .{ .samples = samples, .starts = starts, .factor = self.factor, .frames = frames, .map = map, .grad_map = grad_map, .losses = losses };
+		const workers = @max(1, @min(self.ctc_threads, samples.len));
+		const threads = try allocator.alloc(std.Thread, workers - 1);
+		defer allocator.free(threads);
+		for (threads, 1..) |*t, w| t.* = try std.Thread.spawn(.{}, CtcJob.run, .{ &ctc, w, workers });
+		ctc.run(0, workers);
+		for (threads) |t| t.join();
+		if (ctc.failed.load(.monotonic)) return error.CtcFailed;
+		// Summed in sample order so the result does not depend on scheduling.
 		var total: f64 = 0;
-		for (samples, starts) |s, start| {
-			const f0 = start / self.factor;
-			const n = s.width / self.factor;
-			const scores = try allocator.alloc(f32, n * classes);
-			defer allocator.free(scores);
-			const grad_scores = try allocator.alloc(f32, n * classes);
-			defer allocator.free(grad_scores);
-			for (0..n) |t| for (0..classes) |cl| {
-				scores[t * classes + cl] = map[cl * frames + f0 + t];
-			};
-			total += try ocrz.ctc.loss(f32, allocator, scores, n, classes, s.labels, grad_scores);
-			for (0..n) |t| for (0..classes) |cl| {
-				grad_map[cl * frames + f0 + t] = grad_scores[t * classes + cl];
-			};
-		}
+		for (losses) |l| total += l;
 
 		// Backward.
 		var grad = self.grad_a;
@@ -261,7 +321,7 @@ pub const Engine = struct {
 					const grad_weight = at(self.grads, self.offsets[i], c.weightLen());
 					const grad_bias = at(self.grads, self.offsets[i] + c.weightLen(), c.out_channels);
 					try self.ctx.launch(.mask_columns, oc * hw, .{ grad, self.masks[i], @as(u32, @intCast(out.channels * out.height)), @as(u32, @intCast(out.width)) });
-					try self.ctx.gemm(false, true, oc, k, hw, 1, grad, hw, self.cols[i], hw, 1, grad_weight, k);
+					try self.ctx.gemmSplitK(false, true, oc, k, hw, 1, grad, hw, self.cols[i], hw, 1, grad_weight, k, self.split_workspace, splitsFor(oc, k, hw));
 					try self.ctx.launchBlocks(.channel_sums, oc, 256, .{ grad, grad_bias, hw });
 					if (i > 0) {
 						try self.ctx.gemm(true, false, k, hw, oc, 1, weight, k, grad, hw, 0, self.grad_cols, hw);
@@ -335,6 +395,7 @@ test "packed GPU batch reproduces the summed CPU loss and gradients" {
 
 		var engine = try Engine.init(allocator, &ctx, architecture, 64 * factor + 8 * separator);
 		defer engine.deinit(allocator);
+		engine.ctc_threads = 2;
 		try engine.uploadParams(params);
 		try engine.zeroGrads();
 		const gpu_loss = try engine.step(allocator, &samples);

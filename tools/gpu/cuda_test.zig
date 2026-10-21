@@ -60,6 +60,50 @@ test "GPU GEMM matches the CPU reference for every transpose and awkward shapes"
 	};
 }
 
+test "split-K GEMM matches the CPU reference for a long reduction, with beta accumulation" {
+	var ctx = try openOrSkip();
+	defer ctx.deinit();
+	var prng = std.Random.DefaultPrng.init(0x5b1);
+	const random = prng.random();
+	// The weight-gradient shape: small output, long reduction (gout * colsᵀ).
+	const m: u32 = 20;
+	const n: u32 = 70;
+	const k: u32 = 5000;
+	const allocator = testing.allocator;
+	const a = try allocator.alloc(f32, m * k);
+	defer allocator.free(a);
+	const b = try allocator.alloc(f32, n * k);
+	defer allocator.free(b);
+	const c_ref = try allocator.alloc(f32, m * n);
+	defer allocator.free(c_ref);
+	const c_gpu = try allocator.alloc(f32, m * n);
+	defer allocator.free(c_gpu);
+	randomFill(random, a);
+	randomFill(random, b);
+	randomFill(random, c_ref);
+	@memcpy(c_gpu, c_ref);
+	gemm.gemmReference(f32, .no, .yes, 0.5, .{ .data = a, .rows = m, .cols = k, .stride = k }, .{ .data = b, .rows = n, .cols = k, .stride = k }, 1, .{ .data = c_ref, .rows = m, .cols = n, .stride = n });
+	const da = try ctx.alloc(a.len);
+	defer ctx.free(da);
+	const db = try ctx.alloc(b.len);
+	defer ctx.free(db);
+	const dc = try ctx.alloc(c_gpu.len);
+	defer ctx.free(dc);
+	for ([_]u32{ 1, 7, 64 }) |splits| {
+		const workspace = try ctx.alloc(splits * m * n);
+		defer ctx.free(workspace);
+		try ctx.upload(da, a);
+		try ctx.upload(db, b);
+		try ctx.upload(dc, c_gpu);
+		try ctx.gemmSplitK(false, true, m, n, k, 0.5, da, k, db, k, 1, dc, n, workspace, splits);
+		try ctx.synchronize();
+		const out = try allocator.alloc(f32, m * n);
+		defer allocator.free(out);
+		try ctx.download(dc, out);
+		for (c_ref, out) |r, g| try testing.expectApproxEqAbs(r, g, 2e-3);
+	}
+}
+
 const layers = ocrz.layers;
 
 fn openOrSkip() !cuda.Context {

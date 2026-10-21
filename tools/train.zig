@@ -3,6 +3,7 @@
 //! Usage: ocrz-train --fonts DIR [--fonts DIR ...] --corpus DIR --out MODEL
 //!                   [--threads N] [--batch N] [--steps N] [--lr X] [--seed N]
 //!                   [--eval-every N] [--eval-size N] [--resume MODEL]
+//!                   [--device cpu|gpu] [--gpu-columns N]
 //!
 //! Data-parallel synchronous training: every step draws `batch` samples, each
 //! seeded from (seed, step, index), so the data is reproducible. Workers pull
@@ -11,12 +12,15 @@
 //! sample varies, so float summation order (not the data) differs between runs. Fonts and books are
 //! split into training and held-out sets by a hash of their file names, and
 //! evaluation reports character error rate on a fixed held-out sample set.
+//! With --device gpu (a -Dgpu build), workers only render samples and the GPU
+//! computes the batch gradients in packed micro-batches of up to N columns.
 const std = @import("std");
 const ocrz = @import("ocrz");
 const render = @import("render");
 const sample = @import("sample");
 const text = @import("text");
 const corpus_split = @import("corpus_split");
+const gpu_device = @import("gpu_device");
 
 const Allocator = std.mem.Allocator;
 const model = ocrz.model;
@@ -40,6 +44,8 @@ const Config = struct {
 	eval_size: usize = 200,
 	clip: f32 = 5,
 	architecture: u16 = 1,
+	device: enum { cpu, gpu } = .cpu,
+	gpu_columns: u32 = 32768,
 };
 
 fn usage() noreturn {
@@ -47,7 +53,7 @@ fn usage() noreturn {
 		\\usage: ocrz-train --fonts DIR [--fonts DIR ...] --corpus DIR --out MODEL
 		\\                  [--threads N] [--batch N] [--steps N] [--lr X] [--seed N]
 		\\                  [--eval-every N] [--eval-size N] [--warmup N] [--resume MODEL]
-		\\                  [--architecture 1|2]
+		\\                  [--architecture 1|2] [--device cpu|gpu] [--gpu-columns N]
 		\\
 	, .{});
 	std.process.exit(2);
@@ -88,6 +94,10 @@ fn parseArgs(arena: Allocator, args: []const [:0]const u8) !Config {
 			config.eval_size = try std.fmt.parseInt(usize, value, 10);
 		} else if (std.mem.eql(u8, flag, "--architecture")) {
 			config.architecture = try std.fmt.parseInt(u16, value, 10);
+		} else if (std.mem.eql(u8, flag, "--device")) {
+			config.device = std.meta.stringToEnum(@TypeOf(config.device), value) orelse usage();
+		} else if (std.mem.eql(u8, flag, "--gpu-columns")) {
+			config.gpu_columns = try std.fmt.parseInt(u32, value, 10);
 		} else usage();
 	}
 	if (config.font_dirs.items.len == 0 or config.corpus_dir == null or config.out == null) usage();
@@ -118,6 +128,8 @@ const Worker = struct {
 	loss_sum: f64 = 0,
 	frames: usize = 0,
 	failures: usize = 0,
+	/// GPU mode: render samples into these slots (by index) instead of training.
+	rendered: ?[]?sample.Sample = null,
 
 	fn run(self: *Worker) void {
 		@memset(self.grads, 0);
@@ -129,11 +141,20 @@ const Worker = struct {
 		while (true) {
 			const index = self.next.fetchAdd(1, .monotonic);
 			if (index >= self.count) break;
+			if (self.rendered) |slots| {
+				slots[index] = self.render(index) catch null;
+				continue;
+			}
 			self.trainOne(self.arena.allocator(), index) catch {
 				self.failures += 1;
 			};
 			_ = self.arena.reset(.retain_capacity);
 		}
+	}
+
+	fn render(self: *Worker, index: usize) !sample.Sample {
+		var prng = std.Random.DefaultPrng.init(sampleSeed(self.seed, self.step, index));
+		return sample.make(std.heap.smp_allocator, prng.random(), self.source, self.options);
 	}
 
 	fn trainOne(self: *Worker, gpa: Allocator, index: usize) !void {
@@ -254,6 +275,22 @@ fn evaluate(config: Config, params: []const f32, source: sample.Source, options:
 	return .{ .cer = cer, .text = evaluators[0].example_text, .read = evaluators[0].example_read };
 }
 
+/// Sends the rendered batch to the GPU and frees it; failed renders count as failures.
+fn gpuGradients(device: *gpu_device.Device, gpa: Allocator, params: []const f32, slots: []?sample.Sample, total_grad: []f32) !struct { loss: f64, failures: usize } {
+	var lines: std.ArrayList(gpu_device.Line) = .empty;
+	defer lines.deinit(gpa);
+	defer for (slots) |*slot| if (slot.*) |s| {
+		s.deinit(std.heap.smp_allocator);
+		slot.* = null;
+	};
+	var failures: usize = 0;
+	for (slots) |slot| {
+		if (slot) |s| try lines.append(gpa, .{ .pixels = s.pixels, .width = s.width, .labels = s.labels }) else failures += 1;
+	}
+	const loss = try device.batchGradients(gpa, params, lines.items, total_grad);
+	return .{ .loss = loss, .failures = failures };
+}
+
 pub fn main(init: std.process.Init) !void {
 	const gpa = std.heap.smp_allocator;
 	const io = init.io;
@@ -300,11 +337,21 @@ pub fn main(init: std.process.Init) !void {
 	const reducers = try gpa.alloc(Reducer, config.threads);
 	const chunk = (params.len + config.threads - 1) / config.threads;
 	for (reducers, 0..) |*r, i| r.* = .{ .workers = workers, .total = total_grad, .begin = @min(i * chunk, params.len), .end = @min((i + 1) * chunk, params.len) };
+	const rendered: ?[]?sample.Sample = if (config.device == .gpu) try gpa.alloc(?sample.Sample, config.batch) else null;
+	var device: ?*gpu_device.Device = null;
+	if (rendered) |slots| {
+		if (!gpu_device.available) std.debug.print("--device gpu needs a build with -Dgpu=true\n", .{});
+		@memset(slots, null);
+		device = try gpu_device.Device.create(gpa, architecture, config.gpu_columns);
+		device.?.setHostThreads(config.threads);
+		for (workers) |*w| w.rendered = slots;
+	}
 
 	var best_cer: f64 = std.math.inf(f64);
 	var window_loss: f64 = 0;
 	var window_samples: usize = 0;
 	var window_start = std.Io.Timestamp.now(io, .awake);
+	var window_gpu_ns: i96 = 0;
 	var step = start_step;
 	while (step < config.steps) : (step += 1) {
 		next_sample.store(0, .monotonic);
@@ -319,8 +366,16 @@ pub fn main(init: std.process.Init) !void {
 			loss_sum += w.loss_sum;
 			failures += w.failures;
 		}
-		for (reducers, threads) |*r, *t| t.* = try std.Thread.spawn(.{}, Reducer.run, .{r});
-		for (threads) |t| t.join();
+		if (rendered) |slots| {
+			const gpu_start = std.Io.Timestamp.now(io, .awake);
+			const result = try gpuGradients(device.?, gpa, params, slots, total_grad);
+			window_gpu_ns += gpu_start.durationTo(std.Io.Timestamp.now(io, .awake)).nanoseconds;
+			loss_sum = result.loss;
+			failures = result.failures;
+		} else {
+			for (reducers, threads) |*r, *t| t.* = try std.Thread.spawn(.{}, Reducer.run, .{r});
+			for (threads) |t| t.join();
+		}
 		const good = config.batch - failures;
 		if (good == 0) return error.AllSamplesFailed;
 		const scale = 1 / @as(f32, @floatFromInt(good));
@@ -334,9 +389,12 @@ pub fn main(init: std.process.Init) !void {
 		if ((step + 1) % 10 == 0) {
 			const now = std.Io.Timestamp.now(io, .awake);
 			const secs = @as(f64, @floatFromInt(window_start.durationTo(now).nanoseconds)) / 1e9;
-			std.debug.print("step {d} loss {d:.3} grad-norm {d:.2} lr {e:.2} {d:.0} lines/s failures {d}\n", .{
+			std.debug.print("step {d} loss {d:.3} grad-norm {d:.2} lr {e:.2} {d:.0} lines/s failures {d}", .{
 				step + 1, window_loss / @as(f64, @floatFromInt(window_samples)), norm, lr, @as(f64, @floatFromInt(window_samples)) / secs, failures,
 			});
+			if (rendered != null) std.debug.print(" gpu {d:.0}%", .{@as(f64, @floatFromInt(window_gpu_ns)) / 1e7 / secs});
+			std.debug.print("\n", .{});
+			window_gpu_ns = 0;
 			window_loss = 0;
 			window_samples = 0;
 			window_start = now;

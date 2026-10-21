@@ -4,7 +4,8 @@
 /// Tiled SGEMM with comptime transposes: C = alpha * op(A) * op(B) + beta * C,
 /// row-major with explicit leading dimensions. 16x16 thread blocks compute a
 /// 64x64 tile of C, each thread a 4x4 register sub-tile; A and B tiles of depth
-/// 16 are staged through shared memory.
+/// 16 are staged through shared memory. Split-K: grid z selects a depth chunk
+/// [z*k_chunk, +k_chunk) and an output slice at c + z*c_stride.
 fn Gemm(comptime trans_a: bool, comptime trans_b: bool) type {
 	return struct {
 		const tile = 64;
@@ -12,14 +13,18 @@ fn Gemm(comptime trans_a: bool, comptime trans_b: bool) type {
 		var a_tile: [depth][tile]f32 addrspace(.shared) = undefined;
 		var b_tile: [depth][tile]f32 addrspace(.shared) = undefined;
 
-		fn kernel(a: [*]addrspace(.global) const f32, lda: u32, b: [*]addrspace(.global) const f32, ldb: u32, c: [*]addrspace(.global) f32, ldc: u32, m: u32, n: u32, k: u32, alpha: f32, beta: f32) callconv(.kernel) void {
+		fn kernel(a: [*]addrspace(.global) const f32, lda: u32, b: [*]addrspace(.global) const f32, ldb: u32, c_base: [*]addrspace(.global) f32, ldc: u32, m: u32, n: u32, k_total: u32, alpha: f32, beta: f32, k_chunk: u32, c_stride: u32) callconv(.kernel) void {
+			const z = @workGroupId(2);
+			const c = c_base + z * c_stride;
+			const k_begin = z * k_chunk;
+			const k = @min(k_total, k_begin + k_chunk);
 			const tx = @workItemId(0);
 			const ty = @workItemId(1);
 			const row0 = @workGroupId(1) * tile;
 			const col0 = @workGroupId(0) * tile;
 			const tid = ty * 16 + tx;
 			var acc: [4][4]f32 = @splat(@splat(0));
-			var k0: u32 = 0;
+			var k0: u32 = k_begin;
 			while (k0 < k) : (k0 += depth) {
 				inline for (0..4) |i| {
 					const e = tid * 4 + i;
@@ -207,4 +212,21 @@ comptime {
 	@export(&maxPool, .{ .name = "max_pool" });
 	@export(&maxPoolBackward, .{ .name = "max_pool_backward" });
 	@export(&channelSums, .{ .name = "channel_sums" });
+}
+
+/// Split-K reduction: c[r*ldc+col] = alpha * sum over `slices` partial m x n
+/// products (each `stride` apart in `parts`) + beta * c, summed in slice order.
+fn sum_slices(parts: [*]addrspace(.global) const f32, c: [*]addrspace(.global) f32, ldc: u32, m: u32, n: u32, slices: u32, stride: u32, alpha: f32, beta: f32) callconv(.kernel) void {
+	const i = globalIndex();
+	if (i >= m * n) return;
+	var sum: f32 = 0;
+	var s: u32 = 0;
+	while (s < slices) : (s += 1) sum += parts[s * stride + i];
+	const at = (i / n) * ldc + i % n;
+	const prior = if (beta == 0) 0 else beta * c[at];
+	c[at] = alpha * sum + prior;
+}
+
+comptime {
+	@export(&sum_slices, .{ .name = "sum_slices" });
 }
