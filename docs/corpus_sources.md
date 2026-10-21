@@ -65,6 +65,14 @@ halftone, low dpi) on top of these designs.
 | Tesseract langdata / langdata_lstm | https://github.com/tesseract-ocr/langdata_lstm | Apache-2.0 (repository license) | Training text, wordlists, unicharsets, per-language config | ~100+ language and script directories | Training with caution, evaluation never | Repository license is Apache-2.0, but text provenance is not documented. A 2018 third-party blog says it came from "a huge corpus of text coming from the web" (not confirmed by official docs). The README notes some languages were trained with commercial fonts. Using Tesseract's own training text also blurs the "independent of Tesseract" story. |
 | Unicode CLDR exemplar characters | https://cldr.unicode.org | Unicode License v3 (from memory; not re-quoted today) | Per-locale required character sets | Small | Training (charset design) | Use to define which glyphs each language model must cover and to generate coverage-forcing synthetic lines. |
 
+The Gutenberg books we use are listed with SHA-256 hashes in
+`tools/text_corpus.manifest` and fetched by `tools/fetch-text-corpus`. Besides
+the English set, the manifest holds about a dozen mostly 19th-century prose
+books each in German, French, Dutch, Spanish, Italian and Portuguese, chosen
+from the official catalog by language field. Gutenberg has no Luxembourgish
+texts. Each added book has under 0.5% of its body characters outside the
+recognizer alphabet.
+
 Web-crawl corpora (OSCAR, CC-100, FineWeb and similar) are omitted on purpose.
 Their wrappers carry permissive licenses, but the underlying pages are
 copyrighted, which makes them a poor fit for MIT-published weights.
