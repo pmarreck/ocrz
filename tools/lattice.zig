@@ -198,6 +198,96 @@ pub fn oracleEdits(allocator: Allocator, slots: lm.Slots, reference: []const u32
 	return best;
 }
 
+/// The oracle's reading itself: a fewest-edit reading of the lattice, ties
+/// broken toward the most probable single path (sum of its entries' scores).
+/// Same dynamic program as oracleEdits over (entry, reference prefix) cells,
+/// ranked by (edits, -score), with back-pointers to recover one entry per slot.
+pub fn oraclePath(allocator: Allocator, slots: lm.Slots, reference: []const u32) Allocator.Error![]u32 {
+	const width = reference.len + 1;
+	const none = std.math.maxInt(u32);
+	const Cell = struct {
+		cost: usize,
+		score: f64,
+		/// Entry index the cell came from (itself for a deleted reference
+		/// character, none for the start), and its reference prefix.
+		from: u32,
+		from_j: u32,
+		fn offer(cell: *@This(), cost: usize, score: f64, from: u32, from_j: usize) void {
+			if (cost < cell.cost or (cost == cell.cost and score > cell.score)) cell.* = .{ .cost = cost, .score = score, .from = from, .from_j = @intCast(from_j) };
+		}
+	};
+	const infinity = std.math.maxInt(usize) / 2;
+	const cells = try allocator.alloc(Cell, slots.entries.len * width);
+	defer allocator.free(cells);
+	const start = try allocator.alloc(Cell, width);
+	defer allocator.free(start);
+	for (start, 0..) |*c, j| c.* = .{ .cost = j, .score = 0, .from = none, .from_j = 0 };
+	for (0..slots.count()) |s| {
+		const base: u32 = if (s == 0) 0 else slots.ends[s - 1];
+		for (slots.slot(s), 0..) |e, k| {
+			const idx = base + @as(u32, @intCast(k));
+			const row = cells[idx * width ..][0..width];
+			@memset(row, .{ .cost = infinity, .score = -std.math.inf(f64), .from = none, .from_j = 0 });
+			const prev_base: u32 = if (s <= 1) 0 else slots.ends[s - 2];
+			const prev_count: usize = if (s == 0) 1 else slots.slot(s - 1).len;
+			for (0..prev_count) |r| {
+				const p: u32 = if (s == 0) none else prev_base + @as(u32, @intCast(r));
+				const prow = if (s == 0) start else cells[p * width ..][0..width];
+				const pc = if (s == 0) unmatched else slots.entries[p].class;
+				const collapses = e.class == 0 or pc == e.class;
+				for (0..width) |j| {
+					if (prow[j].cost >= infinity) continue;
+					const sc = prow[j].score + e.log_prob;
+					if (collapses) {
+						row[j].offer(prow[j].cost, sc, p, j);
+					} else {
+						row[j].offer(prow[j].cost + 1, sc, p, j); // insert e.class
+						if (j < reference.len) row[j + 1].offer(prow[j].cost + @intFromBool(reference[j] != e.class), sc, p, j);
+					}
+				}
+			}
+			for (1..width) |j| row[j].offer(row[j - 1].cost + 1, row[j - 1].score, idx, j - 1); // deletions
+		}
+	}
+	// Best final cell, then walk back one entry per slot.
+	const last_base: u32 = if (slots.count() <= 1) 0 else slots.ends[slots.count() - 2];
+	var idx: u32 = none;
+	var best: Cell = .{ .cost = infinity, .score = -std.math.inf(f64), .from = none, .from_j = 0 };
+	if (slots.count() > 0) for (0..slots.slot(slots.count() - 1).len) |k| {
+		const i = last_base + @as(u32, @intCast(k));
+		const c = cells[i * width + reference.len];
+		if (c.cost < best.cost or (c.cost == best.cost and c.score > best.score)) {
+			best = c;
+			idx = i;
+		}
+	};
+	const chosen = try allocator.alloc(u32, slots.count());
+	defer allocator.free(chosen);
+	var s = slots.count();
+	var j: usize = reference.len;
+	while (idx != none) {
+		const c = cells[idx * width + j];
+		if (c.from == idx) {
+			j = c.from_j;
+			continue;
+		}
+		s -= 1;
+		chosen[s] = idx;
+		idx = c.from;
+		j = c.from_j;
+	}
+	std.debug.assert(s == 0);
+	var out: std.ArrayList(u32) = .empty;
+	errdefer out.deinit(allocator);
+	var previous: u32 = unmatched;
+	for (chosen) |i| {
+		const class = slots.entries[i].class;
+		if (class != 0 and class != previous) try out.append(allocator, class);
+		previous = class;
+	}
+	return out.toOwnedSlice(allocator);
+}
+
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;
@@ -370,5 +460,67 @@ test "the oracle equals a brute-force minimum over every path" {
 			if (s == n_slots) break;
 		}
 		try testing.expectEqual(best, try oracleEdits(testing.allocator, slots, reference[0..ref_len]));
+	}
+}
+
+test "the oracle path is a fewest-edit reading, and the most probable single path among them" {
+	const classes = 4;
+	var prng = std.Random.DefaultPrng.init(17);
+	const random = prng.random();
+	var entries: [32]Entry = undefined;
+	var ends: [8]u32 = undefined;
+	for (0..300) |_| {
+		const n_slots = 1 + random.uintLessThan(usize, 6);
+		var n: u32 = 0;
+		for (0..n_slots) |s| {
+			for (0..classes) |c| if (random.uintLessThan(u8, 3) == 0 or c == s % classes) {
+				entries[n] = .{ .class = @intCast(c), .log_prob = -random.float(f32) * 3 };
+				n += 1;
+			};
+			ends[s] = n;
+		}
+		const slots: lm.Slots = .{ .entries = entries[0..n], .ends = ends[0..n_slots] };
+		var reference: [5]u32 = undefined;
+		const ref_len = random.uintLessThan(usize, 6);
+		for (reference[0..ref_len]) |*r| r.* = if (random.uintLessThan(u8, 8) == 0) unmatched else 1 + random.uintLessThan(u32, classes - 1);
+		const path = try oraclePath(testing.allocator, slots, reference[0..ref_len]);
+		defer testing.allocator.free(path);
+		// Brute force: fewest edits, then best single-path score; and the best
+		// single-path score of the oracle's own reading.
+		var best_edits: usize = std.math.maxInt(usize);
+		var best_score: f64 = -std.math.inf(f64);
+		var path_score: f64 = -std.math.inf(f64);
+		var choice = [_]usize{0} ** 8;
+		while (true) {
+			var labels: [8]u32 = undefined;
+			var len: usize = 0;
+			var previous: u32 = unmatched;
+			var score: f64 = 0;
+			for (0..n_slots) |s| {
+				const e = slots.slot(s)[choice[s]];
+				score += e.log_prob;
+				if (e.class != 0 and e.class != previous) {
+					labels[len] = e.class;
+					len += 1;
+				}
+				previous = e.class;
+			}
+			const edits = levenshtein(labels[0..len], reference[0..ref_len]);
+			if (edits < best_edits or (edits == best_edits and score > best_score)) {
+				best_edits = edits;
+				best_score = score;
+			}
+			if (std.mem.eql(u32, labels[0..len], path)) path_score = @max(path_score, score);
+			var s: usize = 0;
+			while (s < n_slots) : (s += 1) {
+				choice[s] += 1;
+				if (choice[s] < slots.slot(s).len) break;
+				choice[s] = 0;
+			}
+			if (s == n_slots) break;
+		}
+		try testing.expectEqual(best_edits, levenshtein(path, reference[0..ref_len]));
+		try testing.expectEqual(best_edits, try oracleEdits(testing.allocator, slots, reference[0..ref_len]));
+		try testing.expectApproxEqAbs(best_score, path_score, 1e-5);
 	}
 }
