@@ -2,14 +2,20 @@
 # Build a fixed evaluation set from the BnL antiqua lines: every 19th line
 # (1,015 of 19,282), converted to 8-bit grayscale PGM, with its transcription.
 # Output: corpus/cache/eval/bnl-antiqua-v1/NNNNN.{pgm,txt}. Idempotent.
+# SPLIT=val takes a disjoint set (line number mod 19 == 10) into
+# bnl-antiqua-val-v1, for choosing training recipes without touching the test set.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="$ROOT/corpus/cache/bnl"
-OUT="$ROOT/corpus/cache/eval/bnl-antiqua-v1"
+case "${SPLIT:-test}" in
+	test) OUT="$ROOT/corpus/cache/eval/bnl-antiqua-v1"; residue=1 ;;
+	val) OUT="$ROOT/corpus/cache/eval/bnl-antiqua-val-v1"; residue=10 ;;
+	*) echo "SPLIT must be test or val" >&2; exit 2 ;;
+esac
 mkdir -p "$OUT"
 work="$(mktemp -d "${TMPDIR:-/tmp}/ocrz-bnl.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-zcat "$SRC/antiqua.jsonl.gz" | nix shell nixpkgs#jq -c jq -r 'select(.font == "antiqua") | [.img, .text] | @tsv' | awk -F'\t' 'NR % 19 == 1' > "$work/selected.tsv"
+zcat "$SRC/antiqua.jsonl.gz" | nix shell nixpkgs#jq -c jq -r 'select(.font == "antiqua") | [.img, .text] | @tsv' | awk -F'\t' -v r="$residue" 'NR % 19 == r' > "$work/selected.tsv"
 cut -f1 "$work/selected.tsv" > "$work/names"
 nix shell nixpkgs#unzip -c unzip -q -o -j "$SRC/antiqua.zip" $(cat "$work/names") -d "$work/png"
 n=0
