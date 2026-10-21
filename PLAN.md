@@ -1,18 +1,17 @@
 # PLAN
 
 
-- [ ] Quotes: scoring reports strict and quote-folded CER (one fold table, tested over the whole set); reader output keeps printed quotes, an optional output layer folds them (context: docs/plan_context/layered-pipeline.md)
+- [x] Quotes: ocrz score --fold-quotes and both scores from score-pages; reader output keeps printed quotes (optional folding output layer deferred) (done 2026-10-21 13:58 EDT, 51fe766)
 - [ ] Word layer leaves ~1.7 points: oracle ~2% vs 3.73% CER on BnL validation at saturation; error-analyze the picks (search errors vs scoring errors) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Handoff format by experiment: lattice chosen over top-k (test 4.53% vs 4.66%, full logits 4.52%) (done 2026-10-21 14:05 EDT, aa9a640)
 - [ ] Layered pipeline (BDFN): layout -> glyph lattice -> word layer -> ordering -> line joiner -> dehyphenator -> output with provenance; each layer separately tested, pluggable, weighted; LM decoder goes into read-page as the word layer (context: docs/plan_context/layered-pipeline.md)
-- [ ] Confusable pairs (rn/m, cl/d, li/h, ri/n, vv/w, in/m): measure confusion counts on BnL and NOD, then targeted synthetic lines plus a tracking (tight letter spacing) augmentation (context: docs/plan_context/layered-pipeline.md)
+- [ ] Confusable pairs: measured, a small share (4-5% of error regions; biggest is old-style 1 read as I, 220 on NOD); low priority: targeted synthetic lines plus a tracking (tight letter spacing) augmentation (context: docs/plan_context/layered-pipeline.md)
 - [x] Repo made private (BDFN, 2026-10-21 09:07 EDT) (done 2026-10-21 09:10 EDT)
 - [x] License: all rights reserved (BDFN) (done 2026-10-21 09:20 EDT)
 - [ ] Train on real lines (BDFN: train on anything licensed for it): BnL antiqua+fraktur except the validation and test residues, then GT4HistOCR; trainer needs a real-line source mixed with synthetic
 - [x] Architecture 2 vs 1: no accuracy or doubled-letter difference, 1.5x slower training; architecture 1 stays (done 2026-10-21 06:50 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Architecture 3 (third temporal layer) vs 1 from scratch: better on synthetic, not on real lines; architecture 1 stays (done 2026-10-21 07:50 EDT)
 - [ ] Run 5: architecture 1 from scratch to step 16500 (unframed recipe, Fraktur fonts), compare with run4-final on validation
-- [x] Fix GPU-trainer host memory growth (cross-thread frees in SmpAllocator; run 4 OOM at step ~9400, 43 GB) (done 2026-10-21 05:31 EDT, cb45f0f)
 - [x] Run 4: unframed recipe to step 16500 on the GPU with Fraktur fonts, prior alpha 1.0; test CER 6.22% engine, 4.68% with LM (Tesseract-best 4.89%) (done 2026-10-21 06:11 EDT, da12363) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Ablation v6, full recipe framed: 16.8% vs 7.7% unframed, framing stays off (done 2026-10-21 06:59 EDT)
 - [ ] Language model (BDFN: whole-word and context layers): multilingual Romance+Germanic character LM plus word lexicon bonus in beam search; measure on BnL validation and private scans; ship as an optional data file (context: docs/plan_context/real-scan-accuracy.md)
