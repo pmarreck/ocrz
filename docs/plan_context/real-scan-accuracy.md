@@ -53,3 +53,32 @@ the model stays normalized.
 
 At a few bytes per n-gram in a compact format, 1-3 M n-grams would be a
 several-megabyte data file, comparable to the 4 MB recognizer itself.
+
+## Tesseract 5.5.3 on the test set, corrected scoring
+
+`TESSERACT_LANGS=eng+deu+fra` (the BnL lines are French and German; English
+only is markedly worse: best 6.80%, default 8.05%).
+
+| engine | test CER | test WER |
+|---|---|---|
+| tesseract-best | 4.89% | 16.25% |
+| tesseract-default | 6.29% | 19.66% |
+
+## Recipe ablations (2026-10-21)
+
+Each variant fine-tunes run1-final for 1,500 GPU steps of 800 lines (same seed
+and schedule) and is scored on validation with best-path decoding. "run2
+recipe" is the current data pipeline with ink spread and erosion,
+neighbor-line fragments and bilevel thresholding switched off.
+
+| variant | validation CER |
+|---|---|
+| run1-final (no fine-tuning) | 15.08% |
+| run3, CPU, step 5000 | 19.43% |
+| v0: run2 recipe | 18.99% |
+| v1: run2 recipe without training-time framing | 8.79% |
+
+Framing training lines with inference-style paper margins was the
+regression; the other changes help once it is off. v1 with prior correction
+(alpha 1.0) reads validation at 7.77% best path and 5.04% with the 7-gram
+language model.
