@@ -25,16 +25,18 @@ pub const Profile = struct {
 	low_resolution: f32 = 0.35,
 	blur: f32 = 0.7,
 	noise: f32 = 0.85,
+	/// 1-bit scans (many PDFs): thresholded after everything else.
+	bilevel: f32 = 0.25,
 
 	/// Every effect at full probability, for showcases and stress tests.
 	pub const everything: Profile = .{
 		.rotate = 1, .shear = 1, .curl = 1, .ink_spread = 1, .ink_erosion = 1, .age = 1, .coffee = 1, .water = 1,
-		.bleed = 1, .gutter = 1, .low_resolution = 1, .blur = 1, .noise = 1,
+		.bleed = 1, .gutter = 1, .low_resolution = 1, .blur = 1, .noise = 1, .bilevel = 1,
 	};
 	/// No effects: the clean rendering.
 	pub const none: Profile = .{
 		.rotate = 0, .shear = 0, .curl = 0, .ink_spread = 0, .ink_erosion = 0, .age = 0, .coffee = 0, .water = 0,
-		.bleed = 0, .gutter = 0, .low_resolution = 0, .blur = 0, .noise = 0,
+		.bleed = 0, .gutter = 0, .low_resolution = 0, .blur = 0, .noise = 0, .bilevel = 0,
 	};
 };
 
@@ -128,6 +130,7 @@ pub fn degradeLine(allocator: Allocator, line: Gray, verso: ?Gray, random: Rando
 	if (chance(random, profile.low_resolution)) try degrade.lowResolution(allocator, line, between(random, 1.3, 3));
 	if (chance(random, profile.blur)) try degrade.blur(allocator, line, between(random, 0.3, 1.3));
 	if (chance(random, profile.noise)) degrade.noise(line, random, between(random, 2, 10), between(random, 0, 0.004));
+	if (chance(random, profile.bilevel)) degrade.binarize(line, between(random, 0.35, 0.6));
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
@@ -216,5 +219,17 @@ test "geometry never pushes ink off the canvas, even on long lines" {
 			try testing.expectEqual(@as(u8, 255), img.at(0, @intCast(y)));
 			try testing.expectEqual(@as(u8, 255), img.at(img.width - 1, @intCast(y)));
 		}
+	}
+}
+
+test "bilevel scanning comes last: a bilevel line holds only pure ink and paper" {
+	var profile = Profile.everything;
+	profile.bilevel = 1;
+	for (0..10) |seed| {
+		const img = try strokeLine(testing.allocator);
+		defer img.deinit(testing.allocator);
+		var prng = Random.DefaultPrng.init(seed);
+		try degradeLine(testing.allocator, img, null, prng.random(), profile);
+		for (img.pixels) |p| try testing.expect(p == 0 or p == 255);
 	}
 }

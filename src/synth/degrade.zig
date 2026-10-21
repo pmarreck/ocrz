@@ -331,6 +331,29 @@ pub fn lowResolution(allocator: Allocator, image: Gray, factor: f32) Allocator.E
 	};
 }
 
+/// Bilevel scanning: threshold to pure ink (0) and paper (255) at `split`
+/// (0..1) of the way from the line's ink level to its paper level (1st and
+/// 99th percentiles, so stray specks do not set the range), as 1-bit scans
+/// and fax-style PDF compression store pages.
+pub fn binarize(image: Gray, split: f32) void {
+	var histogram = [_]usize{0} ** 256;
+	for (image.pixels) |p| histogram[p] += 1;
+	const ink: f32 = @floatFromInt(percentile(&histogram, image.pixels.len / 100));
+	const paper: f32 = @floatFromInt(percentile(&histogram, image.pixels.len - 1 - image.pixels.len / 100));
+	const threshold = ink + split * (paper - ink);
+	for (image.pixels) |*p| p.* = if (@as(f32, @floatFromInt(p.*)) <= threshold) 0 else 255;
+}
+
+/// The gray level of the pixel at `rank` (0-based) in sorted order.
+fn percentile(histogram: *const [256]usize, rank: usize) u8 {
+	var count: usize = 0;
+	for (histogram, 0..) |h, level| {
+		count += h;
+		if (count > rank) return @intCast(level);
+	}
+	return 255;
+}
+
 /// Ink spread: each pixel takes the darkest value within `radius` (a gray
 /// min filter, i.e. dilation of the ink), blended in by `strength` 0..1, as
 /// absorbent newsprint fattens strokes. Never lightens.
@@ -626,4 +649,25 @@ test "ink spread thickens strokes and ink erosion thins them, monotonically" {
 	try inkSpread(testing.allocator, untouched, 1, 0);
 	try inkErosion(testing.allocator, untouched, 0, 1);
 	try testing.expectEqualSlices(u8, original.pixels, untouched.pixels);
+}
+
+test "binarize leaves only pure ink and paper, splitting at the chosen point" {
+	const img = try Gray.init(testing.allocator, 64, 1);
+	defer img.deinit(testing.allocator);
+	// A ramp from ink (20) to paper (240), as along a blurred stroke edge.
+	for (img.pixels, 0..) |*p, i| p.* = @intCast(20 + i * 220 / 63);
+	const ramp = try testing.allocator.dupe(u8, img.pixels);
+	defer testing.allocator.free(ramp);
+	binarize(img, 0.5);
+	for (img.pixels, ramp) |p, before| {
+		try testing.expect(p == 0 or p == 255);
+		// Midpoint between ink 20 and paper 240 is 130.
+		try testing.expectEqual(@as(u8, if (before <= 130) 0 else 255), p);
+	}
+	// A lower split point keeps less ink.
+	@memcpy(img.pixels, ramp);
+	binarize(img, 0.3);
+	var ink: usize = 0;
+	for (img.pixels) |p| ink += @intFromBool(p == 0);
+	try testing.expect(ink < 32);
 }
