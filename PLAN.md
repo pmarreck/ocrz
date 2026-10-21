@@ -20,6 +20,8 @@
 - [ ] Private scans (tools/adjudicate-scans, 145 pages): ocrz 38,621 valid words vs Tesseract 39,421; next look at the remaining worst pages (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Polarity-blind layout: ink as strong deviation from the local median (either direction); tests on inverted and diagonal-seam pages; then drop the two-pass read (fe4125b)
 - [ ] Whole-word shape layer for low-confidence words: lexicon candidates scored by CTC forced alignment over the word's frames plus an ascender/descender profile match (own weight) plus LM context; measure on BnL validation with cost
+- [ ] BnL reference audit (review page, verdicts in its db): 21 truncation candidates; then a ~100-line random sample to estimate the key's own error rate; then lines where ocrz and Tesseract agree against the key
+- [ ] Exclude BDFN-confirmed bad references from scoring for every engine; rescore Tesseract and ocrz on the cleaned sets
 - [ ] Human baseline for muddled text: ~100 badly degraded real lines (BnL plus worst private crops), a review page, BDFN transcribes blind; measure human CER vs ocrz
 - [ ] Paired significance test (per-line bootstrap) in the evaluation tools, reported with every comparison
 - [ ] Apple Vision baseline on a fixed set (on the Mac, once BDFN allows; files on local disk only)
