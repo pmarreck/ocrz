@@ -115,7 +115,7 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 		defer if (verso) |v| v.deinit(allocator);
 
 		try policy.degradeLine(allocator, line, verso, random, options.profile);
-		const normalized = try policy.normalizeHeight(allocator, line, ocrz.recognize.line_height);
+		const normalized = try ocrz.image.resizeToHeight(allocator, line, ocrz.recognize.line_height);
 		defer normalized.deinit(allocator);
 		if (normalized.width > options.max_width) continue;
 		if (ctcFrames(normalized.width) < requiredFrames(labels)) continue;

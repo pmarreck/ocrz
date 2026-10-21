@@ -5,9 +5,10 @@
 //!                   [--eval-every N] [--eval-size N] [--resume MODEL]
 //!
 //! Data-parallel synchronous training: every step draws `batch` samples, each
-//! seeded from (seed, step, index) so runs are reproducible for a fixed thread
-//! count. Worker t handles samples t, t+threads, ... and accumulates gradients
-//! in its own buffer; buffers are summed in thread order. Fonts and books are
+//! seeded from (seed, step, index), so the data is reproducible. Workers pull
+//! sample indices from a shared counter and accumulate gradients in their own
+//! buffers, which are then summed in parallel slices. Which worker handles a
+//! sample varies, so float summation order (not the data) differs between runs. Fonts and books are
 //! split into training and held-out sets by a hash of their file names, and
 //! evaluation reports character error rate on a fixed held-out sample set.
 const std = @import("std");
@@ -171,24 +172,30 @@ const Worker = struct {
 	options: sample.Options,
 	seed: u64,
 	step: u64,
-	first: usize,
-	stride: usize,
+	/// Shared work queue: the next unclaimed sample index of this step.
+	next: *std.atomic.Value(usize),
 	count: usize,
+	/// Per-worker scratch reused across samples (reset, not freed), which avoids
+	/// mmap/munmap and page-fault churn on multi-megabyte buffers.
+	arena: std.heap.ArenaAllocator = std.heap.ArenaAllocator.init(std.heap.page_allocator),
 	loss_sum: f64 = 0,
 	frames: usize = 0,
 	failures: usize = 0,
 
 	fn run(self: *Worker) void {
-		const gpa = std.heap.smp_allocator;
 		@memset(self.grads, 0);
 		self.loss_sum = 0;
 		self.frames = 0;
 		self.failures = 0;
-		var index = self.first;
-		while (index < self.count) : (index += self.stride) {
-			self.trainOne(gpa, index) catch {
+		// Pull indices dynamically so fast threads absorb the variable cost of
+		// wide lines; each sample is still seeded by its index alone.
+		while (true) {
+			const index = self.next.fetchAdd(1, .monotonic);
+			if (index >= self.count) break;
+			self.trainOne(self.arena.allocator(), index) catch {
 				self.failures += 1;
 			};
+			_ = self.arena.reset(.retain_capacity);
 		}
 	}
 
@@ -207,6 +214,22 @@ const Worker = struct {
 		try model.backward(f32, &architecture, self.params, &trace, grad_scores, self.grads);
 		self.loss_sum += loss;
 		self.frames += frames;
+	}
+};
+
+/// Sums one contiguous slice of every worker gradient buffer into the total.
+const Reducer = struct {
+	workers: []const Worker,
+	total: []f32,
+	begin: usize,
+	end: usize,
+
+	fn run(self: *Reducer) void {
+		const slice = self.total[self.begin..self.end];
+		@memset(slice, 0);
+		for (self.workers) |w| {
+			for (slice, w.grads[self.begin..self.end]) |*g, wg| g.* += wg;
+		}
 	}
 };
 
@@ -332,7 +355,11 @@ pub fn main(init: std.process.Init) !void {
 	const total_grad = try gpa.alloc(f32, params.len);
 	const workers = try gpa.alloc(Worker, config.threads);
 	const threads = try gpa.alloc(std.Thread, config.threads);
-	for (workers) |*w| w.* = .{ .params = params, .grads = try gpa.alloc(f32, params.len), .source = train_source, .options = options, .seed = config.seed, .step = 0, .first = 0, .stride = config.threads, .count = config.batch };
+	var next_sample = std.atomic.Value(usize).init(0);
+	for (workers) |*w| w.* = .{ .params = params, .grads = try gpa.alloc(f32, params.len), .source = train_source, .options = options, .seed = config.seed, .step = 0, .next = &next_sample, .count = config.batch };
+	const reducers = try gpa.alloc(Reducer, config.threads);
+	const chunk = (params.len + config.threads - 1) / config.threads;
+	for (reducers, 0..) |*r, i| r.* = .{ .workers = workers, .total = total_grad, .begin = @min(i * chunk, params.len), .end = @min((i + 1) * chunk, params.len) };
 
 	var best_cer: f64 = std.math.inf(f64);
 	var window_loss: f64 = 0;
@@ -340,20 +367,20 @@ pub fn main(init: std.process.Init) !void {
 	var window_start = std.Io.Timestamp.now(io, .awake);
 	var step = start_step;
 	while (step < config.steps) : (step += 1) {
-		for (workers, threads, 0..) |*w, *t, i| {
+		next_sample.store(0, .monotonic);
+		for (workers, threads) |*w, *t| {
 			w.step = step;
-			w.first = i;
 			t.* = try std.Thread.spawn(.{}, Worker.run, .{w});
 		}
-		@memset(total_grad, 0);
 		var loss_sum: f64 = 0;
 		var failures: usize = 0;
 		for (workers, threads) |*w, t| {
 			t.join();
-			for (total_grad, w.grads) |*g, wg| g.* += wg;
 			loss_sum += w.loss_sum;
 			failures += w.failures;
 		}
+		for (reducers, threads) |*r, *t| t.* = try std.Thread.spawn(.{}, Reducer.run, .{r});
+		for (threads) |t| t.join();
 		const good = config.batch - failures;
 		if (good == 0) return error.AllSamplesFailed;
 		const scale = 1 / @as(f32, @floatFromInt(good));

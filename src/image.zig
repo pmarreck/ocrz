@@ -133,6 +133,73 @@ pub fn encodePgm(allocator: Allocator, image: Gray) Allocator.Error![]u8 {
 	return out.toOwnedSlice(allocator);
 }
 
+/// 1-D area-weighted resample: each destination cell averages the source span it
+/// covers, with fractional weights at the span ends (used when shrinking).
+fn areaResample(src: []const f32, dst: []f32) void {
+	const ratio = @as(f32, @floatFromInt(src.len)) / @as(f32, @floatFromInt(dst.len));
+	for (dst, 0..) |*d, i| {
+		const start = @as(f32, @floatFromInt(i)) * ratio;
+		const end = start + ratio;
+		var j: usize = @intFromFloat(@floor(start));
+		var acc: f32 = 0;
+		while (j < src.len and @as(f32, @floatFromInt(j)) < end) : (j += 1) {
+			const lo = @max(start, @as(f32, @floatFromInt(j)));
+			const hi = @min(end, @as(f32, @floatFromInt(j + 1)));
+			acc += src[j] * (hi - lo);
+		}
+		d.* = acc / ratio;
+	}
+}
+
+/// 1-D linear interpolation at pixel centers (used when enlarging).
+fn linearResample(src: []const f32, dst: []f32) void {
+	const ratio = @as(f32, @floatFromInt(src.len)) / @as(f32, @floatFromInt(dst.len));
+	const last: f32 = @floatFromInt(src.len - 1);
+	for (dst, 0..) |*d, i| {
+		const s = std.math.clamp((@as(f32, @floatFromInt(i)) + 0.5) * ratio - 0.5, 0, last);
+		const j: usize = @intFromFloat(@floor(s));
+		const f = s - @floor(s);
+		d.* = src[j] * (1 - f) + src[@min(j + 1, src.len - 1)] * f;
+	}
+}
+
+fn resampleAxis(src: []const f32, dst: []f32) void {
+	if (dst.len < src.len) areaResample(src, dst) else linearResample(src, dst);
+}
+
+/// Resample to `target_height` rows preserving aspect ratio (area averaging when
+/// shrinking, bilinear when enlarging). Separable: columns first, then rows.
+/// Caller owns the result.
+pub fn resizeToHeight(allocator: Allocator, line: Gray, target_height: u32) Allocator.Error!Gray {
+	const scale = @as(f32, @floatFromInt(target_height)) / @as(f32, @floatFromInt(line.height));
+	const target_width: u32 = @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(line.width)) * scale))));
+	const out = try Gray.init(allocator, target_width, target_height);
+	errdefer out.deinit(allocator);
+	if (target_height == line.height and target_width == line.width) {
+		@memcpy(out.pixels, line.pixels);
+		return out;
+	}
+	// Vertical pass into a float buffer of size width x target_height.
+	const mid = try allocator.alloc(f32, @as(usize, line.width) * target_height);
+	defer allocator.free(mid);
+	const column = try allocator.alloc(f32, line.height);
+	defer allocator.free(column);
+	const column_out = try allocator.alloc(f32, target_height);
+	defer allocator.free(column_out);
+	for (0..line.width) |x| {
+		for (column, 0..) |*v, y| v.* = @floatFromInt(line.pixels[y * line.width + x]);
+		resampleAxis(column, column_out);
+		for (column_out, 0..) |v, y| mid[y * line.width + x] = v;
+	}
+	const row_out = try allocator.alloc(f32, target_width);
+	defer allocator.free(row_out);
+	for (0..target_height) |y| {
+		resampleAxis(mid[y * line.width ..][0..line.width], row_out);
+		for (row_out, 0..) |v, x| out.pixels[y * target_width + x] = @intFromFloat(@round(std.math.clamp(v, 0, 255)));
+	}
+	return out;
+}
+
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;
@@ -225,4 +292,29 @@ test "fuzz: decoder never crashes or leaks on arbitrary bytes" {
 			} else |_| {}
 		}
 	}.run, .{});
+}
+
+test "resizeToHeight preserves aspect ratio and ink" {
+	const img = try strokeLine(testing.allocator);
+	defer img.deinit(testing.allocator);
+	const small = try resizeToHeight(testing.allocator, img, 24);
+	defer small.deinit(testing.allocator);
+	try testing.expectEqual(@as(u32, 24), small.height);
+	try testing.expectEqual(@as(u32, 100), small.width);
+	try testing.expect(std.mem.min(u8, small.pixels) < 64);
+	try testing.expectEqual(@as(u8, 255), small.at(50, 1));
+	const big = try resizeToHeight(testing.allocator, img, 96);
+	defer big.deinit(testing.allocator);
+	try testing.expectEqual(@as(u32, 400), big.width);
+	const same = try resizeToHeight(testing.allocator, img, 48);
+	defer same.deinit(testing.allocator);
+	try testing.expectEqualSlices(u8, img.pixels, same.pixels);
+}
+
+fn strokeLine(allocator: Allocator) !Gray {
+	const img = try Gray.init(allocator, 200, 48);
+	for (0..img.height) |y| for (0..img.width) |x| {
+		img.pixels[y * img.width + x] = if (x % 12 < 3 and y > 10 and y < 38) 0 else 255;
+	};
+	return img;
 }
