@@ -4,12 +4,12 @@
 - [x] Resolve remaining intent questions: all-Zig training, local GPU, MIT, beat-all claim (2026-10-20 22:10 EDT)
 - [ ] Send orchestrator a receipt with the settled intent
 - [ ] Mark the three walking-brief questions answered (answered in chat 2026-10-20)
-- [ ] Create public GitHub repo pmarreck/ocrz and push yolo
-- [ ] Add Mechatron Prime CI and badge
-- [ ] Add wasm32 build target and a WASM check in ./test
+- [x] Public GitHub repo pmarreck/ocrz, default branch yolo (2026-10-20 21:58 EDT)
+
+- [x] Zero-import wasm32 module with Node contract test and Nix check (2026-10-20 22:27 EDT)
 - [x] Scaffold Zig project: core, C FFI, C CLI, flake.nix, ./build, ./test (2026-10-20 16:05 EDT)
 - [x] CER/WER metrics in core and C ABI, oracle-checked exhaustively on small domain (2026-10-20 16:05 EDT)
-- [ ] CLI `score` subcommand (reference/hypothesis files, `-`/@stdin, JSON output)
+- [x] CLI `score` subcommand (reference/hypothesis files, `-`/@stdin, JSON output) (2026-10-20 22:45 EDT)
 - [ ] Grayscale image input in core (PGM/PNM decode from bytes) with fuzz target
 - [ ] Survey license-clean training sources (fonts, text) and evaluation sets with ground truth
 - [ ] Inventory private scanned PDFs (NAS "Textfiles & PDF", Mac ~/Documents/Books, ~/Documents on reachable hosts): full-page image + text overlay = OCR by another engine; evaluation only, never committed or trained on
@@ -25,3 +25,4 @@
 - [ ] Email BDFN progress at milestones with examples of nasty synthetic training data
 - [ ] First recognition vertical slice: printed English text lines
 - [ ] Notify docscan when a stable recognition C FFI exists
+- [ ] Rename project to "orcz" (Optical Recognition of Characters in Zig): repo, binaries, C prefix, WASM, notify docscan and orchestrator (BDFN idea, deferred)

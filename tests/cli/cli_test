@@ -54,6 +54,55 @@ capture "$OCRZ"
 expect_eq "no args exit" 2 "$rc"
 expect_match "no args prints usage to stderr" 'Usage: ocrz' "$err"
 
+# ── score ─────────────────────────────────────────────────────────────
+work="$(mktemp -d "${TMPDIR:-/tmp}/ocrz-cli.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/dir with spaces"
+printf 'the quick café' > "$work/dir with spaces/ref file.txt"
+printf 'the quack cafe' > "$work/hyp.txt"
+printf '\xff' > "$work/bad.txt"
+
+capture "$OCRZ" score "$work/dir with spaces/ref file.txt" "$work/hyp.txt"
+expect_eq "score exit" 0 "$rc"
+expect_eq "score human output" $'characters: 2/14 edits (14.29%)\nwords: 2/3 edits (66.67%)' "$out"
+expect_eq "score stderr" "" "$err"
+
+capture "$OCRZ" score --json "$work/dir with spaces/ref file.txt" "$work/hyp.txt"
+expect_eq "score --json exit" 0 "$rc"
+expect_eq "score --json output" '{"characters":{"edits":2,"reference_length":14,"rate":0.142857},"words":{"edits":2,"reference_length":3,"rate":0.666667}}' "$out"
+
+capture bash -c 'printf "the quack cafe" | "$1" score --json "$2" -' _ "$OCRZ" "$work/dir with spaces/ref file.txt"
+expect_eq "score hypothesis from stdin via -" '{"characters":{"edits":2,"reference_length":14,"rate":0.142857},"words":{"edits":2,"reference_length":3,"rate":0.666667}}' "$out"
+
+capture bash -c 'printf "the quick café" | "$1" score --json @stdin "$2"' _ "$OCRZ" "$work/hyp.txt"
+expect_eq "score reference from @stdin" 0 "$rc"
+expect_match "score @stdin reads reference" '"reference_length":14' "$out"
+
+capture bash -c 'printf "" | "$1" score --json - -' _ "$OCRZ"
+expect_eq "score both stdin is usage error" 2 "$rc"
+expect_match "score both stdin explains" 'stdin' "$err"
+
+capture "$OCRZ" score --json "$work/hyp.txt" "$work/hyp.txt" --no-json
+expect_eq "later --no-json overrides --json" $'characters: 0/14 edits (0.00%)\nwords: 0/3 edits (0.00%)' "$out"
+
+printf '' > "$work/empty.txt"
+capture "$OCRZ" score --json "$work/empty.txt" "$work/empty.txt"
+expect_eq "empty reference rate is null" '{"characters":{"edits":0,"reference_length":0,"rate":null},"words":{"edits":0,"reference_length":0,"rate":null}}' "$out"
+
+capture "$OCRZ" score "$work/bad.txt" "$work/hyp.txt"
+expect_eq "invalid UTF-8 exit" 1 "$rc"
+expect_match "invalid UTF-8 message" 'invalid UTF-8' "$err"
+
+capture "$OCRZ" score "$work/missing.txt" "$work/hyp.txt"
+expect_eq "missing file exit" 1 "$rc"
+expect_match "missing file names path" 'missing.txt' "$err"
+
+capture "$OCRZ" score "$work/hyp.txt"
+expect_eq "score needs two files" 2 "$rc"
+
+capture "$OCRZ" score -- "$work/hyp.txt" "$work/hyp.txt"
+expect_eq "score after -- treats args as paths" 0 "$rc"
+
 OCRZ_DEBUG="${OCRZ_DEBUG_BIN:-$ROOT/zig-out/debug/bin/ocrz}"
 if [[ -x "$OCRZ_DEBUG" ]]; then
 	unset MUTE_DEBUG_STATUS

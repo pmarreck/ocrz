@@ -1,5 +1,6 @@
 /* ocrz command-line interface. Performs all I/O and calls the core only
  * through include/ocrz.h, so the C ABI is exercised by a real consumer. */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,19 +25,153 @@
 #define OCRZ_ARCH "unknown"
 #endif
 
-enum { EXIT_USAGE = 2 };
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
+enum { EXIT_RUNTIME = 1, EXIT_USAGE = 2 };
 
 static const char USAGE[] =
-	"Usage: ocrz [options]\n"
+	"Usage: ocrz [options] <command> [arguments]\n"
 	"\n"
 	"Optical character recognition engine (in development).\n"
 	"\n"
+	"Commands:\n"
+	"  score REFERENCE HYPOTHESIS   Character and word error counts of HYPOTHESIS\n"
+	"                               against REFERENCE (UTF-8 text files; - or\n"
+	"                               @stdin reads one of them from stdin)\n"
+	"\n"
 	"Options:\n"
+	"  --json       Machine-readable output (score)\n"
+	"  --no-json    Human-readable output (default)\n"
 	"  -h, --help   Show this help\n"
-	"  --about      Print a one-line description, version and platform\n";
+	"  --about      Print a one-line description, version and platform\n"
+	"  --           Treat every later argument as a path\n";
+
+typedef struct {
+	unsigned char *data;
+	size_t length;
+} buffer;
 
 static int is_flag(const char *arg, const char *unix_form, const char *windows_form) {
 	return strcmp(arg, unix_form) == 0 || (windows_form && strcmp(arg, windows_form) == 0);
+}
+
+static int is_stdin_path(const char *path) {
+	return strcmp(path, "-") == 0 || strcmp(path, "@stdin") == 0;
+}
+
+/* Read an entire stream into a heap buffer; returns 0 on success. */
+static int read_stream(FILE *stream, buffer *out) {
+	size_t capacity = 4096, length = 0;
+	unsigned char *data = malloc(capacity);
+	if (!data) return -1;
+	for (;;) {
+		if (length == capacity) {
+			unsigned char *grown = realloc(data, capacity * 2);
+			if (!grown) { free(data); return -1; }
+			data = grown;
+			capacity *= 2;
+		}
+		size_t n = fread(data + length, 1, capacity - length, stream);
+		length += n;
+		if (n == 0) break;
+	}
+	if (ferror(stream)) { free(data); return -1; }
+	out->data = data;
+	out->length = length;
+	return 0;
+}
+
+static int read_input(const char *path, buffer *out) {
+	if (is_stdin_path(path)) {
+#ifdef _WIN32
+		_setmode(_fileno(stdin), _O_BINARY);
+#endif
+		if (read_stream(stdin, out) != 0) {
+			fprintf(stderr, "ocrz: cannot read stdin\n");
+			return -1;
+		}
+		return 0;
+	}
+	FILE *f = fopen(path, "rb");
+	if (!f) {
+		fprintf(stderr, "ocrz: cannot open %s: %s\n", path, strerror(errno));
+		return -1;
+	}
+	int rc = read_stream(f, out);
+	fclose(f);
+	if (rc != 0) fprintf(stderr, "ocrz: cannot read %s\n", path);
+	return rc;
+}
+
+static const char *status_message(ocrz_status status) {
+	switch (status) {
+	case OCRZ_OK: return "ok";
+	case OCRZ_ERR_INVALID_ARGUMENT: return "invalid argument";
+	case OCRZ_ERR_INVALID_UTF8: return "invalid UTF-8 in input";
+	case OCRZ_ERR_OUT_OF_MEMORY: return "out of memory";
+	}
+	return "unknown error";
+}
+
+static void print_rate_json(const ocrz_score *s) {
+	if (s->reference_length == 0) {
+		fputs("null", stdout);
+	} else {
+		printf("%.6g", (double)s->edits / (double)s->reference_length);
+	}
+}
+
+static void print_score_json(const char *name, const ocrz_score *s) {
+	printf("\"%s\":{\"edits\":%llu,\"reference_length\":%llu,\"rate\":", name,
+		(unsigned long long)s->edits, (unsigned long long)s->reference_length);
+	print_rate_json(s);
+	putchar('}');
+}
+
+static void print_score_human(const char *name, const ocrz_score *s) {
+	printf("%s: %llu/%llu edits", name, (unsigned long long)s->edits, (unsigned long long)s->reference_length);
+	if (s->reference_length == 0) {
+		puts(" (no reference text)");
+	} else {
+		printf(" (%.2f%%)\n", 100.0 * (double)s->edits / (double)s->reference_length);
+	}
+}
+
+static int command_score(const char *reference_path, const char *hypothesis_path, int json) {
+	if (is_stdin_path(reference_path) && is_stdin_path(hypothesis_path)) {
+		fprintf(stderr, "ocrz: score: only one of REFERENCE and HYPOTHESIS can be stdin\n");
+		return EXIT_USAGE;
+	}
+	buffer reference = {0}, hypothesis = {0};
+	int exit_code = EXIT_RUNTIME;
+	if (read_input(reference_path, &reference) != 0) goto done;
+	if (read_input(hypothesis_path, &hypothesis) != 0) goto done;
+
+	ocrz_score characters, words;
+	ocrz_status status = ocrz_character_score(reference.data, reference.length, hypothesis.data, hypothesis.length, &characters);
+	if (status == OCRZ_OK) status = ocrz_word_score(reference.data, reference.length, hypothesis.data, hypothesis.length, &words);
+	if (status != OCRZ_OK) {
+		fprintf(stderr, "ocrz: score: %s\n", status_message(status));
+		goto done;
+	}
+	if (json) {
+		putchar('{');
+		print_score_json("characters", &characters);
+		putchar(',');
+		print_score_json("words", &words);
+		puts("}");
+	} else {
+		print_score_human("characters", &characters);
+		print_score_human("words", &words);
+	}
+	exit_code = 0;
+done:
+	free(reference.data);
+	free(hypothesis.data);
+	return exit_code;
 }
 
 int main(int argc, char **argv) {
@@ -47,22 +182,55 @@ int main(int argc, char **argv) {
 		fputs(USAGE, stderr);
 		return EXIT_USAGE;
 	}
-	const char *action = NULL;
+	enum { ACTION_NONE, ACTION_HELP, ACTION_ABOUT } action = ACTION_NONE;
+	int json = 0, only_positionals = 0;
+	const char *positionals[3];
+	int positional_count = 0;
 	for (int i = 1; i < argc; i++) {
 		const char *arg = argv[i];
-		if (is_flag(arg, "-h", "/?") || is_flag(arg, "--help", "/help")) {
-			action = "help";
-		} else if (is_flag(arg, "--about", "/about")) {
-			action = "about";
-		} else {
+		int is_option = !only_positionals && arg[0] == '-' && arg[1] != '\0';
+		if (!only_positionals && strcmp(arg, "--") == 0) {
+			only_positionals = 1;
+		} else if (is_option && (is_flag(arg, "-h", NULL) || is_flag(arg, "--help", NULL))) {
+			action = ACTION_HELP;
+		} else if (!only_positionals && (is_flag(arg, "/?", "/help"))) {
+			action = ACTION_HELP;
+		} else if (!only_positionals && is_flag(arg, "--about", "/about")) {
+			action = ACTION_ABOUT;
+		} else if (!only_positionals && is_flag(arg, "--json", "/json")) {
+			json = 1;
+		} else if (!only_positionals && is_flag(arg, "--no-json", "/no-json")) {
+			json = 0;
+		} else if (is_option) {
 			fprintf(stderr, "ocrz: unknown argument: %s\n", arg);
 			return EXIT_USAGE;
+		} else {
+			if (positional_count == 3) {
+				fprintf(stderr, "ocrz: too many arguments\n");
+				return EXIT_USAGE;
+			}
+			positionals[positional_count++] = arg;
 		}
 	}
-	if (strcmp(action, "help") == 0) {
+	if (action == ACTION_HELP) {
 		fputs(USAGE, stdout);
-	} else {
-		printf("ocrz %s optical character recognition engine (" OCRZ_OS " " OCRZ_ARCH ")\n", ocrz_version());
+		return 0;
 	}
-	return 0;
+	if (action == ACTION_ABOUT) {
+		printf("ocrz %s optical character recognition engine (" OCRZ_OS " " OCRZ_ARCH ")\n", ocrz_version());
+		return 0;
+	}
+	if (positional_count == 0) {
+		fputs(USAGE, stderr);
+		return EXIT_USAGE;
+	}
+	if (strcmp(positionals[0], "score") == 0) {
+		if (positional_count != 3) {
+			fprintf(stderr, "ocrz: score needs REFERENCE and HYPOTHESIS\n");
+			return EXIT_USAGE;
+		}
+		return command_score(positionals[1], positionals[2], json);
+	}
+	fprintf(stderr, "ocrz: unknown command: %s\n", positionals[0]);
+	return EXIT_USAGE;
 }
