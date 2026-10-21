@@ -1,0 +1,265 @@
+//! Page layout analysis: binarize a page, split it into blocks by whitespace
+//! (recursive XY-cut, which separates columns), and find text-line bands in
+//! each block, returned in reading order (block by block, top to bottom).
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Gray = @import("image.zig").Gray;
+
+pub const Box = struct {
+	x: u32,
+	y: u32,
+	width: u32,
+	height: u32,
+};
+
+/// Otsu's threshold: the gray level that maximizes between-class variance of
+/// the histogram. Pixels at or below it are ink.
+pub fn otsuThreshold(image: Gray) u8 {
+	var histogram = [_]f64{0} ** 256;
+	for (image.pixels) |p| histogram[p] += 1;
+	const total: f64 = @floatFromInt(image.pixels.len);
+	var sum_all: f64 = 0;
+	for (histogram, 0..) |h, level| sum_all += @as(f64, @floatFromInt(level)) * h;
+	var weight_below: f64 = 0;
+	var sum_below: f64 = 0;
+	var best: f64 = -1;
+	var threshold: u8 = 0;
+	for (histogram, 0..) |h, level| {
+		weight_below += h;
+		if (weight_below == 0) continue;
+		const weight_above = total - weight_below;
+		if (weight_above == 0) break;
+		sum_below += @as(f64, @floatFromInt(level)) * h;
+		const mean_below = sum_below / weight_below;
+		const mean_above = (sum_all - sum_below) / weight_above;
+		const between = weight_below * weight_above * (mean_below - mean_above) * (mean_below - mean_above);
+		if (between > best) {
+			best = between;
+			threshold = @intCast(level);
+		}
+	}
+	return threshold;
+}
+
+/// Minimum gray-level spread for a page to contain any ink at all.
+const min_contrast = 48;
+
+const Region = struct { x0: u32, y0: u32, x1: u32, y1: u32 };
+
+const Analyzer = struct {
+	allocator: Allocator,
+	width: u32,
+	ink: []const bool,
+	line_height: u32,
+	lines: std.ArrayList(Box) = .empty,
+
+	fn isInk(self: *const Analyzer, x: usize, y: usize) bool {
+		return self.ink[y * self.width + x];
+	}
+
+	/// A row or column counts as text when it holds at least this many ink pixels,
+	/// so isolated dust does not create lines or bridge gaps.
+	fn minCount(span: u32) u32 {
+		return @max(2, span / 500);
+	}
+
+	fn rowCount(self: *const Analyzer, r: Region, y: u32) u32 {
+		var n: u32 = 0;
+		for (r.x0..r.x1) |x| n += @intFromBool(self.isInk(x, y));
+		return n;
+	}
+
+	fn columnCount(self: *const Analyzer, r: Region, x: u32) u32 {
+		var n: u32 = 0;
+		for (r.y0..r.y1) |y| n += @intFromBool(self.isInk(x, y));
+		return n;
+	}
+
+	/// Shrink a region to the rows and columns that carry text.
+	fn trim(self: *const Analyzer, r: Region) ?Region {
+		var t = r;
+		while (t.y0 < t.y1 and self.rowCount(t, t.y0) < minCount(t.x1 - t.x0)) t.y0 += 1;
+		while (t.y1 > t.y0 and self.rowCount(t, t.y1 - 1) < minCount(t.x1 - t.x0)) t.y1 -= 1;
+		if (t.y0 >= t.y1) return null;
+		while (t.x0 < t.x1 and self.columnCount(t, t.x0) < 1) t.x0 += 1;
+		while (t.x1 > t.x0 and self.columnCount(t, t.x1 - 1) < 1) t.x1 -= 1;
+		if (t.x0 >= t.x1) return null;
+		return t;
+	}
+
+	const Gap = struct { start: u32, end: u32 };
+
+	/// Widest interior run of empty columns (vertical) or rows (horizontal).
+	fn widestGap(self: *const Analyzer, r: Region, vertical: bool) ?Gap {
+		var best: ?Gap = null;
+		var run_start: ?u32 = null;
+		const lo = if (vertical) r.x0 else r.y0;
+		const hi = if (vertical) r.x1 else r.y1;
+		var i = lo;
+		while (i < hi) : (i += 1) {
+			const empty = if (vertical) self.columnCount(r, i) == 0 else self.rowCount(r, i) < minCount(r.x1 - r.x0);
+			if (empty) {
+				if (run_start == null) run_start = i;
+			} else if (run_start) |s| {
+				if (s > lo and (best == null or i - s > best.?.end - best.?.start)) best = .{ .start = s, .end = i };
+				run_start = null;
+			}
+		}
+		return best;
+	}
+
+	/// Recursive XY-cut: split at the widest whitespace gap (columns before
+	/// blocks when both qualify, relative to their thresholds), otherwise emit
+	/// the region's line bands.
+	fn cut(self: *Analyzer, region: Region) Allocator.Error!void {
+		const r = self.trim(region) orelse return;
+		const column_gap = self.line_height * 3 / 2;
+		const block_gap = self.line_height * 3 / 2;
+		const v = self.widestGap(r, true);
+		const h = self.widestGap(r, false);
+		const v_score: f32 = if (v) |g| @as(f32, @floatFromInt(g.end - g.start)) / @as(f32, @floatFromInt(column_gap)) else 0;
+		const h_score: f32 = if (h) |g| @as(f32, @floatFromInt(g.end - g.start)) / @as(f32, @floatFromInt(block_gap)) else 0;
+		if (v_score >= 1 and v_score >= h_score) {
+			const g = v.?;
+			try self.cut(.{ .x0 = r.x0, .y0 = r.y0, .x1 = g.start, .y1 = r.y1 });
+			try self.cut(.{ .x0 = g.end, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 });
+			return;
+		}
+		if (h_score >= 1) {
+			const g = h.?;
+			try self.cut(.{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = g.start });
+			try self.cut(.{ .x0 = r.x0, .y0 = g.end, .x1 = r.x1, .y1 = r.y1 });
+			return;
+		}
+		try self.emitLines(r);
+	}
+
+	/// Line bands: maximal runs of text rows; bands too short to be text are dropped.
+	fn emitLines(self: *Analyzer, r: Region) Allocator.Error!void {
+		const min_band = @max(3, self.line_height * 3 / 10);
+		var y = r.y0;
+		while (y < r.y1) {
+			while (y < r.y1 and self.rowCount(r, y) < minCount(r.x1 - r.x0)) y += 1;
+			const start = y;
+			while (y < r.y1 and self.rowCount(r, y) >= minCount(r.x1 - r.x0)) y += 1;
+			if (y - start < min_band) continue;
+			const band = self.trim(.{ .x0 = r.x0, .y0 = start, .x1 = r.x1, .y1 = y }) orelse continue;
+			try self.lines.append(self.allocator, .{ .x = band.x0, .y = band.y0, .width = band.x1 - band.x0, .height = band.y1 - band.y0 });
+		}
+	}
+};
+
+/// Median height of the page's text-row runs, an estimate of the line height.
+fn estimateLineHeight(allocator: Allocator, analyzer: *const Analyzer, page: Region) Allocator.Error!u32 {
+	var runs: std.ArrayList(u32) = .empty;
+	defer runs.deinit(allocator);
+	var y = page.y0;
+	while (y < page.y1) {
+		while (y < page.y1 and analyzer.rowCount(page, y) < Analyzer.minCount(page.x1 - page.x0)) y += 1;
+		const start = y;
+		while (y < page.y1 and analyzer.rowCount(page, y) >= Analyzer.minCount(page.x1 - page.x0)) y += 1;
+		if (y - start >= 3) try runs.append(allocator, y - start);
+	}
+	if (runs.items.len == 0) return 0;
+	std.mem.sort(u32, runs.items, {}, std.sort.asc(u32));
+	return runs.items[runs.items.len / 2];
+}
+
+/// Text-line boxes in reading order: block by block from a recursive XY-cut
+/// (columns left to right, blocks top to bottom), lines top to bottom.
+pub fn findLines(allocator: Allocator, page: Gray) Allocator.Error![]Box {
+	if (page.pixels.len == 0) return allocator.alloc(Box, 0);
+	if (std.mem.max(u8, page.pixels) - std.mem.min(u8, page.pixels) < min_contrast) return allocator.alloc(Box, 0);
+	const threshold = otsuThreshold(page);
+	const ink = try allocator.alloc(bool, page.pixels.len);
+	defer allocator.free(ink);
+	for (page.pixels, ink) |p, *i| i.* = p <= threshold;
+	var analyzer: Analyzer = .{ .allocator = allocator, .width = page.width, .ink = ink, .line_height = 0 };
+	errdefer analyzer.lines.deinit(allocator);
+	const whole: Region = .{ .x0 = 0, .y0 = 0, .x1 = page.width, .y1 = page.height };
+	analyzer.line_height = try estimateLineHeight(allocator, &analyzer, whole);
+	if (analyzer.line_height == 0) return allocator.alloc(Box, 0);
+	try analyzer.cut(whole);
+	return analyzer.lines.toOwnedSlice(allocator);
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+
+const testing = std.testing;
+
+/// Draw a fake text line: vertical strokes 2 px wide every 6 px, full height.
+fn drawLine(page: Gray, box: Box) void {
+	for (box.y..box.y + box.height) |y| for (box.x..box.x + box.width) |x| {
+		if ((x - box.x) % 6 < 2) page.pixels[y * page.width + x] = 30;
+	};
+}
+
+fn blankPage(allocator: Allocator, width: u32, height: u32) !Gray {
+	const page = try Gray.init(allocator, width, height);
+	@memset(page.pixels, 235);
+	return page;
+}
+
+fn expectNear(expected: Box, actual: Box, tolerance: u32) !void {
+	const close = struct {
+		fn f(a: u32, b: u32, t: u32) bool {
+			return (if (a > b) a - b else b - a) <= t;
+		}
+	}.f;
+	if (!close(expected.x, actual.x, tolerance) or !close(expected.y, actual.y, tolerance) or
+		!close(expected.width, actual.width, tolerance) or !close(expected.height, actual.height, tolerance))
+	{
+		std.debug.print("expected {any}, got {any}\n", .{ expected, actual });
+		return error.TestExpectedEqual;
+	}
+}
+
+test "Otsu separates ink from paper" {
+	var pixels = [_]u8{ 20, 25, 30, 22, 200, 210, 205, 220, 215, 230 };
+	const t = otsuThreshold(.{ .width = 10, .height = 1, .pixels = &pixels });
+	try testing.expect(t >= 30 and t < 200);
+}
+
+test "single column: lines found top to bottom" {
+	const page = try blankPage(testing.allocator, 400, 300);
+	defer page.deinit(testing.allocator);
+	const truth = [_]Box{
+		.{ .x = 20, .y = 20, .width = 300, .height = 24 },
+		.{ .x = 20, .y = 60, .width = 340, .height = 24 },
+		.{ .x = 20, .y = 100, .width = 200, .height = 24 },
+	};
+	for (truth) |b| drawLine(page, b);
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(truth.len, lines.len);
+	for (truth, lines) |t, l| try expectNear(t, l, 6);
+}
+
+test "two columns are read column by column" {
+	const page = try blankPage(testing.allocator, 700, 200);
+	defer page.deinit(testing.allocator);
+	const left = [_]Box{ .{ .x = 20, .y = 20, .width = 280, .height = 20 }, .{ .x = 20, .y = 52, .width = 280, .height = 20 } };
+	const right = [_]Box{ .{ .x = 380, .y = 20, .width = 290, .height = 20 }, .{ .x = 380, .y = 52, .width = 250, .height = 20 }, .{ .x = 380, .y = 84, .width = 270, .height = 20 } };
+	for (left) |b| drawLine(page, b);
+	for (right) |b| drawLine(page, b);
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 5), lines.len);
+	for (left, lines[0..2]) |t, l| try expectNear(t, l, 6);
+	for (right, lines[2..5]) |t, l| try expectNear(t, l, 6);
+}
+
+test "a blank page has no lines; isolated specks are ignored" {
+	const page = try blankPage(testing.allocator, 300, 200);
+	defer page.deinit(testing.allocator);
+	const none = try findLines(testing.allocator, page);
+	defer testing.allocator.free(none);
+	try testing.expectEqual(@as(usize, 0), none.len);
+	drawLine(page, .{ .x = 30, .y = 50, .width = 200, .height = 22 });
+	page.pixels[150 * page.width + 250] = 0; // dust
+	page.pixels[10 * page.width + 10] = 0;
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 1), lines.len);
+	try expectNear(.{ .x = 30, .y = 50, .width = 200, .height = 22 }, lines[0], 6);
+}

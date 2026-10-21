@@ -17,6 +17,7 @@ annotate=[
 	src/charset.zig = Alphabet bijection (ASCII, Latin-1, Latin Ext-A, typographic) with normalization; exhaustive round-trip tests
 	src/ffi.zig = C ABI exports (version, character/word score) with status mapping
 	src/image.zig = Gray image type; Netpbm P5/P6 decode (luma, maxval rescale, size cap) and P5 encode
+	src/layout.zig = Page layout: Otsu binarization, recursive XY-cut (columns/blocks), line bands in reading order
 	src/lib.zig = Core root (pure, no I/O): version, metrics
 	src/metrics.zig = CER/WER: Levenshtein edit distance over scalars/words; exhaustive oracle tests
 	src/nn/adam.zig = AdamW optimizer with bias correction; global-norm gradient clipping
