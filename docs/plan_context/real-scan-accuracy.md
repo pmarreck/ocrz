@@ -212,3 +212,24 @@ lines by recognizer confidence gains on 12 pages and loses on none, at the cost
 of a second pass on dark pages. A single polarity-blind pass (ink as a strong
 deviation from the local median, and per-line inversion before recognition) is
 the proposed replacement.
+
+## Polarity: training data, not capacity (2026-10-21)
+
+BnL validation lines transformed three ways (tools: a scratch transform of the
+PGM files): fully inverted, left half inverted, and one side of a 45-degree
+seam through the center inverted. run4-final, which had only seen dark ink on
+light paper: 5.2% as scanned, 94.4% inverted (80.2% after framing lines with
+their border color, 863c1d1), 52.0% left half, 52.2% diagonal.
+
+Fine-tuning run4-final for 2,000 steps (learning rate about 2.5e-4, seed 41)
+with and without polarity transforms in 30% of training lines (half full
+inversions, half seams at random angles), all scored with one build:
+
+| | as scanned | inverted | left half | diagonal |
+|---|---|---|---|---|
+| control (no polarity) | 5.46% | 83.3% | 51.8% | 52.3% |
+| polarity 0.3 | 5.67% | 7.3% | 11.9% | 12.8% |
+
+The same 1 M-parameter network reads light-on-dark and mixed lines once its
+training data contains them; the cost on ordinary lines after this short run
+is 0.2 points. Run 6 trains from scratch with polarity 0.5.
