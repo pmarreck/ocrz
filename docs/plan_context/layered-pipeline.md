@@ -63,3 +63,19 @@ glyphs touch. The glyph images are enriched, but the label text stays drawn
 from real word frequencies, so the recognizer's implicit character prior does
 not drift. Measure confusion counts for these pairs on BnL and NOD before and
 after.
+
+## Quotation marks
+
+The recognizer reports the quotation marks that are printed: straight or
+curly, German low-9 („ ‚), guillemets (« » ‹ ›). The opening low quote is
+evidence for the language layer (German, Polish, Czech, Dutch), so it is not
+thrown away early. Folding is an optional output layer, off by default.
+
+Scoring reports two numbers for every engine. The strict one compares
+characters as printed. The folded one maps every quote-like character to its
+straight form first, because answer keys are inconsistent (NOD mixes
+straight and curly quotes from page to page). Fold table: ‘ ’ ‚ ‛ ′ and ' to
+'; “ ” „ ‟ ″ and " to "; « » ‹ › kept as they are, since a key that writes
+them differently is rare and folding them would hide « read as <<. The
+apostrophe and the right single quote are the same typographic mark, so ’
+and ' are equal in the folded score.

@@ -1,6 +1,7 @@
 # PLAN
 
 
+- [ ] Quotes: scoring reports strict and quote-folded CER (one fold table, tested over the whole set); reader output keeps printed quotes, an optional output layer folds them (context: docs/plan_context/layered-pipeline.md)
 - [ ] Layered pipeline (BDFN): layout -> glyph lattice -> word layer -> ordering -> line joiner -> dehyphenator -> output with provenance; each layer separately tested, pluggable, weighted; LM decoder goes into read-page as the word layer (context: docs/plan_context/layered-pipeline.md)
 - [ ] Confusable pairs (rn/m, cl/d, li/h, ri/n, vv/w, in/m): measure confusion counts on BnL and NOD, then targeted synthetic lines plus a tracking (tight letter spacing) augmentation (context: docs/plan_context/layered-pipeline.md)
 - [x] Repo made private (BDFN, 2026-10-21 09:07 EDT) (done 2026-10-21 09:10 EDT)
