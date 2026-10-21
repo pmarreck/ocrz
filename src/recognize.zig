@@ -140,15 +140,30 @@ pub fn readPage(allocator: Allocator, architecture: []const model.Layer, params:
 	return readPageWith(allocator, architecture, params, page, .{});
 }
 
-pub fn readPageWith(allocator: Allocator, architecture: []const model.Layer, params: []const f32, page: Gray, options: PageOptions) ReadError![]u8 {
-	if (params.len != model.parameterCount(architecture)) return error.InvalidModel;
-	const level = try deskew.deskew(allocator, page);
-	defer level.deinit(allocator);
+/// A page whose share of pixels darker than this level reaches
+/// `dark_share_for_negative` is also read as its negative, for light text on
+/// dark areas (captions on black, reversed headings, whole dark pages).
+const dark_level = 64;
+const dark_share_for_negative = 0.25;
+
+const PageLines = struct {
+	boxes: std.ArrayList(layout.Box) = .empty,
+	confidence: std.ArrayList(f64) = .empty,
+	texts: std.ArrayList([]u8) = .empty,
+
+	fn deinit(self: *PageLines, allocator: Allocator) void {
+		for (self.texts.items) |t| allocator.free(t);
+		self.boxes.deinit(allocator);
+		self.confidence.deinit(allocator);
+		self.texts.deinit(allocator);
+	}
+};
+
+/// Finds and reads the lines of one (leveled) page image, in reading order,
+/// keeping those read at least as confidently as `min_confidence`.
+fn readLines(allocator: Allocator, architecture: []const model.Layer, params: []const f32, level: Gray, min_confidence: f64, into: *PageLines) ReadError!void {
 	const boxes = try layout.findLines(allocator, level);
 	defer allocator.free(boxes);
-	var out: std.ArrayList(u8) = .empty;
-	errdefer out.deinit(allocator);
-	var lines: usize = 0;
 	for (boxes) |box| {
 		const line = image_mod.cropBox(allocator, level, box.x, box.y, box.width, box.height) catch |err| switch (err) {
 			error.OutOfMemory => return error.OutOfMemory,
@@ -157,17 +172,65 @@ pub fn readPageWith(allocator: Allocator, architecture: []const model.Layer, par
 		defer line.deinit(allocator);
 		const lg = try lineLogits(allocator, architecture, params, line);
 		defer allocator.free(lg.scores);
-		if (lineConfidence(lg) < options.min_confidence) continue;
+		const confidence = lineConfidence(lg);
+		if (confidence < min_confidence) continue;
 		const decoded = try ctc.greedyDecode(allocator, f32, lg.scores, lg.frames, lg.classes);
 		defer allocator.free(decoded);
 		const text = charset.decode(allocator, decoded) catch |err| switch (err) {
 			error.OutOfMemory => return error.OutOfMemory,
 			error.Unsupported => return error.InvalidModel,
 		};
-		defer allocator.free(text);
-		if (lines > 0) try out.append(allocator, '\n');
+		errdefer allocator.free(text);
+		try into.boxes.append(allocator, box);
+		try into.confidence.append(allocator, confidence);
+		try into.texts.append(allocator, text);
+	}
+}
+
+/// Resolves lines found in both polarities: `boxes[0..split]` come from the
+/// page, the rest from its negative. A line is dropped when it overlaps (by
+/// more than half the smaller box) a more confident line of the other pass;
+/// the wrong polarity reads junk where the right one reads text.
+fn keepMoreConfident(boxes: []const layout.Box, confidence: []const f64, split: usize, keep: []bool) void {
+	@memset(keep, true);
+	for (boxes[0..split], 0..) |a, i| for (boxes[split..], split..) |b, j| {
+		const x0 = @max(a.x, b.x);
+		const y0 = @max(a.y, b.y);
+		const x1 = @min(a.x + a.width, b.x + b.width);
+		const y1 = @min(a.y + a.height, b.y + b.height);
+		if (x1 <= x0 or y1 <= y0) continue;
+		const shared = @as(u64, x1 - x0) * (y1 - y0);
+		const smaller = @min(@as(u64, a.width) * a.height, @as(u64, b.width) * b.height);
+		if (shared * 2 <= smaller) continue;
+		if (confidence[i] >= confidence[j]) keep[j] = false else keep[i] = false;
+	};
+}
+
+pub fn readPageWith(allocator: Allocator, architecture: []const model.Layer, params: []const f32, page: Gray, options: PageOptions) ReadError![]u8 {
+	if (params.len != model.parameterCount(architecture)) return error.InvalidModel;
+	const level = try deskew.deskew(allocator, page);
+	defer level.deinit(allocator);
+	var lines: PageLines = .{};
+	defer lines.deinit(allocator);
+	try readLines(allocator, architecture, params, level, options.min_confidence, &lines);
+	const split = lines.boxes.items.len;
+	if (image_mod.darkShare(level, dark_level) >= dark_share_for_negative) {
+		// The negative of the leveled page, so both passes share coordinates.
+		const negative = try image_mod.invert(allocator, level);
+		defer negative.deinit(allocator);
+		try readLines(allocator, architecture, params, negative, options.min_confidence, &lines);
+	}
+	const keep = try allocator.alloc(bool, lines.boxes.items.len);
+	defer allocator.free(keep);
+	keepMoreConfident(lines.boxes.items, lines.confidence.items, split, keep);
+	var out: std.ArrayList(u8) = .empty;
+	errdefer out.deinit(allocator);
+	var written: usize = 0;
+	for (lines.texts.items, keep) |text, kept| {
+		if (!kept) continue;
+		if (written > 0) try out.append(allocator, '\n');
 		try out.appendSlice(allocator, text);
-		lines += 1;
+		written += 1;
 	}
 	return out.toOwnedSlice(allocator);
 }
@@ -303,6 +366,42 @@ test "readPage returns one newline-separated entry per detected line" {
 	const blank = try readPage(testing.allocator, &default_architecture, params, page);
 	defer testing.allocator.free(blank);
 	try testing.expectEqualStrings("", blank);
+}
+
+test "readPage reads light text on a dark page as it reads the dark-on-light page" {
+	const params = try testParams(testing.allocator);
+	defer testing.allocator.free(params);
+	const page = try Gray.init(testing.allocator, 500, 200);
+	defer page.deinit(testing.allocator);
+	const negative = try Gray.init(testing.allocator, 500, 200);
+	defer negative.deinit(testing.allocator);
+	@memset(page.pixels, 235);
+	for ([_]u32{ 20, 70, 120 }) |top| for (top..top + 28) |y| for (30..430) |x| {
+		if (x % 7 < 2) page.pixels[y * page.width + x] = 25;
+	};
+	for (negative.pixels, page.pixels) |*n, p| n.* = 255 - p;
+	const expected = try readPageWith(testing.allocator, &default_architecture, params, page, .{ .min_confidence = 0 });
+	defer testing.allocator.free(expected);
+	const text = try readPageWith(testing.allocator, &default_architecture, params, negative, .{ .min_confidence = 0 });
+	defer testing.allocator.free(text);
+	try testing.expectEqualStrings(expected, text);
+}
+
+test "overlapping lines from the two polarities keep only the more confident" {
+	const B = layout.Box;
+	// Positive-pass lines 0-3, negative-pass lines 4-6. 0 and 4 overlap (4 is
+	// surer), 1 and 5 overlap (1 is surer), 2 and 6 touch only at a corner;
+	// 3 overlaps nothing.
+	const boxes = [_]B{
+		.{ .x = 0, .y = 0, .width = 100, .height = 20 },   .{ .x = 0, .y = 40, .width = 100, .height = 20 },
+		.{ .x = 0, .y = 80, .width = 100, .height = 20 },  .{ .x = 300, .y = 0, .width = 50, .height = 20 },
+		.{ .x = 10, .y = 2, .width = 100, .height = 20 },  .{ .x = 5, .y = 38, .width = 90, .height = 24 },
+		.{ .x = 95, .y = 95, .width = 100, .height = 20 },
+	};
+	const confidence = [_]f64{ 0.7, 0.95, 0.8, 0.9, 0.9, 0.7, 0.99 };
+	var keep: [boxes.len]bool = undefined;
+	keepMoreConfident(&boxes, &confidence, 4, &keep);
+	try testing.expectEqualSlices(bool, &.{ false, true, true, true, true, false, true }, &keep);
 }
 
 test "readPage levels a tilted page before finding lines" {

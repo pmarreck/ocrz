@@ -234,6 +234,30 @@ fn expectImage(expected_width: u32, expected_height: u32, expected: []const u8, 
 	try testing.expectEqualSlices(u8, expected, actual.pixels);
 }
 
+/// Share of pixels darker than `level` (0 for an empty image).
+pub fn darkShare(image: Gray, level: u8) f64 {
+	if (image.pixels.len == 0) return 0;
+	var dark: usize = 0;
+	for (image.pixels) |p| dark += @intFromBool(p < level);
+	return @as(f64, @floatFromInt(dark)) / @as(f64, @floatFromInt(image.pixels.len));
+}
+
+/// The photographic negative: light text on a dark page becomes dark on light.
+pub fn invert(allocator: Allocator, image: Gray) Allocator.Error!Gray {
+	const out = try Gray.init(allocator, image.width, image.height);
+	for (out.pixels, image.pixels) |*o, p| o.* = 255 - p;
+	return out;
+}
+
+test "dark share and inversion" {
+	var pixels = [_]u8{ 10, 200, 30, 40, 250 };
+	const img: Gray = .{ .width = 5, .height = 1, .pixels = &pixels };
+	try std.testing.expectEqual(@as(f64, 0.6), darkShare(img, 64));
+	const neg = try invert(std.testing.allocator, img);
+	defer neg.deinit(std.testing.allocator);
+	try std.testing.expectEqualSlices(u8, &.{ 245, 55, 225, 215, 5 }, neg.pixels);
+}
+
 test "decode P5 with comments and mixed whitespace" {
 	const img = try decodePnm(testing.allocator, "P5 # made by hand\n3\t2\n# max\n255\n\x00\x80\xff\x01\x02\x03");
 	defer img.deinit(testing.allocator);

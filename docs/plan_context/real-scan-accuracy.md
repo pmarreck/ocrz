@@ -202,3 +202,13 @@ More context fits the synthetic lines better but does not read real lines
 better, so the real-scan gap is not a context limit. Architecture 1 stays.
 Architecture 1 from scratch (6.32% at step 4,500) also beats the run1 lineage at
 the same step (v5, 7.69% best path), which carried the earlier framed training.
+| + read the negative too when a quarter of the page is dark; keep the more confident of overlapping lines | 88.2% of 44,529 (39,274) | | |
+
+Light text on dark areas: reading the negative of the whole page whenever its
+median was dark fixed a white-on-black page but broke pages whose dark photos
+surround dark-on-light text (one lost 263 valid words); no page-wide gray
+statistic separated the two. Reading both polarities and resolving overlapping
+lines by recognizer confidence gains on 12 pages and loses on none, at the cost
+of a second pass on dark pages. A single polarity-blind pass (ink as a strong
+deviation from the local median, and per-line inversion before recognition) is
+the proposed replacement.
