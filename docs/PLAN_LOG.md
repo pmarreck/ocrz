@@ -1,0 +1,17 @@
+# PLAN log
+
+Completed PLAN.md items retired by plan-retire, oldest retirement first.
+
+## Retired 2026-10-21
+
+- [x] [PLAN] Settle INTENT.md with BDFN: own model, broad corpus, public MIT repo, WASM, all-Zig training on local hardware (2026-10-20 22:10 EDT)
+- [x] [PLAN] Receipt to orchestrator; walking-brief questions reported answered in chat (2026-10-20 22:00 EDT)
+- [x] [PLAN] Public GitHub repo pmarreck/ocrz with Mechatron Prime CI (package, ReleaseSafe tests, WASM) (2026-10-20 22:28 EDT)
+- [x] [PLAN] Scaffold: Zig core, C ABI, C CLI, flake.nix, ./build, ./test, ./fuzz, private-data gate (2026-10-20 22:40 EDT)
+- [x] [PLAN] CER/WER metrics, `ocrz score`, PNM decode, corpus license survey (2026-10-20 22:33 EDT)
+- [x] [PLAN] Synthetic line renderer, scan degradations, ordered policy with ink-margin caps (2026-10-20 22:47 EDT)
+- [x] [PLAN] NN core: packed SIMD GEMM, CTC, conv/pool/ReLU/linear layers, model, Adam, weights format (2026-10-20 23:10 EDT)
+- [x] [PLAN] Trainer: data-parallel CTC, 600 lines/s on 64 cores; run1 started (2026-10-20 23:21 EDT)
+- [x] [PLAN] Inference: readLine in core, C ABI model load/read_line, `ocrz read-line` (2026-10-20 23:30 EDT)
+- [x] [PLAN] Tesseract harness on held-out synthetic lines; step 500: ocrz 23.9% CER vs Tesseract best 19.7% (2026-10-20 23:45 EDT)
+- [x] [PLAN] Private scan inventory: 342 OCR-layered scans of 2,501 PDFs, in corpus/private/ (2026-10-20 23:05 EDT)
