@@ -138,6 +138,16 @@ pub const Lexicon = struct {
 		return self.words.contains(self.wordHash(word));
 	}
 
+	/// Score of one completed word: per letter, +word_bonus if known and
+	/// -unknown_penalty if not; words shorter than min_word_length score 0.
+	/// Counting letters, not words, keeps splitting a word into known pieces
+	/// from earning more than the word itself.
+	pub fn wordScore(self: *const Lexicon, word: []const u32, options: BeamOptions) f64 {
+		if (word.len < options.min_word_length) return 0;
+		const letters: f64 = @floatFromInt(word.len);
+		return if (self.containsWord(word)) letters * options.word_bonus else -letters * options.unknown_penalty;
+	}
+
 	/// The letter run ending `labels` (empty when the last label is not a letter).
 	fn trailingWord(self: *const Lexicon, labels: []const u32) []const u32 {
 		var start = labels.len;
@@ -151,8 +161,12 @@ pub const BeamOptions = struct {
 	/// Language-model weight and per-character bonus.
 	lm_weight: f32 = 0.5,
 	insertion_bonus: f32 = 0,
-	/// Added per completed word found in the lexicon.
+	/// Per letter of each completed word found in the lexicon (Lexicon.wordScore).
 	word_bonus: f32 = 0,
+	/// Per letter of each completed word not in the lexicon.
+	unknown_penalty: f32 = 0,
+	/// Completed words shorter than this are not scored.
+	min_word_length: usize = 1,
 	/// Classes below this frame probability are not extended (speed).
 	prune: f32 = 1e-3,
 };
@@ -163,7 +177,7 @@ const Beam = struct {
 	blank: f64,
 	label: f64,
 	lm: f64,
-	/// Completed words found in the lexicon.
+	/// Sum of Lexicon.wordScore over completed words.
 	words: f64 = 0,
 
 	fn ctc(self: Beam) f64 {
@@ -188,9 +202,9 @@ pub fn beamSearch(allocator: Allocator, logits: []const f32, frames: usize, clas
 	return beamSearchWords(allocator, logits, frames, classes, lm, null, options);
 }
 
-/// beamSearch plus whole words: a beam earns `word_bonus` for each completed
-/// word (a letter run ended by a non-letter, or by the end of the line) that
-/// `lexicon` knows, so a visually ambiguous letter resolves toward a real word.
+/// beamSearch plus whole words: each completed word (a letter run ended by a
+/// non-letter, or by the end of the line) adds Lexicon.wordScore, so a visually
+/// ambiguous letter can resolve toward a real word.
 pub fn beamSearchWords(allocator: Allocator, logits: []const f32, frames: usize, classes: usize, lm: ?*const NGram, lexicon: ?*const Lexicon, options: BeamOptions) Allocator.Error![]u32 {
 	var arena_state = std.heap.ArenaAllocator.init(allocator);
 	defer arena_state.deinit();
@@ -231,7 +245,7 @@ pub fn beamSearchWords(allocator: Allocator, logits: []const f32, frames: usize,
 				if (lm) |model| extended.lm = beam.lm + @log(model.probability(beam.labels.items, class));
 				if (lexicon) |words| if (!words.letter[class]) {
 					const word = words.trailingWord(beam.labels.items);
-					if (word.len > 0 and words.containsWord(word)) extended.words = beam.words + 1;
+					if (word.len > 0) extended.words = beam.words + words.wordScore(word, options);
 				};
 				try merge(arena, &next, extended, labels.items, neg_inf, from + log_probs[c]);
 			}
@@ -251,7 +265,7 @@ pub fn beamSearchWords(allocator: Allocator, logits: []const f32, frames: usize,
 	// A word that ends the line counts too.
 	if (lexicon) |words| for (beams.items) |*b| {
 		const word = words.trailingWord(b.labels.items);
-		if (word.len > 0 and words.containsWord(word)) b.words += 1;
+		if (word.len > 0) b.words += words.wordScore(word, options);
 	};
 	var best = beams.items[0];
 	for (beams.items[1..]) |b| if (score(b, options) > score(best, options)) {
@@ -261,7 +275,7 @@ pub fn beamSearchWords(allocator: Allocator, logits: []const f32, frames: usize,
 }
 
 fn score(beam: Beam, options: BeamOptions) f64 {
-	return beam.ctc() + options.lm_weight * beam.lm + options.insertion_bonus * @as(f64, @floatFromInt(beam.labels.items.len)) + options.word_bonus * beam.words;
+	return beam.ctc() + options.lm_weight * beam.lm + options.insertion_bonus * @as(f64, @floatFromInt(beam.labels.items.len)) + beam.words;
 }
 
 /// Adds probability mass to the beam for `labels`, creating it if new.
@@ -384,4 +398,17 @@ test "known words break visual ties, ignoring case, also at the end of a line" {
 		defer testing.allocator.free(guided);
 		try testing.expectEqual(@as(u32, 2), guided[1]);
 	}
+}
+
+test "word scores count letters: known words earn, unknown ones cost, short ones are ignored" {
+	// Classes: 1 s, 2 o, 3 a, 4 space.
+	const letter = [_]bool{ false, true, true, true, false };
+	const fold = [_]u32{ 0, 1, 2, 3, 4 };
+	var lexicon = Lexicon.init(&letter, &fold);
+	defer lexicon.deinit(testing.allocator);
+	try lexicon.addText(testing.allocator, &.{ 1, 2, 1, 4 }); // "sos"
+	const options: BeamOptions = .{ .word_bonus = 1, .unknown_penalty = 0.5, .min_word_length = 3 };
+	try testing.expectEqual(@as(f64, 3), lexicon.wordScore(&.{ 1, 2, 1 }, options));
+	try testing.expectEqual(@as(f64, -1.5), lexicon.wordScore(&.{ 1, 3, 1 }, options));
+	try testing.expectEqual(@as(f64, 0), lexicon.wordScore(&.{ 3, 1 }, options));
 }
