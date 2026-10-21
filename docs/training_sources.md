@@ -28,6 +28,7 @@ unsettled; the ledger exists so that what any model saw can be answered later.
 | run6a | Fonts with Fraktur, the 45 Gutenberg books (corpus loaded before the multilingual books arrived) |
 | run6b | As run6a, plus BnL antiqua training lines |
 | 7-gram character language model (experimental) | The 45 Gutenberg books |
+| Multilingual character language model and lexicon, and its compact files (tools/lm_file.zig; candidate to ship with the reader) | The 117 Gutenberg books (45 plus the 72 multilingual ones); training books only, per tools/corpus_split.zig |
 
 ## Evaluation only (never trained on)
 
