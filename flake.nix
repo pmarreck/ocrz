@@ -50,10 +50,27 @@
               echo "tests passed" > $out/result
             '';
           };
+          wasm = pkgs.stdenv.mkDerivation {
+            pname = "${pname}-wasm";
+            inherit version;
+            src = ./.;
+            nativeBuildInputs = [ zigPkg pkgs.nodejs ];
+            dontConfigure = true;
+            dontFixup = true;
+            buildPhase = ''
+              export HOME=$TMPDIR
+              zig build wasm
+              node tests/wasm/wasm_test.mjs zig-out/wasm/ocrz.wasm
+            '';
+            installPhase = ''
+              mkdir -p $out
+              cp zig-out/wasm/ocrz.wasm $out/
+            '';
+          };
         };
 
         devShells.default = pkgs.mkShell {
-          packages = [ zigPkg pkgs.tesseract pkgs.hyperfine ];
+          packages = [ zigPkg pkgs.tesseract pkgs.hyperfine pkgs.nodejs ];
         };
       });
 }

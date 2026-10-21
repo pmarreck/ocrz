@@ -52,6 +52,15 @@ capable of."
   length), as computed by `src/metrics.zig`.
 - Close calls in ground truth go to BDFN as the final human judge.
 - Evaluation pages never appear in training data.
+- Text layers already present in scanned PDFs come from other OCR engines,
+  so they are not ground truth. They locate disagreements. A disagreement is
+  settled in favor of the reading that forms valid words in the language
+  (BDFN: "it will produce words that are actual English, from the same
+  scan"). Cases a lexicon cannot settle, such as proper nouns, two valid but
+  different words, or real-word errors like "modern" read as "modem", go to
+  BDFN.
+- Private scans never enter the repository; a `./test` gate rejects tracked
+  files under `corpus/private/` and unlisted image or PDF files.
 
 ## Decisions (BDFN, 2026-10-20)
 

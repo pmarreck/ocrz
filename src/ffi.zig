@@ -1,63 +1,13 @@
 //! C ABI for the ocrz core. Declarations here must match include/ocrz.h.
 const std = @import("std");
 const core = @import("lib.zig");
+const abi = @import("abi.zig");
 
-pub const Status = enum(c_int) {
-	ok = 0,
-	invalid_argument = 1,
-	invalid_utf8 = 2,
-	out_of_memory = 3,
-};
-
-pub const Score = extern struct {
-	edits: u64,
-	reference_length: u64,
-};
+pub const Status = abi.Status;
+pub const Score = abi.Score;
 
 export fn ocrz_version() [*:0]const u8 {
 	return core.version;
-}
-
-const ScoreFn = fn (std.mem.Allocator, []const u8, []const u8) core.metrics.Error!core.metrics.Score;
-
-/// Convert a C (pointer, length) pair to a slice; NULL is valid only for length 0.
-fn bytes(ptr: ?[*]const u8, len: usize) ?[]const u8 {
-	if (len == 0) return &.{};
-	const p = ptr orelse return null;
-	return p[0..len];
-}
-
-/// Shared C-ABI adapter: validates arguments, runs a core metric, maps errors to Status.
-/// Allocator is a parameter so tests can inject allocation failure.
-fn scoreWith(
-	comptime score: ScoreFn,
-	allocator: std.mem.Allocator,
-	reference: ?[*]const u8,
-	reference_length: usize,
-	hypothesis: ?[*]const u8,
-	hypothesis_length: usize,
-	out: ?*Score,
-) Status {
-	const dest = out orelse return .invalid_argument;
-	const ref = bytes(reference, reference_length) orelse return .invalid_argument;
-	const hyp = bytes(hypothesis, hypothesis_length) orelse return .invalid_argument;
-	const result = score(allocator, ref, hyp) catch |err| return switch (err) {
-		error.InvalidUtf8 => .invalid_utf8,
-		error.OutOfMemory => .out_of_memory,
-	};
-	dest.* = .{ .edits = result.edits, .reference_length = result.reference_length };
-	return .ok;
-}
-
-fn characterScoreWith(
-	allocator: std.mem.Allocator,
-	reference: ?[*]const u8,
-	reference_length: usize,
-	hypothesis: ?[*]const u8,
-	hypothesis_length: usize,
-	out: ?*Score,
-) Status {
-	return scoreWith(core.metrics.characterScore, allocator, reference, reference_length, hypothesis, hypothesis_length, out);
 }
 
 export fn ocrz_character_score(
@@ -67,7 +17,7 @@ export fn ocrz_character_score(
 	hypothesis_length: usize,
 	out: ?*Score,
 ) Status {
-	return characterScoreWith(std.heap.c_allocator, reference, reference_length, hypothesis, hypothesis_length, out);
+	return abi.characterScore(std.heap.c_allocator, reference, reference_length, hypothesis, hypothesis_length, out);
 }
 
 export fn ocrz_word_score(
@@ -77,7 +27,7 @@ export fn ocrz_word_score(
 	hypothesis_length: usize,
 	out: ?*Score,
 ) Status {
-	return scoreWith(core.metrics.wordScore, std.heap.c_allocator, reference, reference_length, hypothesis, hypothesis_length, out);
+	return abi.wordScore(std.heap.c_allocator, reference, reference_length, hypothesis, hypothesis_length, out);
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
@@ -128,5 +78,5 @@ test "invalid UTF-8 is reported, not truncated" {
 
 test "out-of-memory maps to its status" {
 	var out: Score = undefined;
-	try testing.expectEqual(Status.out_of_memory, characterScoreWith(testing.failing_allocator, "ab", 2, "ba", 2, &out));
+	try testing.expectEqual(Status.out_of_memory, abi.characterScore(testing.failing_allocator, "ab", 2, "ba", 2, &out));
 }

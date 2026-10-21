@@ -52,6 +52,20 @@ pub fn build(b: *std.Build) void {
 	if (b.args) |args| run_cmd.addArgs(args);
 	b.step("run", "Run the CLI").dependOn(&run_cmd.step);
 
+	// Zero-import WebAssembly module for browsers and other WASM hosts.
+	const wasm = b.addExecutable(.{
+		.name = "ocrz",
+		.root_module = b.createModule(.{
+			.root_source_file = b.path("src/wasm.zig"),
+			.target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
+			.optimize = if (optimize == .Debug) .Debug else .ReleaseSmall,
+		}),
+	});
+	wasm.entry = .disabled;
+	wasm.rdynamic = true;
+	const install_wasm = b.addInstallArtifact(wasm, .{ .dest_dir = .{ .override = .{ .custom = "wasm" } } });
+	b.step("wasm", "Build the WebAssembly module").dependOn(&install_wasm.step);
+
 	const tests = b.addTest(.{
 		.root_module = b.createModule(.{
 			.root_source_file = b.path("src/ffi.zig"),

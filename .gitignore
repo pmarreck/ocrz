@@ -10,3 +10,6 @@ inbox/
 MECHATRON_PRIME_CI.md
 ZIG_RECENT_API_CHANGES.md
 zig-pkg/
+
+# Private scans, corpora and manifests (never committed)
+corpus/private/

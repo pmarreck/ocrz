@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Fails if private scan data could be committed: anything under corpus/private/,
+# or any image/PDF/document-scan file not explicitly listed in the allowlist.
+# The classifier is self-tested over a fixed path set before checking git.
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ALLOWLIST="$ROOT/tests/repo/allowed_binary_files"
+
+# is_forbidden PATH [ALLOWLIST_FILE] -> 0 if PATH must not be tracked
+is_forbidden() {
+	local restore_case; restore_case="$(shopt -p nocasematch)"; shopt -s nocasematch
+	local verdict=1
+	local path="$1" allow="${2:-$ALLOWLIST}"
+	if [[ "$path" == corpus/private/* ]]; then
+		verdict=0
+	elif [[ "$path" =~ \.(pdf|png|jpe?g|tiff?|pgm|pbm|ppm|pnm|djvu?|jb2|jbig2|webp|bmp|gif|heic|avif)$ ]]; then
+		verdict=0
+		[[ -f "$allow" ]] && grep -qxF -- "$path" "$allow" && verdict=1
+	fi
+	eval "$restore_case"
+	return $verdict
+}
+
+failures=0
+self_allow="$(mktemp)"
+printf 'tests/fixtures/synthetic_line.pgm\n' > "$self_allow"
+forbidden_set=(corpus/private/manifest.json corpus/private/a/b.txt scan.PDF docs/page.png tests/x.JPEG book.djvu fax.tif tests/fixtures/other.pgm)
+allowed_set=(src/lib.zig README.md tests/fixtures/synthetic_line.pgm corpus/public/README.md docs/pdf_notes.md png.zig)
+for p in "${forbidden_set[@]}"; do is_forbidden "$p" "$self_allow" || { echo "FAIL: classifier allowed $p" >&2; failures=$((failures + 1)); }; done
+for p in "${allowed_set[@]}"; do is_forbidden "$p" "$self_allow" && { echo "FAIL: classifier forbade $p" >&2; failures=$((failures + 1)); }; done
+rm -f "$self_allow"
+
+while IFS= read -r -d '' path; do
+	if is_forbidden "$path"; then echo "FAIL: tracked file may be private data: $path" >&2; failures=$((failures + 1)); fi
+done < <(git -C "$ROOT" ls-files -z --cached --others --exclude-standard)
+
+[[ $failures -eq 0 ]]
