@@ -3,7 +3,7 @@
 //! Usage: ocrz-train --fonts DIR [--fonts DIR ...] --corpus DIR --out MODEL
 //!                   [--threads N] [--batch N] [--steps N] [--lr X] [--seed N]
 //!                   [--eval-every N] [--eval-size N] [--resume MODEL]
-//!                   [--device cpu|gpu] [--gpu-columns N]
+//!                   [--device cpu|gpu] [--gpu-columns N] [--set OPTION=VALUE ...]
 //!
 //! Data-parallel synchronous training: every step draws `batch` samples, each
 //! seeded from (seed, step, index), so the data is reproducible. Workers pull
@@ -21,6 +21,7 @@ const sample = @import("sample");
 const text = @import("text");
 const corpus_split = @import("corpus_split");
 const gpu_device = @import("gpu_device");
+const overrides = @import("overrides");
 
 const Allocator = std.mem.Allocator;
 const model = ocrz.model;
@@ -31,6 +32,8 @@ var architecture_id: u16 = ocrz.recognize.default_architecture_id;
 
 const Config = struct {
 	font_dirs: std.ArrayList([]const u8) = .empty,
+	/// `--set path=value` overrides of sample.Options (e.g. profile.bilevel=0).
+	sets: std.ArrayList([]const u8) = .empty,
 	corpus_dir: ?[]const u8 = null,
 	out: ?[]const u8 = null,
 	resume_from: ?[]const u8 = null,
@@ -54,6 +57,7 @@ fn usage() noreturn {
 		\\                  [--threads N] [--batch N] [--steps N] [--lr X] [--seed N]
 		\\                  [--eval-every N] [--eval-size N] [--warmup N] [--resume MODEL]
 		\\                  [--architecture 1|2] [--device cpu|gpu] [--gpu-columns N]
+		\\                  [--set OPTION=VALUE ...]   (sample options, e.g. profile.bilevel=0)
 		\\
 	, .{});
 	std.process.exit(2);
@@ -92,6 +96,8 @@ fn parseArgs(arena: Allocator, args: []const [:0]const u8) !Config {
 			config.eval_every = try std.fmt.parseInt(u64, value, 10);
 		} else if (std.mem.eql(u8, flag, "--eval-size")) {
 			config.eval_size = try std.fmt.parseInt(usize, value, 10);
+		} else if (std.mem.eql(u8, flag, "--set")) {
+			try config.sets.append(arena, value);
 		} else if (std.mem.eql(u8, flag, "--architecture")) {
 			config.architecture = try std.fmt.parseInt(u16, value, 10);
 		} else if (std.mem.eql(u8, flag, "--device")) {
@@ -319,7 +325,12 @@ pub fn main(init: std.process.Init) !void {
 
 	const train_source: sample.Source = .{ .fonts = fonts.train.items, .books = corpus.train.items };
 	const eval_source: sample.Source = .{ .fonts = fonts.held_out.items, .books = if (corpus.held_out.items.len > 0) corpus.held_out.items else corpus.train.items };
-	const options: sample.Options = .{};
+	var options: sample.Options = .{};
+	for (config.sets.items) |assignment| overrides.apply(sample.Options, &options, assignment) catch |err| {
+		std.debug.print("--set {s}: {s}\n", .{ assignment, @errorName(err) });
+		return err;
+	};
+	if (config.sets.items.len > 0) std.debug.print("sample options: {any}\n", .{options});
 
 	const params = try gpa.alloc(f32, model.parameterCount(architecture));
 	var start_step: u64 = 0;
