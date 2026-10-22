@@ -25,6 +25,7 @@ run "paired significance CLI" in_nix "$ROOT/tests/tools/paired_test"
 run "evaluation export CLI" in_nix "$ROOT/tests/tools/export_eval_test"
 run "synthetic marks CLI" in_nix "$ROOT/tests/tools/synth_marks_test"
 run "font inventory CLI" in_nix "$ROOT/tests/tools/font_inventory_test"
+run "PDF line truth CLI" in_nix "$ROOT/tests/tools/pdf_lines_test"
 run "build WASM module" in_nix zig build wasm
 run "WASM contract" in_nix node "$ROOT/tests/wasm/wasm_test.mjs" "$ROOT/zig-out/wasm/ocrz.wasm"
 run "WASM read-line matches native" in_nix "$ROOT/tests/wasm/read_line_test"

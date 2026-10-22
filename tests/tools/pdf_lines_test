@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# tools/pdf-lines end to end on PDFs written here (none are committed): a
+# born-digital page with a visible and an invisible (render mode 3) line, a
+# scan (full-page image, no text), a scan with an invisible OCR layer, a blank
+# page and a file that is not a PDF. Checks classes, accepted lines in the
+# trainer's format, rejection reasons, sha256 deduplication and that a rerun
+# is a no-op.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+FONT="${OCRZ_TEST_FONT_DIR:?run inside nix develop}/LiberationSerif-Regular.ttf"
+work="$(mktemp -d "${TMPDIR:-/tmp}/pdf-lines-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+
+# mkpdf OUT CONTENT [image] [CONTENT2]: a letter PDF whose page draws CONTENT
+# (and, given CONTENT2, a second page drawing that) with font /F1 (Liberation
+# Serif, embedded) and, with "image", /Im1: a 16 x 20 gray image (ASCIIHex)
+# scaled over the page.
+mkpdf() {
+	local out="$1" content="$2" image="${3:-}" two="${4:-}" pdf="" offsets=() hexfont hexim xobj="" kids="3 0 R" count=1 size=9
+	[[ -n "$two" ]] && kids="3 0 R 9 0 R" count=2 size=11
+	hexfont="$(od -An -v -tx1 "$FONT" | tr -d ' \n')>"
+	obj() { offsets+=("${#pdf}"); pdf+="$1 0 obj
+$2
+endobj
+"; }
+	pdf="%PDF-1.4
+"
+	[[ -n "$image" ]] && xobj="/XObject << /Im1 7 0 R >>"
+	obj 1 "<< /Type /Catalog /Pages 2 0 R >>"
+	obj 2 "<< /Type /Pages /Kids [$kids] /Count $count >>"
+	local page="<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> $xobj >> /Contents 5 0 R >>"
+	obj 3 "$page"
+	obj 4 "<< /Type /Font /Subtype /TrueType /BaseFont /LiberationSerif /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R >>"
+	obj 5 "<< /Length ${#content} >>
+stream
+$content
+endstream"
+	obj 6 "<< /Type /FontDescriptor /FontName /LiberationSerif /Flags 34 /FontBBox [-543 -303 2688 981] /ItalicAngle 0 /Ascent 891 /Descent -216 /CapHeight 662 /StemV 80 /FontFile2 8 0 R >>"
+	hexim="$(head -c 320 /dev/zero | tr '\0' '\200' | od -An -v -tx1 | tr -d ' \n')>"
+	obj 7 "<< /Type /XObject /Subtype /Image /Width 16 /Height 20 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length ${#hexim} >>
+stream
+$hexim
+endstream"
+	obj 8 "<< /Filter /ASCIIHexDecode /Length ${#hexfont} >>
+stream
+$hexfont
+endstream"
+	if [[ -n "$two" ]]; then
+		obj 9 "${page/5 0 R/10 0 R}"
+		obj 10 "<< /Length ${#two} >>
+stream
+$two
+endstream"
+	fi
+	local xref="${#pdf}" i
+	pdf+="xref
+0 $size
+0000000000 65535 f
+"
+	for i in "${offsets[@]}"; do pdf+="$(printf '%010d 00000 n ' "$i")
+"; done
+	pdf+="trailer
+<< /Size $size /Root 1 0 R >>
+startxref
+$xref
+%%EOF
+"
+	printf '%s' "$pdf" > "$out"
+}
+
+visible='BT /F1 14 Tf 72 700 Td (The quick brown fox jumps over the lazy dog.) Tj ET
+BT /F1 14 Tf 72 640 Td (Pack my box with five dozen liquor jugs, twice.) Tj ET'
+hidden='BT 3 Tr /F1 14 Tf 72 560 Td (This sentence is in the text layer but never drawn.) Tj ET'
+# Page 2 repeats a line (a running header, say) and adds one.
+page2='BT /F1 14 Tf 72 700 Td (The quick brown fox jumps over the lazy dog.) Tj ET
+BT /F1 14 Tf 72 640 Td (Sphinx of black quartz, judge my vow.) Tj ET'
+mkdir -p "$work/in/with space"
+mkpdf "$work/in/with space/born.pdf" "$visible
+$hidden" "" "$page2"
+cp "$work/in/with space/born.pdf" "$work/in/copy-of-born.pdf"
+mkpdf "$work/in/scan.pdf" 'q 612 0 0 792 0 0 cm /Im1 Do Q' image
+mkpdf "$work/in/ocr.pdf" "q 612 0 0 792 0 0 cm /Im1 Do Q
+$hidden
+BT 3 Tr /F1 14 Tf 72 500 Td (A second invisible line so the layer has text.) Tj ET" image
+# Text drawn over a full-page image (an illustrated book): born-digital, but
+# the page is mostly figure, so it yields no lines.
+mkpdf "$work/in/illustrated.pdf" "q 612 0 0 792 0 0 cm /Im1 Do Q
+$visible" image
+mkpdf "$work/in/blank.pdf" ''
+printf 'not a pdf' > "$work/in/text.pdf"
+printf '%s\n' "$work/in/with space/born.pdf" "$work/in/copy-of-born.pdf" "$work/in/scan.pdf" "$work/in/ocr.pdf" "$work/in/blank.pdf" "$work/in/illustrated.pdf" "$work/in/text.pdf" > "$work/list"
+
+OUT="$work/out dir"
+"$ROOT/tools/pdf-lines" --jobs 2 "$work/list" "$OUT" > "$work/stdout" 2> "$work/stderr"
+expect "exit status" "$?" "0"
+expect "quiet stdout" "$(cat "$work/stdout")" ""
+expect "summary on stderr" "$(cat "$work/stderr")" "documents: born-digital 2 error 1 no-text 1 scanned 1 scanned-ocr 1
+lines: 3, rejected: 3"
+sha_of() { sha256sum < "$1" | cut -c1-64; }
+class_of() { awk -F'\t' -v s="$(sha_of "$1")" '$1 == s { print $2 }' "$OUT/documents.tsv"; }
+expect "born-digital class" "$(class_of "$work/in/with space/born.pdf")" "born-digital"
+expect "scan class" "$(class_of "$work/in/scan.pdf")" "scanned"
+expect "OCR layer class" "$(class_of "$work/in/ocr.pdf")" "scanned-ocr"
+expect "text drawn over an image" "$(class_of "$work/in/illustrated.pdf")" "born-digital"
+expect "blank class" "$(class_of "$work/in/blank.pdf")" "no-text"
+expect "not a PDF" "$(class_of "$work/in/text.pdf")" "error"
+expect "duplicate listed once" "$(wc -l < "$OUT/documents.tsv")" "7"
+born="$(sha_of "$work/in/with space/born.pdf")"
+expect "fonts of the born-digital document" "$(awk -F'\t' -v s="$born" '$1 == s { print $10, $11 }' "$OUT/documents.tsv")" "0 LiberationSerif"
+expect "manifest header" "$(head -1 "$OUT/manifest.tsv")" $'id\tsha256\tpage\tline\tclass\twidth\theight\tchars\tfonts\ttext'
+expect "manifest texts" "$(cut -f10 "$OUT/manifest.tsv" | tail -n +2)" "The quick brown fox jumps over the lazy dog.
+Pack my box with five dozen liquor jugs, twice.
+Sphinx of black quartz, judge my vow."
+expect "manifest page, class and fonts" "$(cut -f2,3,5,9 "$OUT/manifest.tsv" | tail -n +2 | sort -u)" "$born	1	born-digital	LiberationSerif
+$born	2	born-digital	LiberationSerif"
+expect "figure page rejected whole" "$(grep -c "^$(sha_of "$work/in/illustrated.pdf")	1	0	figure_page" "$OUT/rejects.tsv")" "1"
+expect "invisible line rejected for no ink" "$(tail -n +2 "$OUT/rejects.tsv" | grep -v figure_page | cut -f1,2,4,5)" "$born	1	no_ink	This sentence is in the text layer but never drawn.
+$born	2	duplicate	The quick brown fox jumps over the lazy dog."
+id="$(awk -F'\t' 'NR == 2 { print $1 }' "$OUT/manifest.tsv")"
+expect "line id" "$id" "${born:0:16}-p0001-l001"
+expect "line text file" "$(cat "$OUT/lines/$id.txt")" "The quick brown fox jumps over the lazy dog."
+expect "line image is a PGM of the manifest's size" "$(head -c 2 "$OUT/lines/$id.pgm") $(awk -F'\t' 'NR == 2 { print $6, $7 }' "$OUT/manifest.tsv")" "P5 $(sed -n 2p "$OUT/lines/$id.pgm")"
+# 14 pt at 300 dpi: the font-box line is about 64 px tall; margins add 0.4 of it.
+h="$(awk -F'\t' 'NR == 2 { print $7 }' "$OUT/manifest.tsv")"
+expect "crop height plausible for 14 pt at 300 dpi" "$([[ $h -ge 70 && $h -le 100 ]] && echo yes || echo "no ($h)")" "yes"
+expect "only accepted lines have files" "$(find "$OUT/lines" -name '*.pgm' | wc -l) $(find "$OUT/lines" -name '*.txt' | wc -l)" "3 3"
+
+cp "$OUT/manifest.tsv" "$work/manifest.before"
+"$ROOT/tools/pdf-lines" "$work/list" "$OUT" > /dev/null 2> "$work/stderr"
+expect "rerun exit status" "$?" "0"
+expect "rerun leaves the manifest unchanged" "$(cmp -s "$work/manifest.before" "$OUT/manifest.tsv" && echo same)" "same"
+expect "rerun summary" "$(tail -1 "$work/stderr")" "lines: 3, rejected: 3"
+
+"$ROOT/tools/pdf-lines" --max-lines x "$work/list" "$OUT" > /dev/null 2> "$work/stderr"
+expect "bad number rejected" "$? $(cat "$work/stderr")" "2 pdf-lines: not a number: x"
+"$ROOT/tools/pdf-lines" --help > /dev/null 2> "$work/stderr"
+expect "help" "$? $(grep -c 'Usage: tools/pdf-lines' "$work/stderr")" "2 1"
+[[ $failures -eq 0 ]]

@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Born-digital PDF pages as real-layout training lines (private track).
+#
+# For each PDF in LIST: classify it from a few sampled pages (born-digital,
+# scanned, scanned-ocr, no-text; tools/pdf_truth.zig), and for born-digital
+# ones render up to PAGES pages at DPI in grayscale, crop every text-layer line
+# that passes the text, geometry and ink checks, and write it with its exact
+# text in the trainer's --real format (ID.pgm + ID.txt) under OUT/lines.
+# Scanned documents are only listed (documents.tsv), for later use as
+# unlabeled scans.
+#
+# Usage: tools/pdf-lines [--jobs N] [--max-pdfs N] [--max-lines N] [--pages N]
+#                        [--sample N] [--dpi N] LIST OUT
+#   LIST  PDF paths, one per line (- reads stdin); processed in this order
+#   OUT   output directory (private: keep it under corpus/private/)
+# Defaults: 4 jobs, every PDF, no line cap, 12 pages per document, 8 sampled
+# pages for classification, 300 dpi.
+#
+# Output (all TSV with a header row; rebuilt from OUT/parts on every run):
+#   OUT/manifest.tsv   id sha256 page line class width height chars fonts text
+#   OUT/rejects.tsv    sha256 page line reason text (line 0: the whole page)
+#   OUT/documents.tsv  sha256 class pages sampled text image_text text_on_image image
+#                      empty unembedded fonts path (counts are of sampled pages)
+#   OUT/lines/ID.pgm, ID.txt   ID = first 16 hex digits of sha256-pPAGE-lLINE
+# Idempotent: a document is keyed by the sha256 of its bytes, finished
+# documents (OUT/done/SHA) are skipped, so duplicates are processed once and a
+# rerun resumes. Runs at nice 19 and idle I/O priority.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BIN="${OCRZ_PDF_LINES:-$ROOT/zig-out/bin/ocrz-pdf-lines}"
+
+usage() { sed -n '/^# Usage:/,/^# Defaults/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+jobs=4 max_pdfs=0 max_lines=0 pages_per_doc=12 sample=8 dpi=300
+args=()
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		--jobs) jobs="${2:?}"; shift 2 ;;
+		--max-pdfs) max_pdfs="${2:?}"; shift 2 ;;
+		--max-lines) max_lines="${2:?}"; shift 2 ;;
+		--pages) pages_per_doc="${2:?}"; shift 2 ;;
+		--sample) sample="${2:?}"; shift 2 ;;
+		--dpi) dpi="${2:?}"; shift 2 ;;
+		-h|--help) usage ;;
+		--) shift; args+=("$@"); break ;;
+		-?*) echo "pdf-lines: unknown option $1" >&2; usage ;;
+		*) args+=("$1"); shift ;;
+	esac
+done
+[[ ${#args[@]} -eq 2 ]] || usage
+for n in "$jobs" "$max_pdfs" "$max_lines" "$pages_per_doc" "$sample" "$dpi"; do
+	[[ "$n" =~ ^[0-9]+$ ]] || { echo "pdf-lines: not a number: $n" >&2; exit 2; }
+done
+LIST="${args[0]}" OUT="${args[1]}"
+for tool in pdfinfo pdftotext pdfimages pdffonts pdftoppm gs; do
+	command -v "$tool" >/dev/null || { echo "pdf-lines: $tool not found (run inside nix develop)" >&2; exit 2; }
+done
+[[ -x "$BIN" ]] || { echo "pdf-lines: $BIN not built (zig build tools)" >&2; exit 2; }
+
+renice -n 19 $$ >/dev/null 2>&1
+ionice -c 3 -p $$ >/dev/null 2>&1
+mkdir -p "$OUT/lines" "$OUT/parts" "$OUT/done" "$OUT/claims" || exit 1
+# Claims left by an interrupted run belong to no live worker.
+find "$OUT/claims" -mindepth 1 -maxdepth 1 -type d -empty -delete
+
+# spread COUNT N: up to N page numbers spread evenly over 1..COUNT.
+spread() {
+	awk -v n="$1" -v k="$2" 'BEGIN { if (k > n) k = n; for (i = 0; i < k; i++) { p = int((i + 0.5) * n / k) + 1; if (p != last) print p; last = p } }'
+}
+
+# page_inputs PDF PAGE DIR: one page's poppler outputs as DIR/PAGE.{html,images,fonts}.
+page_inputs() {
+	timeout 120 pdftotext -q -f "$2" -l "$2" -bbox-layout "$1" "$3/$2.html" 2>/dev/null
+	timeout 120 pdfimages -q -list -f "$2" -l "$2" "$1" > "$3/$2.images" 2>/dev/null
+	timeout 120 pdffonts -f "$2" -l "$2" "$1" > "$3/$2.fonts" 2>/dev/null
+}
+
+lines_so_far() { find "$OUT/parts" -name '*.lines.tsv' -exec cat {} + 2>/dev/null | wc -l; }
+
+process_pdf() {
+	local path="$1" sha work pages class sampled n_text n_imgtext n_img n_empty unembedded fonts p id
+	[[ -f "$path" ]] || { echo "pdf-lines: not a file: $path" >&2; return 0; }
+	if [[ "$MAX_LINES" -gt 0 && "$(lines_so_far)" -ge "$MAX_LINES" ]]; then return 0; fi
+	sha="$(sha256sum < "$path" | cut -c1-64)"
+	[[ -e "$OUT/done/$sha" ]] && return 0
+	mkdir "$OUT/claims/$sha" 2>/dev/null || return 0
+	work="$(mktemp -d "${TMPDIR:-/tmp}/pdf-lines.XXXXXX")"
+	mkdir "$work/sample"
+	pages="$(timeout 120 pdfinfo "$path" 2>/dev/null | awk '/^Pages:/ { print $2 }')"
+	if [[ -z "$pages" || "$pages" -lt 1 ]]; then
+		printf '%s\terror\t0\t0\t0\t0\t0\t0\t0\t0\t\t%s\n' "$sha" "$path" > "$work/doc.tsv"
+	else
+		for p in $(spread "$pages" "$SAMPLE"); do page_inputs "$path" "$p" "$work/sample"; done
+		IFS=$'\t' read -r class sampled n_text n_imgtext n_onimg n_img n_empty unembedded fonts < <("$BIN" classify "$work/sample")
+		if [[ "${n_imgtext:-0}" -gt 0 ]]; then
+			# Text over full-page images: an OCR layer, or text drawn over
+			# pictures? Render the sample with and without text and compare.
+			for p in $(spread "$pages" "$SAMPLE"); do
+				timeout 120 gs -q -dSAFER -dBATCH -dNOPAUSE -sDEVICE=pgmraw -r50 -dFirstPage="$p" -dLastPage="$p" -o "$work/sample/$p.with.pgm" "$path" >/dev/null 2>&1
+				timeout 120 gs -q -dSAFER -dBATCH -dNOPAUSE -sDEVICE=pgmraw -r50 -dFILTERTEXT -dFirstPage="$p" -dLastPage="$p" -o "$work/sample/$p.without.pgm" "$path" >/dev/null 2>&1
+			done
+			IFS=$'\t' read -r class sampled n_text n_imgtext n_onimg n_img n_empty unembedded fonts < <("$BIN" classify "$work/sample")
+		fi
+		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$sha" "${class:-error}" "$pages" "${sampled:-0}" "${n_text:-0}" "${n_imgtext:-0}" "${n_onimg:-0}" "${n_img:-0}" "${n_empty:-0}" "${unembedded:-0}" "${fonts:-}" "$path" > "$work/doc.tsv"
+		: > "$work/lines.tsv"; : > "$work/rejects.tsv"
+		if [[ "${class:-}" == born-digital ]]; then
+			for p in $(spread "$pages" "$PAGES"); do
+				mkdir -p "$work/p$p"
+				page_inputs "$path" "$p" "$work/p$p"
+				timeout 300 pdftoppm -q -r "$DPI" -gray -f "$p" -l "$p" -singlefile "$path" "$work/page" 2>/dev/null || { printf '%s\t%s\t0\trender_failed\t\n' "$sha" "$p" >> "$work/rejects.tsv"; continue; }
+				fonts="$("$BIN" classify "$work/p$p" | cut -f9)"
+				id="${sha:0:16}-p$(printf '%04d' "$p")"
+				"$BIN" extract "$work/p$p/$p.html" "$work/p$p/$p.images" "$work/page.pgm" "$work/crops" "$id" |
+					awk -F'\t' -v OFS='\t' -v sha="$sha" -v page="$p" -v class="$class" -v fonts="$fonts" -v id="$id" -v lines="$work/all-lines.tsv" -v rejects="$work/rejects.tsv" '
+						$1 == "line" { printf "%s-l%03d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", id, $2, sha, page, $2, class, $3, $4, $5, fonts, $6 >> lines; next }
+						$1 == "reject" { print sha, page, $2, $3, $4 >> rejects }'
+			done
+			# A text seen earlier in the document (running heads, repeated
+			# boilerplate) is kept once; the rest are rejected as duplicates.
+			if [[ -f "$work/all-lines.tsv" ]]; then
+				awk -F'\t' -v OFS='\t' -v rejects="$work/rejects.tsv" 'seen[$10]++ { print $2, $3, $4, "duplicate", $10 >> rejects; next } { print }' "$work/all-lines.tsv" > "$work/lines.tsv"
+				cut -f1 "$work/lines.tsv" | while IFS= read -r id; do
+					mv "$work/crops/$id.txt" "$OUT/lines/" && mv "$work/crops/$id.pgm" "$OUT/lines/"
+				done
+			fi
+		fi
+	fi
+	# Publish this document's rows, then mark it done (rows before the marker,
+	# so a crash leaves at worst rows that the rerun rewrites identically).
+	[[ -f "$work/lines.tsv" ]] && mv "$work/lines.tsv" "$OUT/parts/$sha.lines.tsv"
+	[[ -f "$work/rejects.tsv" ]] && mv "$work/rejects.tsv" "$OUT/parts/$sha.rejects.tsv"
+	mv "$work/doc.tsv" "$OUT/parts/$sha.doc.tsv"
+	: > "$OUT/done/$sha"
+	rmdir "$OUT/claims/$sha"
+	find "$work" -delete
+}
+export -f process_pdf page_inputs spread lines_so_far
+export OUT BIN MAX_LINES="$max_lines" PAGES="$pages_per_doc" SAMPLE="$sample" DPI="$dpi"
+
+if [[ "$LIST" == - ]]; then cat; else cat -- "$LIST"; fi | sed '/^$/d' | { if [[ "$max_pdfs" -gt 0 ]]; then head -n "$max_pdfs"; else cat; fi; } |
+	tr '\n' '\0' | xargs -0 -r -n 1 -P "$jobs" bash -c 'process_pdf "$1"' _
+
+# Assemble the tables from the per-document parts (sorted: stable across runs).
+assemble() { # suffix header out
+	{ printf '%s\n' "$2"; find "$OUT/parts" -name "*.$1" -exec cat {} + | LC_ALL=C sort; } > "$OUT/$3.tmp" && mv "$OUT/$3.tmp" "$OUT/$3"
+}
+assemble lines.tsv $'id\tsha256\tpage\tline\tclass\twidth\theight\tchars\tfonts\ttext' manifest.tsv
+assemble rejects.tsv $'sha256\tpage\tline\treason\ttext' rejects.tsv
+assemble doc.tsv $'sha256\tclass\tpages\tsampled\ttext\timage_text\ttext_on_image\timage\tempty\tunembedded\tfonts\tpath' documents.tsv
+awk -F'\t' 'NR > 1 { c[$2]++ } END { for (k in c) printf "%s %d\n", k, c[k] }' "$OUT/documents.tsv" | sort | paste -sd ' ' | sed 's/^/documents: /' >&2
+echo "lines: $(($(wc -l < "$OUT/manifest.tsv") - 1)), rejected: $(($(wc -l < "$OUT/rejects.tsv") - 1))" >&2
