@@ -116,6 +116,16 @@ capable of."
   evidence is trimmed for size, a compact summary remains and the full
   record can be regenerated deterministically in debug mode.
 
+- Private training track (BDFN, 2026-10-21): BDFN's own book, document and
+  photo collections may be used for training, but only in a separate,
+  local-only track. Their files, extracted text, page images and the models
+  trained on them never enter the repository and are never shipped; locations
+  are kept in the untracked docs/private/ notes. Shippable models (candidates
+  for embedding in sibling document-scanning projects) are trained from the
+  public track alone, and each model records which track it belongs to.
+  Private material is checked for overlap with every evaluation set before
+  use, so no evaluation result is flattered by it.
+
 ## Related documents
 
 - [PLAN.md](PLAN.md): execution and progress.

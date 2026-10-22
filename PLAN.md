@@ -24,7 +24,11 @@
 - [ ] LM weight per line (BDFN design: dialable layers): BnL prefers weight ~0.08, NOD 0.22 (both significant); scale the weight by how well the LM knows the line (per-character log probability of the best path, or detected language), judged on both sets (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Rule out NOD overlap with the LM books: no shared book; 6 pages quote the King James Bible, at most 0.01 points of inflation (done 2026-10-21 21:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Speed: ocrz is only ~13% faster than Tesseract-best per NOD page (1.85 s vs 2.09 s, one thread); profile read-page (layout vs recognizer vs LM load) and time Tesseract fast models (context: docs/plan_context/real-scan-accuracy.md)
-- [ ] BDFN's own documents as training material (born-digital PDFs as image plus truth pairs, EPUB text for the LM, text-bearing photos via a prefilter): awaiting the decision on scope and whether models trained on them may ship
+- [ ] Private track (BDFN, 2026-10-21; INTENT.md): evaluation-overlap filter (word 8-grams against NOD and the BnL test and validation lines), test first, gating every private source
+- [ ] Private track: EPUB books to deduplicated plain text in corpus/private (language model and synthetic lines)
+- [ ] Private track: classify PDFs as born-digital or scanned; render born-digital pages with line boxes and text-layer truth
+- [ ] Private track: text-bearing photo prefilter on the Mac (after books and PDFs)
+- [ ] Record each model's track (public or private) in its provenance; a check refuses to export a private-track model for shipping
 - [ ] Word layer next: end-of-line junk (28 lines), recognizer+LM both wrong (143 lines, 438 edits) need new evidence (word-shape layer), not weights
 - [ ] Decode scaling: lattice decode is 1.5 ms/line on one thread but about 14 ms/line per thread at 32 threads (load average ~11); find the contention (allocator? arena per call?) before parallel decoding in read-page
 - [x] Handoff format by experiment: tie on validation (3.73% both); lattice chosen as the more general container (test gap unconfirmed) (done 2026-10-21 14:05 EDT, aa9a640)
