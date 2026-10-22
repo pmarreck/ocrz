@@ -4,13 +4,14 @@
 //! index, x, y, width, height (coordinates on the deskewed page). With
 //! --overlay OUT.ppm, also writes the deskewed page with each box outlined in
 //! red and its index order shown by alternating red and blue.
-//! Usage: ocrz-layout [--overlay OUT.ppm] PAGE.pgm   ("-" or @stdin: stdin)
+//! Usage: ocrz-layout [--overlay OUT.ppm] [--threads N] PAGE.pgm   ("-" or @stdin: stdin;
+//! --threads 0, the default, is one per CPU core)
 const std = @import("std");
 const builtin = @import("builtin");
 const ocrz = @import("ocrz");
 
 fn usage() noreturn {
-	std.debug.print("usage: ocrz-layout [--overlay OUT.ppm] PAGE.pgm\n" ++
+	std.debug.print("usage: ocrz-layout [--overlay OUT.ppm] [--threads N] PAGE.pgm\n" ++
 		"  prints the text-line boxes read-page finds (index, x, y, width, height), in reading order\n", .{});
 	std.process.exit(2);
 }
@@ -56,6 +57,7 @@ pub fn main(init: std.process.Init) !void {
 	const args = try init.minimal.args.toSlice(arena);
 	var path: ?[]const u8 = null;
 	var overlay_path: ?[]const u8 = null;
+	var threads: usize = 0;
 	var i: usize = 1;
 	while (i < args.len) : (i += 1) {
 		const a: []const u8 = args[i];
@@ -70,6 +72,10 @@ pub fn main(init: std.process.Init) !void {
 			i += 1;
 			if (i >= args.len) usage();
 			overlay_path = args[i];
+		} else if (std.mem.eql(u8, a, "--threads")) {
+			i += 1;
+			if (i >= args.len) usage();
+			threads = std.fmt.parseInt(usize, args[i], 10) catch usage();
 		} else if (path == null and (a.len == 0 or a[0] != '-' or std.mem.eql(u8, a, "-"))) {
 			path = a;
 		} else usage();
@@ -79,9 +85,9 @@ pub fn main(init: std.process.Init) !void {
 	defer gpa.free(bytes);
 	const img = ocrz.image.decodePnm(gpa, bytes) catch |e| fail(p, e);
 	defer img.deinit(gpa);
-	const level = try ocrz.deskew.deskew(gpa, img);
+	const level = try ocrz.deskew.deskewThreaded(gpa, img, threads);
 	defer level.deinit(gpa);
-	const boxes = try ocrz.layout.findLines(gpa, level);
+	const boxes = try ocrz.layout.findLinesThreaded(gpa, level, threads);
 	defer gpa.free(boxes);
 
 	var buf: [4096]u8 = undefined;

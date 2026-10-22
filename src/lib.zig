@@ -17,6 +17,7 @@ pub const weights = @import("nn/weights.zig");
 pub const lattice = @import("lattice.zig");
 pub const beam = @import("beam.zig");
 pub const lm_file = @import("lm_file.zig");
+pub const parallel = @import("parallel.zig");
 pub const small_caps = @import("small_caps.zig");
 
 test {

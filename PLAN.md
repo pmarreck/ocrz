@@ -22,7 +22,6 @@
 - [ ] Line confidence threshold: NOD prefers 0.7 (-0.09) but synthetic pages do not; needs a real-page tuning set apart from NOD (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Third arm (BnL only at real_fraction 0.35): fewer synthetic lines did not hurt (BnL -0.06 vs control); the PDF lines cost +0.235 BnL (p = 0.0001) (done 2026-10-22 15:00 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] PDF lines next: degrade the crops with the synthetic damage pipeline; per-directory shares for --real; then a fine-tune vs ftx-bnl35
-- [x] NOD error breakdown vs Tesseract by class: tools/error-breakdown; half the gap was reading order (moved 0.61 vs 0.12 pt) (done 2026-10-22 13:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Layout: XY-cut gutters need ink on both sides over more than one line (or 3+ line heights wide): NOD 2.52% -> 2.18% (p = 0.0001), synthetic clean-text P 0.59 -> 0.87, R 0.89 -> 0.97 (done 2026-10-22 13:55 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Layout: a supported gap with a side 1-6 line heights wide is a table, read row by row: NOD 1.715% -> 1.677% (p = 0.047) (done 2026-10-22 14:20 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Layout: text wrapped beside a picture mid-paragraph (j013) reads the photo across its lines; a look-ahead window below row gaps in headingSplit fixed j013 (89 -> 17 edits) but cost damaged synthetic precision 0.78 -> 0.70 (window 4 lines: worse everywhere); needs a picture-side test, reverted
@@ -30,9 +29,10 @@
 - [x] Small capitals restored from ink height (src/small_caps.zig): NOD 1.650% -> 1.420% (p = 0.0001), Tesseract-best 1.520% (paired -0.10, p = 0.39); no measurable time cost (done 2026-10-22 17:25 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] NOD now 1.42%: letters 0.37, insertion 0.27, punctuation 0.25, moved 0.23 pt; figures read as text (j043, d014, j021); remaining small caps (all-small-caps headings, f012, c029); apply small caps to read-line and measure BnL; h011 (errata sheet on black)
 - [ ] Layout: merges rose on damaged synthetic pages (28 -> 135) with the gutter fix; find which
-- [ ] Speed: ocrz is only ~13% faster than Tesseract-best per NOD page (1.85 s vs 2.09 s, one thread); profile read-page (layout vs recognizer vs LM load) and time Tesseract fast models (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Speed: time Tesseract fast models against ocrz (best models: 2.29 s vs 0.93 s per page, one thread) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Speed: read-page reads lines on worker threads (--threads, default one per core; text identical for any count): 1.13 -> 0.47 s/page at 16 threads (done 2026-10-22 17:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)
-- [ ] Speed: the serial 0.41 s/page left is deskew + layout: transpose the ink mask for XY-cut column counts, thread the Sauvola mask and the skew search; then time Tesseract the three fair ways (context: docs/plan_context/real-scan-accuracy.md)
+- [x] Speed: page-level work threaded, sliding-window Sauvola, prefix-sum XY-cut, inference-only forward with reused buffers: 0.93 s/page on 1 thread, 0.275 s on 16; Tesseract-best 2.29 s and 1.67 s (done 2026-10-22 18:20 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Speed: throughput tail (322 NOD pages on 64 processes: 17.1 s vs Tesseract 19.8 s though CPU per page is 2.5x lower): find the slowest pages; per-worker RSS on 16 threads (418 MB)
 - [ ] Private track: gate covers only BnL lines of 8+ words (1,015 of 2,030 are shorter); consider a shorter n for short references
 - [ ] Private track: privacy issues (personal documents among PDFs, etc.) resolved in one final sweep (BDFN, 2026-10-22)
 - [ ] Private track PDFs: exclude personal documents (the PDF shares mix them with books) before a full pass

@@ -2,6 +2,7 @@
 //! (recursive XY-cut, which separates columns), and find text-line bands in
 //! each block, returned in reading order (block by block, top to bottom).
 const std = @import("std");
+const parallel = @import("parallel.zig");
 const Allocator = std.mem.Allocator;
 const Gray = @import("image.zig").Gray;
 
@@ -52,45 +53,82 @@ const sauvola_r: f64 = 128;
 /// Ink mask (true = ink) by Sauvola thresholding; the window scales with the
 /// page so it spans a few text lines at typical scan resolutions.
 pub fn inkMask(allocator: Allocator, page: Gray) Allocator.Error![]bool {
+	return inkMaskThreaded(allocator, page, 1);
+}
+
+/// Sauvola thresholds for rows [start, end) of a page. The window sums come
+/// from sliding windows: per column, the sum and the sum of squares over the
+/// window's rows (updated a row at a time), then a running sum across the
+/// window's columns. Each chunk starts its own window, so rows split across
+/// threads; the integers equal the integral-image box sums exactly, at O(width)
+/// memory instead of two (width + 1) x (height + 1) tables.
+const Thresholding = struct {
+	page: Gray,
+	half: usize,
+	ink: []bool,
+	/// Per chunk: the column sums, then the column sums of squares (2 x width).
+	scratch: []u64,
+
+	fn rows(self: Thresholding, chunk: usize, start: usize, end: usize) void {
+		const w: usize = self.page.width;
+		const h: usize = self.page.height;
+		const px = self.page.pixels;
+		const col_sum = self.scratch[chunk * 2 * w ..][0..w];
+		const col_sq = self.scratch[chunk * 2 * w + w ..][0..w];
+		@memset(col_sum, 0);
+		@memset(col_sq, 0);
+		var top = start -| self.half;
+		var bottom = top;
+		for (start..end) |y| {
+			const y0 = y -| self.half;
+			const y1 = @min(h, y + self.half + 1);
+			while (bottom < y1) : (bottom += 1) for (px[bottom * w ..][0..w], col_sum, col_sq) |p, *cs, *cq| {
+				cs.* += p;
+				cq.* += @as(u64, p) * p;
+			};
+			while (top < y0) : (top += 1) for (px[top * w ..][0..w], col_sum, col_sq) |p, *cs, *cq| {
+				cs.* -= p;
+				cq.* -= @as(u64, p) * p;
+			};
+			const rows_in: usize = y1 - y0;
+			var s: u64 = 0;
+			var q: u64 = 0;
+			for (0..@min(w, self.half)) |x| {
+				s += col_sum[x];
+				q += col_sq[x];
+			}
+			for (0..w) |x| {
+				if (x + self.half < w) {
+					s += col_sum[x + self.half];
+					q += col_sq[x + self.half];
+				}
+				if (x > self.half) {
+					s -= col_sum[x - self.half - 1];
+					q -= col_sq[x - self.half - 1];
+				}
+				const x0 = x -| self.half;
+				const x1 = @min(w, x + self.half + 1);
+				const n: f64 = @floatFromInt(rows_in * (x1 - x0));
+				const mean = @as(f64, @floatFromInt(s)) / n;
+				const variance = @max(0, @as(f64, @floatFromInt(q)) / n - mean * mean);
+				const threshold = mean * (1 + sauvola_k * (@sqrt(variance) / sauvola_r - 1));
+				self.ink[y * w + x] = @as(f64, @floatFromInt(px[y * w + x])) <= threshold;
+			}
+		}
+	}
+};
+
+/// inkMask with its thresholding split over `threads` threads (0: one per
+/// CPU core); the mask is the same for any count.
+pub fn inkMaskThreaded(allocator: Allocator, page: Gray, threads: usize) Allocator.Error![]bool {
 	const w: usize = page.width;
 	const h: usize = page.height;
 	const half: usize = std.math.clamp(@min(w, h) / 40, 7, 37);
-	// Integral images with a zero row and column in front.
-	const sums = try allocator.alloc(u64, (w + 1) * (h + 1));
-	defer allocator.free(sums);
-	const squares = try allocator.alloc(u64, (w + 1) * (h + 1));
-	defer allocator.free(squares);
-	@memset(sums[0 .. w + 1], 0);
-	@memset(squares[0 .. w + 1], 0);
-	for (0..h) |y| {
-		var row_sum: u64 = 0;
-		var row_squares: u64 = 0;
-		sums[(y + 1) * (w + 1)] = 0;
-		squares[(y + 1) * (w + 1)] = 0;
-		for (0..w) |x| {
-			const p: u64 = page.pixels[y * w + x];
-			row_sum += p;
-			row_squares += p * p;
-			sums[(y + 1) * (w + 1) + x + 1] = sums[y * (w + 1) + x + 1] + row_sum;
-			squares[(y + 1) * (w + 1) + x + 1] = squares[y * (w + 1) + x + 1] + row_squares;
-		}
-	}
+	const chunks = parallel.chunkCount(h, threads);
+	const scratch = try allocator.alloc(u64, chunks * 2 * w);
+	defer allocator.free(scratch);
 	const ink = try allocator.alloc(bool, w * h);
-	for (0..h) |y| {
-		const y0 = y -| half;
-		const y1 = @min(h, y + half + 1);
-		for (0..w) |x| {
-			const x0 = x -| half;
-			const x1 = @min(w, x + half + 1);
-			const n: f64 = @floatFromInt((y1 - y0) * (x1 - x0));
-			const s = boxSum(sums, w + 1, x0, y0, x1, y1);
-			const q = boxSum(squares, w + 1, x0, y0, x1, y1);
-			const mean = @as(f64, @floatFromInt(s)) / n;
-			const variance = @max(0, @as(f64, @floatFromInt(q)) / n - mean * mean);
-			const threshold = mean * (1 + sauvola_k * (@sqrt(variance) / sauvola_r - 1));
-			ink[y * w + x] = @as(f64, @floatFromInt(page.pixels[y * w + x])) <= threshold;
-		}
-	}
+	parallel.forChunks(h, threads, Thresholding{ .page = page, .half = half, .ink = ink, .scratch = scratch }, Thresholding.rows);
 	return ink;
 }
 
@@ -106,18 +144,40 @@ fn boxSum(table: []const u64, stride: usize, x0: usize, y0: usize, x1: usize, y1
 const rule_vertical_multiple = 6;
 const rule_horizontal_multiple = 12;
 
+/// Vertical ink runs, scanned a row at a time (row-major, so the mask is
+/// read in order) with each column's current run length in `lengths`
+/// (width entries, zeroed here). `found(context, x, end, length)` is called
+/// once per run, for column x ending above row `end`.
+fn verticalRuns(ink: []const bool, width: u32, height: u32, lengths: []u32, context: anytype, comptime found: fn (@TypeOf(context), usize, usize, u32) Allocator.Error!void) Allocator.Error!void {
+	@memset(lengths, 0);
+	for (0..height) |y| {
+		for (ink[y * width ..][0..width], lengths, 0..) |c, *l, x| {
+			if (c) {
+				l.* += 1;
+			} else if (l.* > 0) {
+				try found(context, x, y, l.*);
+				l.* = 0;
+			}
+		}
+	}
+	for (lengths, 0..) |l, x| {
+		if (l > 0) try found(context, x, height, l);
+	}
+}
+
 fn removeRules(allocator: Allocator, ink: []bool, width: u32, height: u32) Allocator.Error!void {
 	var runs: std.ArrayList(u32) = .empty;
 	defer runs.deinit(allocator);
-	for (0..width) |x| {
-		var y: usize = 0;
-		while (y < height) {
-			while (y < height and !ink[y * width + x]) y += 1;
-			const start = y;
-			while (y < height and ink[y * width + x]) y += 1;
-			if (y > start) try runs.append(allocator, @intCast(y - start));
+	const lengths = try allocator.alloc(u32, width);
+	defer allocator.free(lengths);
+	const Collect = struct {
+		allocator: Allocator,
+		runs: *std.ArrayList(u32),
+		fn found(self: @This(), _: usize, _: usize, length: u32) Allocator.Error!void {
+			try self.runs.append(self.allocator, length);
 		}
-	}
+	};
+	try verticalRuns(ink, width, height, lengths, Collect{ .allocator = allocator, .runs = &runs }, Collect.found);
 	if (runs.items.len == 0) return;
 	std.mem.sort(u32, runs.items, {}, std.sort.asc(u32));
 	const stroke = @max(1, runs.items[runs.items.len / 2]);
@@ -129,17 +189,16 @@ fn removeRules(allocator: Allocator, ink: []bool, width: u32, height: u32) Alloc
 	const doomed = try allocator.alloc(bool, ink.len);
 	defer allocator.free(doomed);
 	@memset(doomed, false);
-	for (0..width) |x| {
-		var y: usize = 0;
-		while (y < height) {
-			while (y < height and !ink[y * width + x]) y += 1;
-			const start = y;
-			while (y < height and ink[y * width + x]) y += 1;
-			if (y - start > long_vertical) for (start..y) |yy| {
-				doomed[yy * width + x] = true;
-			};
+	const Mark = struct {
+		doomed: []bool,
+		width: usize,
+		long: u32,
+		fn found(self: @This(), x: usize, end: usize, length: u32) Allocator.Error!void {
+			if (length <= self.long) return;
+			for (end - length..end) |yy| self.doomed[yy * self.width + x] = true;
 		}
-	}
+	};
+	try verticalRuns(ink, width, height, lengths, Mark{ .doomed = doomed, .width = width, .long = long_vertical }, Mark.found);
 	for (0..height) |y| {
 		const row = ink[y * width ..][0..width];
 		var x: usize = 0;
@@ -242,10 +301,29 @@ pub const min_contrast = 48;
 
 const Region = struct { x0: u32, y0: u32, x1: u32, y1: u32 };
 
+/// Ink pixels in a run of mask cells, 32 at a time.
+fn countInk(cells: []const bool) u32 {
+	const lanes = 32;
+	const bytes: []const u8 = @ptrCast(cells);
+	var n: u32 = 0;
+	var i: usize = 0;
+	while (i + lanes <= bytes.len) : (i += lanes) {
+		const v: @Vector(lanes, u8) = bytes[i..][0..lanes].*;
+		n += @reduce(.Add, @as(@Vector(lanes, u16), v));
+	}
+	for (bytes[i..]) |b| n += b;
+	return n;
+}
+
 const Analyzer = struct {
 	allocator: Allocator,
 	width: u32,
 	ink: []const bool,
+	/// Column prefix sums: [y * width + x] is the ink in column x above row y
+	/// (height + 1 rows). XY-cut counts every column of every region, and
+	/// headingSplit again at every gap between lines, so a column count is two
+	/// lookups instead of a walk down the mask a page width per pixel.
+	column_sums: []const u32 = &.{},
 	line_height: u32,
 	lines: std.ArrayList(Box) = .empty,
 
@@ -260,15 +338,24 @@ const Analyzer = struct {
 	}
 
 	fn rowCount(self: *const Analyzer, r: Region, y: u32) u32 {
-		var n: u32 = 0;
-		for (r.x0..r.x1) |x| n += @intFromBool(self.isInk(x, y));
-		return n;
+		return countInk(self.ink[@as(usize, y) * self.width ..][r.x0..r.x1]);
 	}
 
 	fn columnCount(self: *const Analyzer, r: Region, x: u32) u32 {
-		var n: u32 = 0;
-		for (r.y0..r.y1) |y| n += @intFromBool(self.isInk(x, y));
-		return n;
+		const w: usize = self.width;
+		return self.column_sums[@as(usize, r.y1) * w + x] - self.column_sums[@as(usize, r.y0) * w + x];
+	}
+
+	/// Fills `sums` ((height + 1) * width) with the mask's column prefix sums,
+	/// a row at a time (call again after the mask changes).
+	fn sumColumns(self: *Analyzer, sums: []u32) void {
+		const w: usize = self.width;
+		@memset(sums[0..w], 0);
+		var y: usize = 0;
+		while ((y + 1) * w < sums.len) : (y += 1) {
+			for (sums[(y + 1) * w ..][0..w], sums[y * w ..][0..w], self.ink[y * w ..][0..w]) |*below, above, c| below.* = above + @intFromBool(c);
+		}
+		self.column_sums = sums;
 	}
 
 	/// Shrink a region to the rows and columns that carry text.
@@ -550,18 +637,28 @@ fn estimateLineHeight(allocator: Allocator, analyzer: *const Analyzer, page: Reg
 /// Text-line boxes in reading order: block by block from a recursive XY-cut
 /// (columns left to right, blocks top to bottom), lines top to bottom.
 pub fn findLines(allocator: Allocator, page: Gray) Allocator.Error![]Box {
+	return findLinesThreaded(allocator, page, 1);
+}
+
+/// findLines with its ink mask split over `threads` threads (0: one per CPU
+/// core); the boxes are the same for any count.
+pub fn findLinesThreaded(allocator: Allocator, page: Gray, threads: usize) Allocator.Error![]Box {
 	if (page.pixels.len == 0) return allocator.alloc(Box, 0);
 	if (std.mem.max(u8, page.pixels) - std.mem.min(u8, page.pixels) < min_contrast) return allocator.alloc(Box, 0);
-	const ink = try inkMask(allocator, page);
+	const ink = try inkMaskThreaded(allocator, page, threads);
 	defer allocator.free(ink);
 	try removeRules(allocator, ink, page.width, page.height);
+	const column_sums = try allocator.alloc(u32, ink.len + page.width);
+	defer allocator.free(column_sums);
 	var analyzer: Analyzer = .{ .allocator = allocator, .width = page.width, .ink = ink, .line_height = 0 };
 	errdefer analyzer.lines.deinit(allocator);
+	analyzer.sumColumns(column_sums);
 	const whole: Region = .{ .x0 = 0, .y0 = 0, .x1 = page.width, .y1 = page.height };
 	// Erase what is far larger than a line, then measure lines again without it.
 	const first_estimate = try estimateLineHeight(allocator, &analyzer, whole, null);
 	if (first_estimate == 0) return allocator.alloc(Box, 0);
 	try removeLargeComponents(allocator, ink, page.width, page.height, first_estimate);
+	analyzer.sumColumns(column_sums);
 	analyzer.line_height = try estimateLineHeight(allocator, &analyzer, whole, refine_line_multiple * first_estimate);
 	if (analyzer.line_height == 0) return allocator.alloc(Box, 0);
 	try analyzer.cut(whole);
@@ -913,7 +1010,10 @@ test "line height is measured from text rows, not from the many short runs of pi
 	while (y + 4 < 780) : (y += 7) for (y..y + 4) |yy| for (560..860) |x| {
 		ink[yy * w + x] = true;
 	};
-	const analyzer: Analyzer = .{ .allocator = testing.allocator, .width = w, .ink = ink, .line_height = 0 };
+	const column_sums = try testing.allocator.alloc(u32, ink.len + w);
+	defer testing.allocator.free(column_sums);
+	var analyzer: Analyzer = .{ .allocator = testing.allocator, .width = w, .ink = ink, .line_height = 0 };
+	analyzer.sumColumns(column_sums);
 	const first = try estimateLineHeight(testing.allocator, &analyzer, .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, null);
 	try testing.expect(first < 10); // the plain median is fooled
 	// The refined pass gets its cap from the first estimate, made before the
@@ -938,4 +1038,91 @@ test "a dashed column rule does not merge the columns" {
 	try testing.expectEqual(@as(usize, 8), lines.len);
 	for (left, lines[0..4]) |t, l| try expectNear(t, l, 6);
 	for (right, lines[4..8]) |t, l| try expectNear(t, l, 6);
+}
+
+test "countInk counts like a plain loop for every length and offset" {
+	var cells: [200]bool = undefined;
+	var prng = std.Random.DefaultPrng.init(7);
+	for (&cells) |*c| c.* = prng.random().boolean();
+	for (0..cells.len) |start| for (start..cells.len + 1) |end| {
+		var expected: u32 = 0;
+		for (cells[start..end]) |c| expected += @intFromBool(c);
+		try testing.expectEqual(expected, countInk(cells[start..end]));
+	};
+}
+
+// The integral-image Sauvola the sliding windows replaced, kept as the
+// reference they must match bit for bit.
+/// Test reference: Sauvola thresholds from integral images.
+const ReferenceThresholding = struct {
+	page: Gray,
+	sums: []const u64,
+	squares: []const u64,
+	half: usize,
+	ink: []bool,
+
+	fn rows(self: ReferenceThresholding, start: usize, end: usize) void {
+		const w: usize = self.page.width;
+		const h: usize = self.page.height;
+		for (start..end) |y| {
+			const y0 = y -| self.half;
+			const y1 = @min(h, y + self.half + 1);
+			for (0..w) |x| {
+				const x0 = x -| self.half;
+				const x1 = @min(w, x + self.half + 1);
+				const n: f64 = @floatFromInt((y1 - y0) * (x1 - x0));
+				const s = boxSum(self.sums, w + 1, x0, y0, x1, y1);
+				const q = boxSum(self.squares, w + 1, x0, y0, x1, y1);
+				const mean = @as(f64, @floatFromInt(s)) / n;
+				const variance = @max(0, @as(f64, @floatFromInt(q)) / n - mean * mean);
+				const threshold = mean * (1 + sauvola_k * (@sqrt(variance) / sauvola_r - 1));
+				self.ink[y * w + x] = @as(f64, @floatFromInt(self.page.pixels[y * w + x])) <= threshold;
+			}
+		}
+	}
+};
+
+fn referenceInkMask(allocator: Allocator, page: Gray, threads: usize) Allocator.Error![]bool {
+	const w: usize = page.width;
+	const h: usize = page.height;
+	const half: usize = std.math.clamp(@min(w, h) / 40, 7, 37);
+	// Integral images with a zero row and column in front.
+	const sums = try allocator.alloc(u64, (w + 1) * (h + 1));
+	defer allocator.free(sums);
+	const squares = try allocator.alloc(u64, (w + 1) * (h + 1));
+	defer allocator.free(squares);
+	@memset(sums[0 .. w + 1], 0);
+	@memset(squares[0 .. w + 1], 0);
+	for (0..h) |y| {
+		var row_sum: u64 = 0;
+		var row_squares: u64 = 0;
+		sums[(y + 1) * (w + 1)] = 0;
+		squares[(y + 1) * (w + 1)] = 0;
+		for (0..w) |x| {
+			const p: u64 = page.pixels[y * w + x];
+			row_sum += p;
+			row_squares += p * p;
+			sums[(y + 1) * (w + 1) + x + 1] = sums[y * (w + 1) + x + 1] + row_sum;
+			squares[(y + 1) * (w + 1) + x + 1] = squares[y * (w + 1) + x + 1] + row_squares;
+		}
+	}
+	const ink = try allocator.alloc(bool, w * h);
+	parallel.forRanges(h, threads, ReferenceThresholding{ .page = page, .sums = sums, .squares = squares, .half = half, .ink = ink }, ReferenceThresholding.rows);
+	return ink;
+}
+
+test "sliding-window Sauvola matches the integral-image reference bit for bit" {
+	var prng = std.Random.DefaultPrng.init(11);
+	const random = prng.random();
+	for ([_][2]u32{ .{ 1, 1 }, .{ 3, 50 }, .{ 50, 3 }, .{ 17, 17 }, .{ 300, 200 }, .{ 640, 97 }, .{ 129, 1500 } }) |size| for ([_]usize{ 1, 3, 0 }) |threads| {
+		const page = try Gray.init(testing.allocator, size[0], size[1]);
+		defer page.deinit(testing.allocator);
+		// Paper with dark strokes and noise, so thresholds vary.
+		for (page.pixels, 0..) |*p, i| p.* = if (i % 7 < 2) random.intRangeAtMost(u8, 0, 90) else random.intRangeAtMost(u8, 150, 255);
+		const expected = try referenceInkMask(testing.allocator, page, 1);
+		defer testing.allocator.free(expected);
+		const actual = try inkMaskThreaded(testing.allocator, page, threads);
+		defer testing.allocator.free(actual);
+		try testing.expectEqualSlices(bool, expected, actual);
+	};
 }

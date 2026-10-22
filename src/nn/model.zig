@@ -167,6 +167,100 @@ pub fn logits(comptime T: type, allocator: Allocator, trace: *const Trace(T)) Al
 	return result;
 }
 
+
+/// Reusable buffers for infer, grown as needed (from `allocator`) and kept
+/// between calls, so a worker reading many lines allocates (and faults in)
+/// them once.
+pub fn InferScratch(comptime T: type) type {
+	return struct {
+		const Self = @This();
+		allocator: Allocator,
+		ping: []T = &.{},
+		pong: []T = &.{},
+		cols: []T = &.{},
+		argmax: []u32 = &.{},
+
+		pub fn init(allocator: Allocator) Self {
+			return .{ .allocator = allocator };
+		}
+
+		pub fn deinit(self: *Self) void {
+			self.allocator.free(self.ping);
+			self.allocator.free(self.pong);
+			self.allocator.free(self.cols);
+			self.allocator.free(self.argmax);
+			self.* = .{ .allocator = self.allocator };
+		}
+
+		fn grow(comptime E: type, allocator: Allocator, buf: *[]E, len: usize) Allocator.Error![]E {
+			if (buf.len < len) {
+				allocator.free(buf.*);
+				buf.* = &.{};
+				buf.* = try allocator.alloc(E, len);
+			}
+			return buf.*[0..len];
+		}
+	};
+}
+
+/// Inference-only forward pass: the same layer computations as forward, so
+/// the same logits (frames x classes, caller owns), without keeping every
+/// layer's activations, im2col buffers and pool argmax for backward. Two
+/// ping-pong activation buffers and one im2col and argmax buffer, all in
+/// `scratch`, serve every layer; only the result comes from `allocator`.
+pub fn infer(comptime T: type, allocator: Allocator, scratch: *InferScratch(T), architecture: []const Layer, params: []const T, pixels: []const T, height: usize, width: usize) (Allocator.Error || error{InvalidShape})![]T {
+	var s: Shape = .{ .channels = 1, .height = height, .width = width };
+	var largest: usize = height * width;
+	var largest_cols: usize = 0;
+	var largest_pool: usize = 0;
+	for (architecture) |layer| {
+		const out = try layerOutput(layer, s);
+		switch (layer) {
+			.conv => |c| largest_cols = @max(largest_cols, c.colsLen(s.height, s.width)),
+			.pool => largest_pool = @max(largest_pool, out.channels * out.height * out.width),
+			else => {},
+		}
+		largest = @max(largest, out.channels * out.height * out.width);
+		s = out;
+	}
+	const Scratch = InferScratch(T);
+	var current_buf = try Scratch.grow(T, scratch.allocator, &scratch.ping, largest);
+	var other_buf = try Scratch.grow(T, scratch.allocator, &scratch.pong, largest);
+	const cols = try Scratch.grow(T, scratch.allocator, &scratch.cols, largest_cols);
+	const argmax = try Scratch.grow(u32, scratch.allocator, &scratch.argmax, largest_pool);
+	@memcpy(current_buf[0 .. height * width], pixels[0 .. height * width]);
+	var current: layers.Tensor(T) = .{ .data = current_buf[0 .. height * width], .channels = 1, .height = height, .width = width };
+
+	var offset: usize = 0;
+	for (architecture) |layer| {
+		const o = layerOutput(layer, .{ .channels = current.channels, .height = current.height, .width = current.width }) catch unreachable;
+		switch (layer) {
+			.conv => |c| {
+				const out: layers.Tensor(T) = .{ .data = other_buf[0 .. o.channels * o.height * o.width], .channels = o.channels, .height = o.height, .width = o.width };
+				const weight = params[offset..][0..c.weightLen()];
+				const bias = params[offset + c.weightLen() ..][0..c.out_channels];
+				offset += c.weightLen() + c.out_channels;
+				layers.conv2dForward(T, c, current, weight, bias, out, cols[0..c.colsLen(current.height, current.width)]);
+				std.mem.swap([]T, &current_buf, &other_buf);
+				current = out;
+			},
+			.relu => layers.reluForward(T, current.data[0..current.len()]),
+			.pool => |p| {
+				const out: layers.Tensor(T) = .{ .data = other_buf[0 .. o.channels * o.height * o.width], .channels = o.channels, .height = o.height, .width = o.width };
+				layers.maxPoolForward(T, current, p.h, p.w, out, argmax[0..out.len()]);
+				std.mem.swap([]T, &current_buf, &other_buf);
+				current = out;
+			},
+			.fold => current = .{ .data = current.data, .channels = o.channels, .height = 1, .width = o.width },
+		}
+	}
+	const result = try allocator.alloc(T, current.channels * current.width);
+	for (0..current.channels) |k| for (0..current.width) |t| {
+		result[t * current.channels + k] = current.data[k * current.width + t];
+	};
+	return result;
+}
+
 /// Backpropagate d(loss)/d(logits) (frames x classes) through the trace,
 /// accumulating parameter gradients into `grad_params`.
 pub fn backward(comptime T: type, architecture: []const Layer, params: []const T, trace: *Trace(T), grad_logits: []const T, grad_params: []T) Allocator.Error!void {
@@ -345,4 +439,28 @@ test "architecture v2 doubles the CTC frame rate with identical parameter shapes
 	const out = try outputShape(&v2, .{ .channels = 1, .height = 32, .width = 400 });
 	try testing.expectEqual(Shape{ .channels = 100, .height = 1, .width = 200 }, out);
 	try testing.expectEqual(parameterCount(&v1), parameterCount(&v2));
+}
+
+test "infer returns exactly the logits forward and logits return" {
+	var prng = std.Random.DefaultPrng.init(5);
+	const random = prng.random();
+	inline for (.{ defaultArchitecture(12), denseFramesArchitecture(12), wideContextArchitecture(12) }) |arch| {
+		const params = try testing.allocator.alloc(f32, parameterCount(&arch));
+		defer testing.allocator.free(params);
+		initParameters(f32, &arch, random, params);
+		for ([_]usize{ 8, 33, 120 }) |width| {
+			const pixels = try testing.allocator.alloc(f32, 32 * width);
+			defer testing.allocator.free(pixels);
+			for (pixels) |*p| p.* = random.float(f32);
+			var trace = try forward(f32, testing.allocator, &arch, params, pixels, 32, width);
+			defer trace.deinit();
+			const expected = try logits(f32, testing.allocator, &trace);
+			defer testing.allocator.free(expected);
+			var scratch: InferScratch(f32) = .init(testing.allocator);
+			defer scratch.deinit();
+			const actual = try infer(f32, testing.allocator, &scratch, &arch, params, pixels, 32, width);
+			defer testing.allocator.free(actual);
+			try testing.expectEqualSlices(f32, expected, actual);
+		}
+	}
 }

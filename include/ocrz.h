@@ -128,7 +128,7 @@ typedef struct {
 	float unknown_penalty;    /* default 0.1 per letter of an unknown word; finite */
 	uint32_t min_word_length; /* default 3 letters */
 	float lattice_beam;       /* default 5 nats kept below each frame's best; finite, >= 0 */
-	uint32_t threads;         /* default 0: one per CPU core; read_page only, used with or
+	uint32_t threads;         /* default 0: one per CPU core, at most 16; read_page only, with or
 	                             without an lm; the text is the same for any count */
 } ocrz_read_options;
 

@@ -102,6 +102,12 @@ pub fn decodePnm(allocator: Allocator, bytes: []const u8) DecodeError!Gray {
 	const raster = bytes[header.raster_offset..][0..raster_len];
 
 	const image = try Gray.init(allocator, header.width, header.height);
+	// 8-bit gray at full range is already the result (luma v * 1000, rescaled
+	// from 255 to 255, rounds to v): copy it.
+	if (header.channels == 1 and header.maxval == 255) {
+		@memcpy(image.pixels, raster);
+		return image;
+	}
 	const maxval: u32 = header.maxval;
 	for (image.pixels, 0..) |*pixel, i| {
 		var channel_values: [3]u32 = undefined;

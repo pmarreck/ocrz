@@ -1120,3 +1120,42 @@ system time for one NOD pass).
 For a fair comparison with Tesseract, report time per page on one core,
 time per page with each engine's own threading (Tesseract: OpenMP inside
 the LSTM), and pages per minute with every core busy.
+
+### Page-level work threaded, inference buffers reused (2026-10-22)
+
+The serial floor after threading lines was deskew and layout. Changes, each
+checked to leave every NOD reading byte-identical (one thread and all
+threads):
+
+- Sauvola ink mask by sliding windows (per-column window sums, then a
+  running sum across columns) instead of two u64 integral images of
+  (w+1)(h+1) entries (39 MB each on a 1850 x 2621 page, built twice per
+  page); rows split across threads. A test keeps the integral-image version
+  as the reference and requires bit-identical masks.
+- Skew search scores candidate angles on threads (own bins per angle, then
+  the same first-maximum choice); rotation splits rows.
+- XY-cut column counts from column prefix sums (two lookups) instead of a
+  walk down the mask; headingSplit counted every column again at every gap
+  between lines. removeRules scans vertical runs a row at a time.
+- 8-bit PGM decodes by copying (the luma arithmetic was the identity there).
+- The recognizer's forward pass for reading (model.infer) keeps two
+  ping-pong activation buffers and one im2col and argmax buffer per worker,
+  reused across lines, instead of the training trace that kept every
+  layer's activations (tens of MB per line, page-faulted in fresh on every
+  line; munmap in a threaded process costs about 10 ms each). A test requires
+  infer's logits to equal forward's exactly for all three architectures.
+- Automatic thread count capped at 16 (parallel.max_auto_threads).
+
+Per page, same 30 NOD pages, ReleaseFast, LM on (128-core host, load ~10):
+
+| | 1 thread | own threading | 
+|---|---|---|
+| ocrz before today | 1.13 s | n/a |
+| ocrz now | 0.93 s | 0.275 s (16 threads; 0.36 s on 4) |
+| Tesseract 5.5.3 best, eng | 2.29 s (OMP_THREAD_LIMIT=1) | 1.67 s (default OpenMP), 1.72 s on 4 |
+
+Throughput, all 322 NOD pages, 64 processes of one thread each: ocrz 17.1 s
+(1,132 pages/min), Tesseract 19.8 s (978 pages/min). With 322 pages over 64
+processes the slowest pages decide the wall time, so this measures the tail
+more than steady throughput; per-page CPU is 2.5x lower for ocrz. Peak RSS
+for one page: 97 MB on one thread, 418 MB on 16 (per-worker buffers).

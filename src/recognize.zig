@@ -1,7 +1,6 @@
 //! Recognition-side preprocessing shared by training and inference, so the
 //! model always sees identically prepared input.
 const std = @import("std");
-const builtin = @import("builtin");
 const Gray = @import("image.zig").Gray;
 
 /// Model input height in pixels.
@@ -58,6 +57,14 @@ pub const Logits = struct {
 /// The recognizer's per-frame class scores for one line, after the same
 /// framing, resizing and ink conversion readLine uses (for other decoders).
 pub fn lineLogits(allocator: Allocator, architecture: []const model.Layer, params: []const f32, line: Gray) ReadError!Logits {
+	var scratch: model.InferScratch(f32) = .init(allocator);
+	defer scratch.deinit();
+	return lineLogitsWith(allocator, &scratch, architecture, params, line);
+}
+
+/// lineLogits with the network's buffers in `scratch` (model.infer), kept
+/// for the caller's next line.
+pub fn lineLogitsWith(allocator: Allocator, scratch: *model.InferScratch(f32), architecture: []const model.Layer, params: []const f32, line: Gray) ReadError!Logits {
 	if (params.len != model.parameterCount(architecture)) return error.InvalidModel;
 	const framed = try frameLine(allocator, line);
 	defer framed.deinit(allocator);
@@ -70,12 +77,11 @@ pub fn lineLogits(allocator: Allocator, architecture: []const model.Layer, param
 	const ink = try allocator.alloc(f32, resized.pixels.len);
 	defer allocator.free(ink);
 	inkFromGray(f32, resized, ink);
-	var trace = model.forward(f32, allocator, architecture, params, ink, line_height, resized.width) catch |err| switch (err) {
+	const scores = model.infer(f32, allocator, scratch, architecture, params, ink, line_height, resized.width) catch |err| switch (err) {
 		error.OutOfMemory => return error.OutOfMemory,
 		error.InvalidShape => return error.InvalidModel,
 	};
-	defer trace.deinit();
-	return .{ .scores = try model.logits(f32, allocator, &trace), .frames = shape.width, .classes = shape.channels };
+	return .{ .scores = scores, .frames = shape.width, .classes = shape.channels };
 }
 
 /// Read one text line: add paper-colored margins, resize to the model height,
@@ -128,6 +134,7 @@ pub fn decodeLogits(allocator: Allocator, lg: Logits, word_layer: ?WordLayer) Re
 }
 
 const small_caps = @import("small_caps.zig");
+const parallel = @import("parallel.zig");
 /// CTC emits a character late in the columns it covers, so glyph columns
 /// shift left by this share of their width. Letters measured tall or short as
 /// their shape says (ascenders b d f h k l against a c e m n o r s u v w x z),
@@ -242,7 +249,8 @@ pub const PageOptions = struct {
 	word_layer: ?WordLayer = null,
 	/// Lowercase small capitals, measured in the line image (small_caps.zig).
 	small_caps: bool = true,
-	/// Worker threads reading the page's lines; 0 is one per CPU core. Builds
+	/// Worker threads for the page and its lines; 0 is one per CPU core, at
+	/// most parallel.max_auto_threads. Builds
 	/// without threads (WASM) read with one.
 	threads: usize = 0,
 };
@@ -280,13 +288,13 @@ const LineRead = struct {
 };
 
 /// Reads one line crop as readLines keeps it (caller owns the text).
-fn readOneLine(allocator: Allocator, architecture: []const model.Layer, params: []const f32, level: Gray, box: layout.Box, options: PageOptions) ReadError!LineRead {
+fn readOneLine(allocator: Allocator, scratch: *model.InferScratch(f32), architecture: []const model.Layer, params: []const f32, level: Gray, box: layout.Box, options: PageOptions) ReadError!LineRead {
 	const line = image_mod.cropBox(allocator, level, box.x, box.y, box.width, box.height) catch |err| switch (err) {
 		error.OutOfMemory => return error.OutOfMemory,
 		error.OutOfBounds => unreachable,
 	};
 	defer line.deinit(allocator);
-	const lg = try lineLogits(allocator, architecture, params, line);
+	const lg = try lineLogitsWith(allocator, scratch, architecture, params, line);
 	defer allocator.free(lg.scores);
 	const confidence = lineConfidence(lg);
 	if (confidence < options.min_confidence) return .{};
@@ -319,11 +327,20 @@ const LineJob = struct {
 	const out_of_memory = 1;
 	const invalid_model = 2;
 
+	/// Each worker reads its lines' scratch (crop, activations, lattice) from
+	/// an arena reset after every line, keeping its capacity: allocating and
+	/// freeing those large buffers per line costs page faults (mmap/munmap)
+	/// that grow with the thread count. Only the kept text is copied out.
 	fn run(job: *LineJob) void {
+		var arena: std.heap.ArenaAllocator = .init(job.allocator);
+		defer arena.deinit();
+		var scratch: model.InferScratch(f32) = .init(job.allocator);
+		defer scratch.deinit();
 		while (job.failure.load(.acquire) == 0) {
 			const i = job.next.fetchAdd(1, .monotonic);
 			if (i >= job.boxes.len) return;
-			job.reads[i] = readOneLine(job.allocator, job.architecture, job.params, job.level, job.boxes[i], job.options) catch |err| {
+			defer _ = arena.reset(.retain_capacity);
+			job.reads[i] = job.readLine(arena.allocator(), &scratch, i) catch |err| {
 				_ = job.failure.cmpxchgStrong(0, switch (err) {
 					error.OutOfMemory => out_of_memory,
 					error.InvalidModel => invalid_model,
@@ -332,18 +349,14 @@ const LineJob = struct {
 			};
 		}
 	}
+
+	fn readLine(job: *LineJob, temporary: Allocator, scratch: *model.InferScratch(f32), i: usize) ReadError!LineRead {
+		const read = try readOneLine(temporary, scratch, job.architecture, job.params, job.level, job.boxes[i], job.options);
+		const text = read.text orelse return read;
+		return .{ .text = try job.allocator.dupe(u8, text), .confidence = read.confidence };
+	}
 };
 
-/// Builds without threads (WASM, single-threaded) read lines in the caller.
-const can_spawn = !builtin.single_threaded and !builtin.cpu.arch.isWasm();
-
-/// Worker threads for a page of `lines` lines: `requested` (0: one per CPU
-/// core), never more than the lines, and 1 where the build has no threads.
-fn threadCount(requested: usize, lines: usize) usize {
-	if (!can_spawn) return 1;
-	const wanted = if (requested == 0) std.Thread.getCpuCount() catch 1 else requested;
-	return @max(1, @min(wanted, lines));
-}
 
 /// Finds and reads the lines of one (leveled) page image, in reading order,
 /// keeping those read at least as confidently as `options.min_confidence`
@@ -351,15 +364,15 @@ fn threadCount(requested: usize, lines: usize) usize {
 /// concurrently by `options.threads` workers (LineJob); the result is the
 /// same for any thread count.
 fn readLines(allocator: Allocator, architecture: []const model.Layer, params: []const f32, level: Gray, options: PageOptions, into: *PageLines) ReadError!void {
-	const boxes = try layout.findLines(allocator, level);
+	const boxes = try layout.findLinesThreaded(allocator, level, options.threads);
 	defer allocator.free(boxes);
 	const reads = try allocator.alloc(LineRead, boxes.len);
 	defer allocator.free(reads);
 	@memset(reads, .{});
 	defer for (reads) |r| if (r.text) |t| allocator.free(t);
 	var job: LineJob = .{ .allocator = allocator, .architecture = architecture, .params = params, .level = level, .boxes = boxes, .options = options, .reads = reads };
-	if (comptime can_spawn) {
-		const threads = try allocator.alloc(std.Thread, threadCount(options.threads, boxes.len) - 1);
+	if (comptime parallel.can_spawn) {
+		const threads = try allocator.alloc(std.Thread, parallel.threadCount(options.threads, boxes.len) - 1);
 		defer allocator.free(threads);
 		var spawned: usize = 0;
 		for (threads) |*t| {
@@ -405,7 +418,7 @@ fn keepMoreConfident(boxes: []const layout.Box, confidence: []const f64, split: 
 
 pub fn readPageWith(allocator: Allocator, architecture: []const model.Layer, params: []const f32, page: Gray, options: PageOptions) ReadError![]u8 {
 	if (params.len != model.parameterCount(architecture)) return error.InvalidModel;
-	const level = try deskew.deskew(allocator, page);
+	const level = try deskew.deskewThreaded(allocator, page, options.threads);
 	defer level.deinit(allocator);
 	var lines: PageLines = .{};
 	defer lines.deinit(allocator);
