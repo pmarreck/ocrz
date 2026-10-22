@@ -163,6 +163,23 @@ if "$RANDOM_MODEL_TOOL" "$model" 7; then
 	expect_eq "read-page prints one output line per text line" 2 "$(printf '%s\n' "$out" | wc -l)"
 	capture "$OCRZ" read-page "$work/page.pgm"
 	expect_eq "read-page without --model is a usage error" 2 "$rc"
+	capture "$OCRZ" read-page --model "$model" "$work/page.pgm"
+	page_default=$out
+	capture "$OCRZ" read-page --model "$model" --threads 1 "$work/page.pgm"
+	expect_eq "read-page --threads 1 reads as the default" "$page_default" "$out"
+	capture "$OCRZ" read-page --model "$model" --threads 1 /threads 4 "$work/page.pgm"
+	expect_eq "later /threads overrides, and 4 threads read as one" "$page_default" "$out"
+	capture "$OCRZ" read-page --model "$model" --threads 0 "$work/page.pgm"
+	expect_eq "--threads 0 (one per core) reads as one" "$page_default" "$out"
+	capture "$OCRZ" read-page --model "$model" --threads abc "$work/page.pgm"
+	expect_eq "non-numeric --threads is a usage error" 2 "$rc"
+	expect_match "non-numeric --threads explains" "--threads needs a whole number" "$err"
+	capture "$OCRZ" read-page --model "$model" --threads -2 "$work/page.pgm"
+	expect_eq "negative --threads is a usage error" 2 "$rc"
+	capture "$OCRZ" read-page --model "$model" --threads
+	expect_eq "--threads without a value is a usage error" 2 "$rc"
+	capture "$OCRZ" --help
+	expect_match "--help documents --threads" "--threads N" "$out"
 
 	# ── word layer (--lm) ─────────────────────────────────────────────
 	LM_BUILD_TOOL="${OCRZ_LM_BUILD_BIN:-$ROOT/zig-out/bin/ocrz-lm-build}"

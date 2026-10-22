@@ -55,6 +55,8 @@ static const char USAGE[] =
 	"  --no-lm      Decode by best path, without a language model (default)\n"
 	"  --lm-weight W  Weight of the language model's score with --lm (default 0.22)\n"
 	"  --lm-bonus B   Per-character insertion bonus with --lm (default 0.25)\n"
+	"  --threads N  Threads reading a page's lines with read-page (default 0:\n"
+	"               one per CPU core; the text is the same for any count)\n"
 	"  --json       Machine-readable output (score)\n"
 	"  --no-json    Human-readable output (default)\n"
 	"  --fold-quotes     Score typographic and straight quotation marks as\n"
@@ -207,10 +209,11 @@ done:
 
 /* Read a line or a page; with lm_path, decode through the word layer
  * (language model loaded from that file, default decoding options). */
-/* Decoder settings given on the command line; NAN means keep the default. */
+/* Settings given on the command line; NAN (threads: -1) keeps the default. */
 typedef struct {
 	float lm_weight;
 	float insertion_bonus;
+	long threads; /* -1: the library default (one per CPU core) */
 } decode_overrides;
 
 static int command_read(const char *model_path, const char *lm_path, decode_overrides overrides, const char *image_path, int whole_page) {
@@ -246,6 +249,7 @@ static int command_read(const char *model_path, const char *lm_path, decode_over
 	options.lm = lm;
 	if (!isnan(overrides.lm_weight)) options.lm_weight = overrides.lm_weight;
 	if (!isnan(overrides.insertion_bonus)) options.insertion_bonus = overrides.insertion_bonus;
+	if (overrides.threads >= 0) options.threads = (uint32_t)overrides.threads;
 	status = whole_page
 		? ocrz_read_page_with(model, image.pixels, image.width, image.height, image.width, &options, &text, &text_length)
 		: ocrz_read_line_with(model, image.pixels, image.width, image.height, image.width, &options, &text, &text_length);
@@ -279,7 +283,7 @@ int main(int argc, char **argv) {
 	int json = 0, fold_quotes = 0, only_positionals = 0;
 	const char *model_path = NULL;
 	const char *lm_path = NULL;
-	decode_overrides overrides = { NAN, NAN };
+	decode_overrides overrides = { NAN, NAN, -1 };
 	const char *positionals[3];
 	int positional_count = 0;
 	for (int i = 1; i < argc; i++) {
@@ -324,6 +328,16 @@ int main(int argc, char **argv) {
 			}
 			i++;
 			if (is_weight) overrides.lm_weight = value; else overrides.insertion_bonus = value;
+		} else if (!only_positionals && is_flag(arg, "--threads", "/threads")) {
+			char *end = NULL;
+			long value = -1;
+			if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') value = strtol(argv[i + 1], &end, 10);
+			if (value < 0 || *end != '\0' || value > 4096) {
+				fprintf(stderr, "ocrz: --threads needs a whole number (0 to 4096)\n");
+				return EXIT_USAGE;
+			}
+			i++;
+			overrides.threads = value;
 		} else if (!only_positionals && is_flag(arg, "--no-lm", "/no-lm")) {
 			lm_path = NULL;
 		} else if (is_option) {

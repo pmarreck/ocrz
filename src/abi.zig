@@ -199,6 +199,8 @@ pub const ReadOptions = extern struct {
 	unknown_penalty: f32,
 	min_word_length: u32,
 	lattice_beam: f32,
+	/// Worker threads for a page (0: one per CPU core); see PageOptions.threads.
+	threads: u32,
 };
 
 /// Largest accepted beam width (cost grows linearly with it).
@@ -216,6 +218,7 @@ pub fn readOptionsDefault(out: ?*ReadOptions) void {
 		.unknown_penalty = d.beam.unknown_penalty,
 		.min_word_length = @intCast(d.beam.min_word_length),
 		.lattice_beam = d.lattice_beam,
+		.threads = 0,
 	};
 }
 
@@ -270,7 +273,7 @@ fn readWith(comptime page: bool, allocator: std.mem.Allocator, model: ?*const Mo
 	defer line.deinit(allocator);
 	for (0..height) |y| @memcpy(line.pixels[y * width ..][0..width], src[y * stride ..][0..width]);
 	const read = if (page)
-		core.recognize.readPageWith(allocator, m.architecture, m.params, line, .{ .word_layer = word_layer })
+		core.recognize.readPageWith(allocator, m.architecture, m.params, line, .{ .word_layer = word_layer, .threads = if (options) |o| o.threads else 0 })
 	else
 		core.recognize.readLineWith(allocator, m.architecture, m.params, line, word_layer);
 	const result = read catch |err| return switch (err) {

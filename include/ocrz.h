@@ -110,7 +110,7 @@ void ocrz_lm_free(ocrz_lm *lm);
 /*
  * Decoding options for ocrz_read_line_with and ocrz_read_page_with. Fill with
  * ocrz_read_options_default, then change fields. With lm NULL the line is read
- * by best path and the other fields are ignored. With an lm, the recognizer's
+ * by best path and the other decoding fields are ignored. With an lm, the recognizer's
  * output becomes a pruned character lattice that a beam search decodes,
  * scoring each reading as
  *   log P(recognizer) + lm_weight * log P(lm) + insertion_bonus * characters
@@ -128,6 +128,8 @@ typedef struct {
 	float unknown_penalty;    /* default 0.1 per letter of an unknown word; finite */
 	uint32_t min_word_length; /* default 3 letters */
 	float lattice_beam;       /* default 5 nats kept below each frame's best; finite, >= 0 */
+	uint32_t threads;         /* default 0: one per CPU core; read_page only, used with or
+	                             without an lm; the text is the same for any count */
 } ocrz_read_options;
 
 /* Write the defaults above into *options (no-op for NULL). */

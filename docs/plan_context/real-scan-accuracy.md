@@ -1096,3 +1096,27 @@ Tesseract-best (1.520%): -0.100 points, CI -0.333 to +0.131, p = 0.39, so
 ahead but not yet significantly. Cost: none measurable (30 pages, one core,
 ReleaseFast: 1.17 s/page with and without). Not yet applied to read-line,
 so BnL line scores are unchanged.
+
+## Lines read concurrently (2026-10-22)
+
+read-page now reads a page's lines on worker threads (PageOptions.threads,
+`--threads N` on the CLI, `threads` in ocrz_read_options; default 0, one
+per CPU core, capped at the line count). Each worker takes the next line
+index from an atomic counter and results land by index, so the text is the
+same for any thread count: unit test over 0, 1, 2, 3, 8 and 64 threads, and
+all 322 NOD readings byte-identical to the one-thread run. WASM and other
+single-threaded builds read in the caller (the spawn code is compiled out).
+
+Latency per page (30 NOD pages, ReleaseFast, LM on, 128-core host): 1.13 s
+with 1 thread, 0.74 s with 2, 0.56 s with 4, 0.49 s with 8, 0.47 s with 16,
+0.49 s with all cores. The floor is the serial part: deskew and layout take
+0.41 s per page (ocrz-layout alone); startup with the LM is 50 ms. Profile of
+that 0.41 s: Sauvola ink mask 35%, XY-cut 27% (almost all column counts
+walking the mask column by column), deskew 38% (skew search 27%, rotation
+11%). Batch runs should pass `--threads 1` and run one process per core;
+24 processes with a thread per line each oversubscribed the host (17 min of
+system time for one NOD pass).
+
+For a fair comparison with Tesseract, report time per page on one core,
+time per page with each engine's own threading (Tesseract: OpenMP inside
+the LSTM), and pages per minute with every core busy.

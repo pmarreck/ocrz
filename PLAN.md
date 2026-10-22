@@ -31,9 +31,9 @@
 - [ ] NOD now 1.42%: letters 0.37, insertion 0.27, punctuation 0.25, moved 0.23 pt; figures read as text (j043, d014, j021); remaining small caps (all-small-caps headings, f012, c029); apply small caps to read-line and measure BnL; h011 (errata sheet on black)
 - [ ] Layout: merges rose on damaged synthetic pages (28 -> 135) with the gutter fix; find which
 - [ ] Speed: ocrz is only ~13% faster than Tesseract-best per NOD page (1.85 s vs 2.09 s, one thread); profile read-page (layout vs recognizer vs LM load) and time Tesseract fast models (context: docs/plan_context/real-scan-accuracy.md)
-- [ ] Speed: recognize a page's lines concurrently on native builds (lines are independent after layout; keep reading order and the two-polarity merge deterministic; WASM stays single-threaded until its threading story is settled); compare wall time against Tesseract per page with its default OpenMP and with OMP_THREAD_LIMIT=1
+- [x] Speed: read-page reads lines on worker threads (--threads, default one per core; text identical for any count): 1.13 -> 0.47 s/page at 16 threads (done 2026-10-22 17:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Speed: the serial 0.41 s/page left is deskew + layout: transpose the ink mask for XY-cut column counts, thread the Sauvola mask and the skew search; then time Tesseract the three fair ways (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Private track: gate covers only BnL lines of 8+ words (1,015 of 2,030 are shorter); consider a shorter n for short references
-- [x] Private track: classify PDFs as born-digital or scanned; render born-digital pages with line boxes and text-layer truth: tools/pdf-lines, first pass 50,472 selected lines from 98 documents (done 2026-10-21 23:26 EDT) (context: docs/plan_context/pdf-lines.md)
 - [ ] Private track: privacy issues (personal documents among PDFs, etc.) resolved in one final sweep (BDFN, 2026-10-22)
 - [ ] Private track PDFs: exclude personal documents (the PDF shares mix them with books) before a full pass
 - [ ] Private track PDFs: trainer memory for a full pass (~365k lines, ~24 GB at 300 dpi in loadRealLines): keep each line zstd-compressed in memory via the sibling zstdz Zig package (BDFN); measured 11.5x at -9 (2.1 GB), ~45 us per line to decompress, bit-identical; build if the 50k-line fine-tune gains

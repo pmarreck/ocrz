@@ -296,6 +296,7 @@ test "read options default to the measured decoder settings without an LM" {
 	try testing.expectEqual(@as(f32, 0.1), o.unknown_penalty);
 	try testing.expectEqual(@as(u32, 3), o.min_word_length);
 	try testing.expectEqual(@as(f32, 5), o.lattice_beam);
+	try testing.expectEqual(@as(u32, 0), o.threads);
 	ocrz_read_options_default(null);
 }
 

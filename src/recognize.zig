@@ -1,6 +1,7 @@
 //! Recognition-side preprocessing shared by training and inference, so the
 //! model always sees identically prepared input.
 const std = @import("std");
+const builtin = @import("builtin");
 const Gray = @import("image.zig").Gray;
 
 /// Model input height in pixels.
@@ -241,6 +242,9 @@ pub const PageOptions = struct {
 	word_layer: ?WordLayer = null,
 	/// Lowercase small capitals, measured in the line image (small_caps.zig).
 	small_caps: bool = true,
+	/// Worker threads reading the page's lines; 0 is one per CPU core. Builds
+	/// without threads (WASM) read with one.
+	threads: usize = 0,
 };
 
 /// Read a whole page: level its skew (deskew.zig), find its text lines in
@@ -269,37 +273,114 @@ const PageLines = struct {
 	}
 };
 
+/// One line's reading: null when dropped (low confidence or stroke noise).
+const LineRead = struct {
+	text: ?[]u8 = null,
+	confidence: f64 = 0,
+};
+
+/// Reads one line crop as readLines keeps it (caller owns the text).
+fn readOneLine(allocator: Allocator, architecture: []const model.Layer, params: []const f32, level: Gray, box: layout.Box, options: PageOptions) ReadError!LineRead {
+	const line = image_mod.cropBox(allocator, level, box.x, box.y, box.width, box.height) catch |err| switch (err) {
+		error.OutOfMemory => return error.OutOfMemory,
+		error.OutOfBounds => unreachable,
+	};
+	defer line.deinit(allocator);
+	const lg = try lineLogits(allocator, architecture, params, line);
+	defer allocator.free(lg.scores);
+	const confidence = lineConfidence(lg);
+	if (confidence < options.min_confidence) return .{};
+	const decoded = try decodeLogits(allocator, lg, options.word_layer);
+	if (isStrokeNoise(decoded)) {
+		allocator.free(decoded);
+		return .{};
+	}
+	if (!options.small_caps) return .{ .text = decoded, .confidence = confidence };
+	defer allocator.free(decoded);
+	const glyphs = try pathGlyphs(allocator, lg, line.width, line.height);
+	defer allocator.free(glyphs);
+	return .{ .text = try small_caps.restoreCase(allocator, line, glyphs, decoded), .confidence = confidence };
+}
+
+/// Lines of one page shared out to workers: each takes the next unread index
+/// (an atomic counter), so results land by index and the reading does not
+/// depend on the thread count. The first error stops further lines.
+const LineJob = struct {
+	allocator: Allocator,
+	architecture: []const model.Layer,
+	params: []const f32,
+	level: Gray,
+	boxes: []const layout.Box,
+	options: PageOptions,
+	reads: []LineRead,
+	next: std.atomic.Value(usize) = .init(0),
+	failure: std.atomic.Value(u8) = .init(0),
+
+	const out_of_memory = 1;
+	const invalid_model = 2;
+
+	fn run(job: *LineJob) void {
+		while (job.failure.load(.acquire) == 0) {
+			const i = job.next.fetchAdd(1, .monotonic);
+			if (i >= job.boxes.len) return;
+			job.reads[i] = readOneLine(job.allocator, job.architecture, job.params, job.level, job.boxes[i], job.options) catch |err| {
+				_ = job.failure.cmpxchgStrong(0, switch (err) {
+					error.OutOfMemory => out_of_memory,
+					error.InvalidModel => invalid_model,
+				}, .acq_rel, .acquire);
+				return;
+			};
+		}
+	}
+};
+
+/// Builds without threads (WASM, single-threaded) read lines in the caller.
+const can_spawn = !builtin.single_threaded and !builtin.cpu.arch.isWasm();
+
+/// Worker threads for a page of `lines` lines: `requested` (0: one per CPU
+/// core), never more than the lines, and 1 where the build has no threads.
+fn threadCount(requested: usize, lines: usize) usize {
+	if (!can_spawn) return 1;
+	const wanted = if (requested == 0) std.Thread.getCpuCount() catch 1 else requested;
+	return @max(1, @min(wanted, lines));
+}
+
 /// Finds and reads the lines of one (leveled) page image, in reading order,
 /// keeping those read at least as confidently as `options.min_confidence`
-/// and not read as a lone vertical stroke (isStrokeNoise).
+/// and not read as a lone vertical stroke (isStrokeNoise). Lines are read
+/// concurrently by `options.threads` workers (LineJob); the result is the
+/// same for any thread count.
 fn readLines(allocator: Allocator, architecture: []const model.Layer, params: []const f32, level: Gray, options: PageOptions, into: *PageLines) ReadError!void {
 	const boxes = try layout.findLines(allocator, level);
 	defer allocator.free(boxes);
-	for (boxes) |box| {
-		const line = image_mod.cropBox(allocator, level, box.x, box.y, box.width, box.height) catch |err| switch (err) {
-			error.OutOfMemory => return error.OutOfMemory,
-			error.OutOfBounds => unreachable,
-		};
-		defer line.deinit(allocator);
-		const lg = try lineLogits(allocator, architecture, params, line);
-		defer allocator.free(lg.scores);
-		const confidence = lineConfidence(lg);
-		if (confidence < options.min_confidence) continue;
-		const decoded = try decodeLogits(allocator, lg, options.word_layer);
-		if (isStrokeNoise(decoded)) {
-			allocator.free(decoded);
-			continue;
+	const reads = try allocator.alloc(LineRead, boxes.len);
+	defer allocator.free(reads);
+	@memset(reads, .{});
+	defer for (reads) |r| if (r.text) |t| allocator.free(t);
+	var job: LineJob = .{ .allocator = allocator, .architecture = architecture, .params = params, .level = level, .boxes = boxes, .options = options, .reads = reads };
+	if (comptime can_spawn) {
+		const threads = try allocator.alloc(std.Thread, threadCount(options.threads, boxes.len) - 1);
+		defer allocator.free(threads);
+		var spawned: usize = 0;
+		for (threads) |*t| {
+			// A thread that cannot start leaves its share to the others.
+			t.* = std.Thread.spawn(.{}, LineJob.run, .{&job}) catch break;
+			spawned += 1;
 		}
-		const text = if (options.small_caps) blk: {
-			defer allocator.free(decoded);
-			const glyphs = try pathGlyphs(allocator, lg, line.width, line.height);
-			defer allocator.free(glyphs);
-			break :blk try small_caps.restoreCase(allocator, line, glyphs, decoded);
-		} else decoded;
-		errdefer allocator.free(text);
+		job.run();
+		for (threads[0..spawned]) |t| t.join();
+	} else job.run();
+	switch (job.failure.load(.acquire)) {
+		0 => {},
+		LineJob.out_of_memory => return error.OutOfMemory,
+		else => return error.InvalidModel,
+	}
+	for (boxes, reads) |box, *r| {
+		const text = r.text orelse continue;
 		try into.boxes.append(allocator, box);
-		try into.confidence.append(allocator, confidence);
+		try into.confidence.append(allocator, r.confidence);
 		try into.texts.append(allocator, text);
+		r.text = null;
 	}
 }
 
@@ -756,4 +837,24 @@ test "path glyphs map emission frames back to crop columns, split halfway betwee
 	// Shifted a quarter of each width: A by 9.5 (clamped at 0), B by 15.5.
 	try testing.expectEqualDeep(small_caps.Glyph{ .codepoint = 'A', .x0 = 0, .x1 = 29 }, glyphs[0]);
 	try testing.expectEqualDeep(small_caps.Glyph{ .codepoint = 'B', .x0 = 23, .x1 = 85 }, glyphs[1]);
+}
+
+test "readPage reads the same text with any number of threads" {
+	const params = try testParams(testing.allocator);
+	defer testing.allocator.free(params);
+	const page = try Gray.init(testing.allocator, 500, 420);
+	defer page.deinit(testing.allocator);
+	@memset(page.pixels, 235);
+	// Eight lines of differing stripe patterns, so lines read differently.
+	for (0..8) |k| for (20 + k * 50..48 + k * 50) |y| for (30..430) |x| {
+		if (x % (5 + k) < 2) page.pixels[y * page.width + x] = 25;
+	};
+	const one = try readPageWith(testing.allocator, &default_architecture, params, page, .{ .min_confidence = 0, .threads = 1 });
+	defer testing.allocator.free(one);
+	try testing.expectEqual(@as(usize, 7), std.mem.count(u8, one, "\n"));
+	for ([_]usize{ 0, 2, 3, 8, 64 }) |threads| {
+		const many = try readPageWith(testing.allocator, &default_architecture, params, page, .{ .min_confidence = 0, .threads = threads });
+		defer testing.allocator.free(many);
+		try testing.expectEqualStrings(one, many);
+	}
 }
