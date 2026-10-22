@@ -23,6 +23,8 @@ run "page text normalization" "$ROOT/tests/tools/normalize_page_text_test"
 run "page scoring" in_nix "$ROOT/tests/tools/score_pages_test"
 run "paired significance CLI" in_nix "$ROOT/tests/tools/paired_test"
 run "evaluation export CLI" in_nix "$ROOT/tests/tools/export_eval_test"
+run "evaluation-overlap gate CLI" in_nix "$ROOT/tests/tools/overlap_test"
+run "EPUB text extraction" in_nix "$ROOT/tests/tools/epub_text_test"
 run "synthetic marks CLI" in_nix "$ROOT/tests/tools/synth_marks_test"
 run "font inventory CLI" in_nix "$ROOT/tests/tools/font_inventory_test"
 run "build WASM module" in_nix zig build wasm

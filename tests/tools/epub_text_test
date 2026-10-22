@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# tools/epub-text: an EPUB's chapters as plain text, in spine order, one
+# paragraph per line, with entities decoded and obvious front/back matter
+# (cover, contents, title and copyright pages, non-linear items) dropped.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+EPUB_TEXT="$ROOT/tools/epub-text"
+work="$(mktemp -d "${TMPDIR:-/tmp}/epub-text-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+
+# make_epub DIR OUT: zips DIR (mimetype first, stored) into OUT.
+make_epub() { (cd "$1" && zip -q -X -0 "$2" mimetype && zip -q -X -r "$2" . -x mimetype); }
+
+book="$work/book"
+mkdir -p "$book/META-INF" "$book/OEBPS/text"
+printf 'application/epub+zip' > "$book/mimetype"
+cat > "$book/META-INF/container.xml" <<'EOF'
+<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>
+EOF
+cat > "$book/OEBPS/content.opf" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title id="t">The Test &amp; Trial</dc:title>
+    <dc:creator opf:role="aut">Ann Author</dc:creator>
+    <dc:creator>Second Person</dc:creator>
+    <dc:language>en-GB</dc:language>
+  </metadata>
+  <manifest>
+    <item id="cover" href="text/cover.xhtml" media-type="application/xhtml+xml"/>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="c1" href="text/chapter%201.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c2" href="text/ch[2].xhtml" media-type="application/xhtml+xml"/>
+    <item id="legal" href="text/legal.xhtml" media-type="application/xhtml+xml"/>
+    <item id="notes" href="text/notes.xhtml" media-type="application/xhtml+xml"/>
+    <item id="css" href="style.css" media-type="text/css"/>
+  </manifest>
+  <spine>
+    <itemref idref="cover"/>
+    <itemref idref="nav"/>
+    <itemref idref="c2"/>
+    <itemref idref="c1"/>
+    <itemref idref="legal"/>
+    <itemref idref="notes" linear="no"/>
+  </spine>
+  <guide><reference type="copyright-page" href="text/legal.xhtml" title="Legal"/></guide>
+</package>
+EOF
+page() { printf '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Ignored title</title><style>p { color: red; }</style></head>\n<body>%s</body></html>\n' "$1"; }
+page '<p>Cover text</p>' > "$book/OEBPS/text/cover.xhtml"
+page '<nav epub:type="toc"><ol><li>Contents line</li></ol></nav>' > "$book/OEBPS/nav.xhtml"
+page '<h1>Chapter One</h1>
+<p class="x">It was a <i>dark</i> and
+   stormy night; caf&#233; &amp; cr&eacute;me&#x2014;so&nbsp;it&#8217;s said.</p><!-- a comment --><script>var x = "<p>no</p>";</script>
+<p>Soft&#173;hyphen gone, lit­er​al too, line<br/>break kept.</p><p>   </p><p>  </p>' > "$book/OEBPS/text/chapter 1.xhtml"
+page '<div><h2>Prologue</h2><p>First &lt;in spine&gt; &quot;order&quot;.</p></div>' > "$book/OEBPS/text/ch[2].xhtml"
+page '<p>Copyright 2020, all rights reserved.</p>' > "$book/OEBPS/text/legal.xhtml"
+page '<p>A non-linear note.</p>' > "$book/OEBPS/text/notes.xhtml"
+printf 'p {}\n' > "$book/OEBPS/style.css"
+mkdir -p "$work/with space"
+make_epub "$book" "$work/with space/a book.epub"
+
+out="$("$EPUB_TEXT" --meta "$work/meta" "$work/with space/a book.epub" 2> "$work/err")"
+expect "exit status" "$?" "0"
+expect "quiet stderr" "$(cat "$work/err")" ""
+expect "chapters in spine order, paragraphs as lines, entities decoded" "$out" "Prologue
+First <in spine> \"order\".
+Chapter One
+It was a dark and stormy night; café & créme—so it’s said.
+Softhyphen gone, literal too, line
+break kept."
+expect "metadata" "$(cat "$work/meta")" "$(printf 'title\tThe Test & Trial\nauthor\tAnn Author\nlanguage\ten-GB\nchapters\t2\nskipped\t4')"
+
+# An EPUB whose chapters are encrypted (DRM) yields no text and exit 3; font
+# obfuscation alone (fonts listed in encryption.xml) does not count.
+cp -r "$book" "$work/drm"
+cat > "$work/drm/META-INF/encryption.xml" <<'EOF'
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+  <enc:EncryptedData><enc:CipherData><enc:CipherReference URI="OEBPS/text/chapter%201.xhtml"/></enc:CipherData></enc:EncryptedData>
+</encryption>
+EOF
+make_epub "$work/drm" "$work/drm.epub"
+"$EPUB_TEXT" "$work/drm.epub" > "$work/drm.out" 2> "$work/err"
+expect "encrypted chapters: exit 3" "$?" "3"
+expect "no text" "$(wc -c < "$work/drm.out")" "0"
+expect "says why" "$(grep -c 'encrypted' "$work/err")" "1"
+cp -r "$book" "$work/fonts"
+sed 's|OEBPS/text/chapter%201.xhtml|OEBPS/fonts/serif.otf|' "$work/drm/META-INF/encryption.xml" > "$work/fonts/META-INF/encryption.xml"
+make_epub "$work/fonts" "$work/fonts.epub"
+expect "obfuscated fonts only: text as usual" "$("$EPUB_TEXT" "$work/fonts.epub" 2> /dev/null)" "$out"
+
+
+# The front/back-matter file-name filter, as a classifier over two sets: whole
+# words only, so names that merely start with "toc", "nav" or "cover" are kept;
+# item ids (some generators number every item nav_N) do not count.
+keep=(tocqueville navarre coverage chapter01 discovery introduction acknowledgements indexing copenhagen topical about_the_author index_split_000 index index_split_015)
+drop=(cover toc contents nav titlepage title-page copyright colophon also_by newsletter cover_image part1_toc Copyright02 next-reads Book_978_epub3_adc_r1 Book_978_epub3_cvi_r1 Book_978_epub3_tp_r1 Book_978_epub3_cop_r1 28_Index back_index bibliography)
+sets="$work/sets"
+mkdir -p "$sets/OEBPS/text"
+cp -r "$book/mimetype" "$book/META-INF" "$sets/"
+manifest="" spine_refs="" n=0
+for name in "${keep[@]}" "${drop[@]}"; do
+	n=$((n + 1))
+	page "<p>$name</p>" > "$sets/OEBPS/text/$name.xhtml"
+	manifest+="<item id=\"nav_$n\" href=\"text/$name.xhtml\" media-type=\"application/xhtml+xml\"/>"
+	spine_refs+="<itemref idref=\"nav_$n\"/>"
+done
+printf '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata/><manifest>%s</manifest><spine>%s</spine></package>\n' "$manifest" "$spine_refs" > "$sets/OEBPS/content.opf"
+make_epub "$sets" "$work/sets.epub"
+expect "matter-name filter keeps exactly the keep set" "$("$EPUB_TEXT" --meta "$work/sets.meta" "$work/sets.epub" 2> /dev/null)" "$(printf '%s\n' "${keep[@]}")"
+expect "and drops exactly the drop set" "$(awk -F'\t' '$1 == "skipped" { print $2 }' "$work/sets.meta")" "${#drop[@]}"
+
+"$EPUB_TEXT" "$work/missing.epub" > /dev/null 2> "$work/err"
+expect "missing file fails" "$?" "1"
+"$EPUB_TEXT" > /dev/null 2> "$work/err"
+expect "no argument is a usage error" "$?" "2"
+[[ $failures -eq 0 ]]

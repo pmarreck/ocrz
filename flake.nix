@@ -140,7 +140,7 @@
         devShells.default = pkgs.mkShell {
           OCRZ_TEST_FONT_DIR = fontDir;
           # harfbuzz.dev carries hb-subset, which pins variable-font instances (tools/instance-fonts).
-          packages = [ zigPkg pkgs.tesseract pkgs.poppler-utils pkgs.jq pkgs.gawk pkgs.hyperfine pkgs.nodejs pkgs.llvmPackages_21.llvm pkgs.harfbuzz.dev ];
+          packages = [ zigPkg pkgs.tesseract pkgs.poppler-utils pkgs.jq pkgs.gawk pkgs.luajit pkgs.unzip pkgs.zip pkgs.hyperfine pkgs.nodejs pkgs.llvmPackages_21.llvm pkgs.harfbuzz.dev ];
         };
       });
 }
