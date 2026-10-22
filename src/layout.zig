@@ -301,8 +301,7 @@ const Analyzer = struct {
 				if (run_start == null) run_start = i;
 			} else if (run_start) |s| {
 				const wider = best == null or i - s > best.?.end - best.?.start;
-				const qualifies = !vertical or (i - s >= min_vertical and
-					(i - s >= wide_gutter_lines * self.line_height or self.gutterSupported(r, s, i)));
+				const qualifies = !vertical or (i - s >= min_vertical and self.gutterQualifies(r, s, i));
 				if (s > lo and wider and qualifies) best = .{ .start = s, .end = i };
 				run_start = null;
 			}
@@ -317,11 +316,31 @@ const Analyzer = struct {
 	/// A column gutter has text beside it on both sides over several lines. A
 	/// word space wider than a line height (justified text) can also run
 	/// through a short block when the lines below it end before it, as a
-	/// paragraph's last line does, but text flanks it on one line only. A
-	/// region one line tall may still be cut anywhere: left stays before right,
-	/// so reading order is kept (and pictures fall apart into dense pieces).
-	fn gutterSupported(self: *const Analyzer, r: Region, start: u32, end: u32) bool {
+	/// paragraph's last line does, but text flanks it on one line only. A gap
+	/// `wide_gutter_lines` wide needs no such support (never a word space;
+	/// also empty space inside a picture). A supported gap with a side
+	/// of a word's width but narrower than `min_column_lines` is a table's (a numbered list set as
+	/// names and marriages): its rows are read across. A region one line tall
+	/// may be cut anywhere: left stays before right, so reading order is kept
+	/// (and pictures fall apart into dense pieces).
+	fn gutterQualifies(self: *const Analyzer, r: Region, start: u32, end: u32) bool {
 		if ((r.y1 - r.y0) * 2 <= self.line_height * 3) return true;
+		if (!self.gutterSupported(r, start, end)) return end - start >= wide_gutter_lines * self.line_height;
+		return !self.tableSide(start - r.x0) and !self.tableSide(r.x1 - end);
+	}
+
+	/// Text-column sides narrower than this many line heights make a table.
+	const min_column_lines = 6;
+
+	/// A side wide enough for a word but narrower than a text column. Sides
+	/// under a line height (a column rule, a bar) hold no words.
+	fn tableSide(self: *const Analyzer, width: u32) bool {
+		return width >= self.line_height and width < self.line_height * min_column_lines;
+	}
+
+	/// Whether text flanks the gap on both sides over more than 1.5 line
+	/// heights of rows.
+	fn gutterSupported(self: *const Analyzer, r: Region, start: u32, end: u32) bool {
 		var rows: u32 = 0;
 		for (r.y0..r.y1) |y| {
 			const left = for (r.x0..start) |x| {
@@ -630,6 +649,23 @@ test "a wide word space above a paragraph's short last line is not a gutter" {
 	try testing.expectEqual(@as(usize, 2), lines.len);
 	try expectNear(.{ .x = 20, .y = 20, .width = 598, .height = 20 }, lines[0], 6);
 	try expectNear(.{ .x = 20, .y = 52, .width = 100, .height = 20 }, lines[1], 6);
+}
+
+test "a list set as a two-column table is read row by row" {
+	// Numbered names, a wide space, then their marriages (NOD page h027):
+	// the space has text on both sides on every row, but the name column is
+	// far narrower than any text column, so the rows are lines.
+	const page = try blankPage(testing.allocator, 700, 220);
+	defer page.deinit(testing.allocator);
+	for (0..4) |i| {
+		const y: u32 = @intCast(20 + 32 * i);
+		drawLine(page, .{ .x = 20, .y = y, .width = 70, .height = 20 });
+		drawLine(page, .{ .x = 180, .y = y, .width = 260 + 20 * @as(u32, @intCast(i)), .height = 20 });
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 4), lines.len);
+	for (lines, 0..) |l, i| try expectNear(.{ .x = 20, .y = @intCast(20 + 32 * i), .width = 160 + 260 + 20 * @as(u32, @intCast(i)), .height = 20 }, l, 6);
 }
 
 test "a blank page has no lines; isolated specks are ignored" {

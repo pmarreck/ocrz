@@ -1015,3 +1015,16 @@ synthetic share from 0.9 to 0.65. Next: degrade the PDF crops with the
 synthetic damage pipeline (real layouts and fonts, synthetic damage) and give
 each --real directory its own share. The control model (2,000 more BnL steps)
 is a free BnL gain; it is public-track and kept with the private models.
+
+## Tables set as lists (2026-10-22)
+
+Genealogy pages (h027, h036) set numbered children as a two-column table:
+"6. Hannah," then a wide space, then "married Barnabas Terrill." The space has
+text on both sides on every row, so it passed as a gutter and the names were
+read before the marriages; the answer key and Tesseract read row by row. A
+supported vertical gap is now refused when a side is at least one line height
+wide (a word fits) but narrower than 6 line heights (no text column is):
+`tableSide`. Sides under one line height (a dashed column rule) do not count.
+NOD 1.715% -> 1.677% (paired -0.038, CI -0.079 to -0.003, p = 0.047; 31
+pages differ); synthetic clean P 0.91 -> 0.92 (splits 499 -> 407), damaged P
+0.76 -> 0.78. Gap to Tesseract: 0.16 points.
