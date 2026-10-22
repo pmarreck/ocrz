@@ -860,3 +860,25 @@ none with BnL: one book shares 10 with one NOD page (a quotation), one shares
 2, and 16 share one each. 23 lines (41 KB) were removed in all. The texts,
 their manifest and the build script stay in the untracked corpus/private and
 docs/private.
+
+## Private-track language model, first slice (2026-10-21)
+
+A private-track LM (INTENT.md; never shipped) built from the 117 Gutenberg
+books plus 120 million characters of English text from BDFN's private book
+collection (87 books, after the evaluation-overlap gate), about 3.5 times the
+public corpus. Same recipe as the public file: `ocrz-lm-eval --corpus DIR
+--order 7 --min-count 10 --value-bits 4 --lexicon-bits 16 --lm-out F`, the
+corpus split holding out the usual half of the books by name hash. Build 3
+min 38 s wall at idle priority, peak RSS 3.5 GB; file 16.6 MB (public 10.8 MB).
+
+Default decoder settings (weight 0.22, bonus 0.25, width 16, lattice beam 5),
+paired against the public LM file:
+
+| Model | BnL validation | NOD pages |
+|---|---|---|
+| run 7 | 2.029% -> 1.969% (-0.060, CI -0.119 to -0.005, p = 0.044) | 2.568% -> 2.546% (-0.022, CI -0.043 to -0.001, p = 0.035) |
+| ft-expanded | | 2.524% -> 2.472% (-0.052, CI -0.073 to -0.031, p = 0.0001) |
+
+More modern English text helps both sets, French and German newspapers
+included, but by a few hundredths of a point: the language model is not
+where most of the remaining NOD gap to Tesseract (1.52%) lives.
