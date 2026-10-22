@@ -1159,3 +1159,14 @@ Throughput, all 322 NOD pages, 64 processes of one thread each: ocrz 17.1 s
 processes the slowest pages decide the wall time, so this measures the tail
 more than steady throughput; per-page CPU is 2.5x lower for ocrz. Peak RSS
 for one page: 97 MB on one thread, 418 MB on 16 (per-worker buffers).
+
+### Small capitals on BnL lines: the answer keys disagree (2026-10-22)
+
+Applied to read-line, the small-caps rule changed 2 of 1,015 BnL validation
+lines, both for the worse (2.176% -> 2.219%, p = 0.50): BnL keeps small caps
+as capitals ("HERTERT, propriétaire à Eich", a name in small caps), where
+NOD lowercases them ("Charles Booth"); and a Latin inscription in capitals
+with a taller first letter ("NON VVLTVS INSTANTIS TVRANNI") read as small
+caps. read-line is left without it. Which convention ocrz outputs is a
+policy choice for BDFN (the PLAN's small-caps label item): NOD-style case
+restoration, BnL-style capitals, or an output option.
