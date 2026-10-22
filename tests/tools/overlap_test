@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# ocrz-overlap: reports word 8-grams candidate texts share with reference
+# (evaluation) texts and writes filtered copies without the overlapping lines.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+OVERLAP="${OCRZ_OVERLAP:-$ROOT/zig-out/bin/ocrz-overlap}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/overlap-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/refs dir" "$work/out"
+printf 'The vessel was found drifting forty miles south of the harbour, her sails\ntorn and her boats gone; of the crew no trace remained.\n' > "$work/refs dir/page a.txt"
+printf 'too short to index\n' > "$work/refs dir/short.txt"
+printf 'not a text file\n' > "$work/refs dir/notes.md"
+printf 'Ministers met at noon to discuss the harvest tax and the new canal toll.\n' > "$work/line.txt"
+printf 'Gardening in clay soil asks for patience above all other virtues.\nTurn the beds in autumn and leave the clods for the frost.\n' > "$work/clean.txt"
+printf 'A first line of filler.\nHer sails torn and her boats gone, of the crew no trace.\nA last line of filler.\n' > "$work/quoted.txt"
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+
+out="$("$OVERLAP" --ref "$work/refs dir" --ref "$work/line.txt" --out-dir "$work/out" "$work/clean.txt" "$work/quoted.txt" 2> "$work/err")"
+expect "exit status" "$?" "0"
+expect "header" "$(head -1 <<< "$out")" "$(printf 'candidate\tgrams\tshared\tlines\tremoved_lines\tremoved_bytes\ttop_source\ttop_shared')"
+expect "specificity: clean text shares nothing" "$(awk -F'\t' '$1 ~ /clean.txt$/ { print $3, $5, $7 }' <<< "$out")" "0 0 -"
+expect "positive control: quotation caught, one line removed" "$(awk -F'\t' '$1 ~ /quoted.txt$/ { print $3, $4, $5, $6 }' <<< "$out")" "5 3 1 57"
+expect "names the reference text it shares with" "$(awk -F'\t' '$1 ~ /quoted.txt$/ { print $7 }' <<< "$out")" "$work/refs dir/page a.txt"
+expect "filtered copy drops the quoted line" "$(cat "$work/out/quoted.txt")" "$(printf 'A first line of filler.\nA last line of filler.')"
+expect "clean copy unchanged" "$(cmp -s "$work/clean.txt" "$work/out/clean.txt" && echo same)" "same"
+expect "summary on stderr: .txt files of directories, short texts counted" "$(cat "$work/err")" "ocrz-overlap: indexed 3 reference texts (1 shorter than 8 words), 24 distinct 8-grams"
+
+json="$("$OVERLAP" --json --ref "$work/refs dir" - < "$work/quoted.txt" 2> /dev/null)"
+expect "JSON from stdin" "$(jq -r '.[0] | "\(.candidate) \(.shared) \(.removed_lines)"' <<< "$json")" "- 5 1"
+
+"$OVERLAP" --fail-on-overlap --ref "$work/refs dir" "$work/clean.txt" > /dev/null 2>&1
+expect "gate passes clean text" "$?" "0"
+"$OVERLAP" --fail-on-overlap --ref "$work/refs dir" "$work/clean.txt" "$work/quoted.txt" > /dev/null 2>&1
+expect "gate fails on overlap" "$?" "1"
+"$OVERLAP" --n 50 --ref "$work/refs dir" "$work/quoted.txt" > /dev/null 2> "$work/err"
+expect "--n sets the n-gram length" "$(cat "$work/err")" "ocrz-overlap: indexed 2 reference texts (2 shorter than 50 words), 0 distinct 50-grams"
+"$OVERLAP" "$work/clean.txt" > /dev/null 2> "$work/err"
+expect "no reference is a usage error" "$?" "2"
+expect "with usage on stderr" "$(grep -c '^usage: ocrz-overlap' "$work/err")" "1"
+"$OVERLAP" --ref "$work/refs dir" "$work/missing.txt" > /dev/null 2> "$work/err"
+expect "missing candidate fails" "$?" "1"
+expect "and says which" "$(grep -c 'missing.txt: FileNotFound' "$work/err")" "1"
+expect "--about is one line" "$("$OVERLAP" --about | wc -l)" "1"
+[[ $failures -eq 0 ]]

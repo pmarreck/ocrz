@@ -6,7 +6,7 @@ const ocrz = @import("ocrz");
 
 /// Letters of the alphabet's scripts: Latin (with Latin-1, Extended-A/B and
 /// Extended Additional), Greek and Cyrillic, minus the signs inside those blocks.
-fn isLetter(cp: u21) bool {
+pub fn isLetter(cp: u21) bool {
 	if (cp < 128) return std.ascii.isAlphabetic(@intCast(cp));
 	if (cp == 0xD7 or cp == 0xF7 or cp == 0x37E or cp == 0x387) return false;
 	return switch (cp) {
@@ -16,7 +16,7 @@ fn isLetter(cp: u21) bool {
 }
 
 /// Lowercase partner of a letter in those blocks (itself if none).
-fn lowerCase(cp: u21) u21 {
+pub fn lowerCase(cp: u21) u21 {
 	return switch (cp) {
 		'A'...'Z', 0xC0...0xD6, 0xD8...0xDE, 0x391...0x3A1, 0x3A3...0x3AB, 0x410...0x42F => cp + 0x20,
 		0x400...0x40F => cp + 0x50,

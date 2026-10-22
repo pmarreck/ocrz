@@ -24,8 +24,9 @@
 - [ ] LM weight per line (BDFN design: dialable layers): BnL prefers weight ~0.08, NOD 0.22 (both significant); scale the weight by how well the LM knows the line (per-character log probability of the best path, or detected language), judged on both sets (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Rule out NOD overlap with the LM books: no shared book; 6 pages quote the King James Bible, at most 0.01 points of inflation (done 2026-10-21 21:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Speed: ocrz is only ~13% faster than Tesseract-best per NOD page (1.85 s vs 2.09 s, one thread); profile read-page (layout vs recognizer vs LM load) and time Tesseract fast models (context: docs/plan_context/real-scan-accuracy.md)
-- [ ] Private track (BDFN, 2026-10-21; INTENT.md): evaluation-overlap filter (word 8-grams against NOD and the BnL test and validation lines), test first, gating every private source
-- [ ] Private track: EPUB books to deduplicated plain text in corpus/private (language model and synthetic lines)
+- [x] Private track (BDFN, 2026-10-21; INTENT.md): evaluation-overlap filter (word 8-grams against NOD and the BnL test and validation lines), test first, gating every private source: `ocrz-overlap` (done 2026-10-21 22:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] Private track: EPUB books to deduplicated plain text in corpus/private: 709 books, 546M characters, 23 overlapping lines removed (done 2026-10-21 22:40 EDT)
+- [ ] Private track: gate covers only BnL lines of 8+ words (1,015 of 2,030 are shorter); consider a shorter n for short references
 - [ ] Private track: classify PDFs as born-digital or scanned; render born-digital pages with line boxes and text-layer truth
 - [ ] Private track: text-bearing photo prefilter on the Mac (after books and PDFs)
 - [ ] Record each model's track (public or private) in its provenance; a check refuses to export a private-track model for shipping

@@ -199,6 +199,14 @@ pub fn build(b: *std.Build) void {
 		}),
 	});
 	tools_step.dependOn(&b.addInstallArtifact(lm_build, .{}).step);
+	const overlap_mod = synth.module("tools/overlap.zig", &.{.{ .name = "letters", .module = letters_mod }});
+	const overlap_cli = b.addExecutable(.{
+		.name = "ocrz-overlap",
+		.root_module = synth.module("tools/overlap_cli.zig", &.{.{ .name = "overlap", .module = overlap_mod }}),
+	});
+	tools_step.dependOn(&b.addInstallArtifact(overlap_cli, .{}).step);
+	// Quick loop for the evaluation-overlap gate alone (also covered by `test`).
+	b.step("test-overlap", "Run the evaluation-overlap gate tests").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = overlap_mod })).step);
 	const lm_eval = b.addExecutable(.{
 		.name = "ocrz-lm-eval",
 		.root_module = synth.module("tools/lm_eval.zig", &.{
@@ -296,7 +304,7 @@ pub fn build(b: *std.Build) void {
 	// Quick loop for the page composer alone (also covered by `test`).
 	const test_page = b.step("test-page", "Run the synthetic page composer tests");
 	for ([_]*std.Build.Module{ page_mod, page_damage_mod, synth_pages.root_module, page_eval.root_module }) |m| test_page.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m })).step);
-	for ([_]*std.Build.Module{ render_mod, degrade_mod, marks_mod, policy_mod, page_mod, page_damage_mod, synth_pages.root_module, page_eval.root_module, text_mod, sample_mod, split_mod, train.root_module, lm_eval.root_module, wordfix_mod, lattice_mod, lm_file_mod, paired_mod, font_info_mod, font_inventory.root_module, letters_mod, lm_build.root_module, pdf_truth_mod, pdf_lines.root_module }) |m| {
+	for ([_]*std.Build.Module{ render_mod, degrade_mod, marks_mod, policy_mod, page_mod, page_damage_mod, synth_pages.root_module, page_eval.root_module, text_mod, sample_mod, split_mod, train.root_module, lm_eval.root_module, wordfix_mod, lattice_mod, lm_file_mod, paired_mod, font_info_mod, font_inventory.root_module, letters_mod, lm_build.root_module, overlap_mod, pdf_truth_mod, pdf_lines.root_module }) |m| {
 		test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m })).step);
 	}
 }

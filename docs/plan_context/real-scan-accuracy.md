@@ -825,3 +825,38 @@ ocrz is about 13% faster than Tesseract-best on whole pages, not the
 multiple that line-level timings suggested. Neither engine used more than one
 core here. Tesseract's fast models and ocrz's per-page profile are not yet
 measured.
+
+## Evaluation-overlap gate and EPUB text (private track, 2026-10-21)
+
+Every private text passes `ocrz-overlap` (tools/overlap.zig, pure; its I/O
+adapter tools/overlap_cli.zig) before use. It indexes every word 8-gram of
+the evaluation references (the 322 NOD pages and the 2,030 BnL test and
+validation lines), with words as maximal runs of Latin, Greek or Cyrillic
+letters, lowercased, and anything else a separator. N-grams run across line
+breaks; any line a shared 8-gram touches is dropped from the filtered copy.
+N-grams are 64-bit hashes, so a false match is possible but improbable (near
+1e-4 for a billion candidate n-grams). The unit tests include a positive
+control (every 8-word window of a reference is caught, no 7-word window is)
+and a specificity case; on real data it reproduces the awk prototype above
+exactly (a073 shares 42 of its 357 8-grams with pg10; a052 19, a059 17, e036
+16, a021 4, e037 4). Its blind spot: 1,015 of the 2,030 BnL lines are shorter
+than 8 words and index nothing, so the gate covers the longer half of BnL.
+
+BDFN's private collection holds 975 EPUB files (another 776 `._` AppleDouble
+stubs were ignored). `tools/epub-text` (LuaJIT, unzip) writes each book's
+spine documents in order, one paragraph per line, entities and invisible
+characters handled, and skips non-linear items, the navigation document,
+guide or landmark cover, contents, title, copyright and index pages, and
+files named as such (whole words of the file name only: calibre names whole
+books index_split_NNN, and some generators number every item nav_N). Run at
+nice 19 with idle I/O, 4 books at a time, reading each EPUB in place: 296 s
+for extraction, deduplication and the gate. 969 books gave text (6 are
+image-only picture books or comics; none was DRM-encrypted); 717 distinct
+texts, 709 after merging equal title and author (longest kept); 546 million
+characters, median 556 thousand per book. Declared languages: 691 English,
+2 Chinese, 2 Italian, 1 each French, German, Russian and Arabic, 10
+undeclared. The gate found 18 books sharing any 8-gram, all with NOD and
+none with BnL: one book shares 10 with one NOD page (a quotation), one shares
+2, and 16 share one each. 23 lines (41 KB) were removed in all. The texts,
+their manifest and the build script stay in the untracked corpus/private and
+docs/private.

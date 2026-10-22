@@ -1,0 +1,266 @@
+#!/usr/bin/env luajit
+-- Developer tool (not shipped): an EPUB's chapters as plain UTF-8 text.
+-- Usage: epub-text [--meta FILE] BOOK.epub
+-- Reads the OPF (via META-INF/container.xml), writes the spine's XHTML
+-- documents in order to stdout, one paragraph per line, markup stripped and
+-- entities decoded. Skips obvious front and back matter: non-linear items, the
+-- navigation document, guide/landmark cover, contents, title and copyright
+-- pages, and items whose file name says so. --meta writes title, author
+-- (first creator), language, chapters and skipped items as KEY<TAB>VALUE.
+-- Exit 0 on success, 1 on a read error, 2 on usage, 3 if the chapters are
+-- encrypted (DRM; obfuscated fonts alone are fine). Needs unzip on PATH; the
+-- book is read in place, one archive member at a time.
+
+local function die(code, msg)
+	if msg then io.stderr:write("epub-text: ", msg, "\n") end
+	os.exit(code)
+end
+
+local function usage()
+	io.stderr:write("usage: epub-text [--meta FILE] BOOK.epub\n")
+	os.exit(2)
+end
+
+local meta_path, book
+do
+	local i = 1
+	while i <= #arg do
+		local a = arg[i]
+		if a == "--meta" then
+			meta_path = arg[i + 1]
+			if not meta_path then usage() end
+			i = i + 1
+		elseif a == "-h" or a == "--help" then
+			usage()
+		elseif book then
+			usage()
+		else
+			book = a
+		end
+		i = i + 1
+	end
+end
+if not book then usage() end
+
+local function shell_quote(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
+-- unzip treats member names as wildcard patterns: escape its metacharacters.
+local function member_pattern(name) return (name:gsub("([%[%]%*%?\\])", "\\%1")) end
+
+local function run(cmd)
+	local p = io.popen(cmd)
+	local out = p:read("*a")
+	local ok, _, code = p:close()
+	return out, ok and 0 or code
+end
+
+local function member(name)
+	local out, code = run("unzip -p -- " .. shell_quote(book) .. " " .. shell_quote(member_pattern(name)) .. " 2>/dev/null")
+	if code ~= 0 and code ~= 1 then return nil end
+	return out
+end
+
+local f = io.open(book, "rb")
+if not f then die(1, book .. ": cannot open") end
+f:close()
+
+local listing, list_code = run("unzip -Z1 -- " .. shell_quote(book) .. " 2>/dev/null")
+if list_code ~= 0 then die(1, book .. ": not a zip archive") end
+local members = {}
+for name in listing:gmatch("[^\n]+") do members[name] = true end
+
+-- Entities: XML's five, numeric references, and the HTML names books use.
+local named = {
+	amp = "&", lt = "<", gt = ">", quot = '"', apos = "'", nbsp = " ", shy = "",
+	mdash = "—", ndash = "–", hellip = "…", lsquo = "‘", rsquo = "’", ldquo = "“", rdquo = "”",
+	sbquo = "‚", bdquo = "„", laquo = "«", raquo = "»", lsaquo = "‹", rsaquo = "›",
+	bull = "•", middot = "·", dagger = "†", Dagger = "‡", prime = "′", Prime = "″",
+	copy = "©", reg = "®", trade = "™", sect = "§", para = "¶", deg = "°", times = "×", divide = "÷",
+	frac12 = "½", frac14 = "¼", frac34 = "¾", pound = "£", euro = "€", cent = "¢", yen = "¥",
+	iexcl = "¡", iquest = "¿", oelig = "œ", OElig = "Œ", szlig = "ß", thinsp = " ", ensp = " ", emsp = " ",
+	zwnj = "", zwj = "", lrm = "", rlm = "",
+}
+-- Latin-1 letters by name: base letter plus accent suffix.
+local accents = {
+	grave = { a = "à", e = "è", i = "ì", o = "ò", u = "ù", A = "À", E = "È", I = "Ì", O = "Ò", U = "Ù" },
+	acute = { a = "á", e = "é", i = "í", o = "ó", u = "ú", y = "ý", A = "Á", E = "É", I = "Í", O = "Ó", U = "Ú", Y = "Ý" },
+	circ = { a = "â", e = "ê", i = "î", o = "ô", u = "û", A = "Â", E = "Ê", I = "Î", O = "Ô", U = "Û" },
+	uml = { a = "ä", e = "ë", i = "ï", o = "ö", u = "ü", y = "ÿ", A = "Ä", E = "Ë", I = "Ï", O = "Ö", U = "Ü" },
+	tilde = { a = "ã", n = "ñ", o = "õ", A = "Ã", N = "Ñ", O = "Õ" },
+	ring = { a = "å", A = "Å" }, cedil = { c = "ç", C = "Ç" }, slash = { o = "ø", O = "Ø" },
+}
+for suffix, letters in pairs(accents) do
+	for base, ch in pairs(letters) do named[base .. suffix] = ch end
+end
+named.aelig, named.AElig, named.eth, named.ETH, named.thorn, named.THORN = "æ", "Æ", "ð", "Ð", "þ", "Þ"
+
+local function utf8_char(cp)
+	if cp < 0 or cp > 0x10FFFF or (cp >= 0xD800 and cp <= 0xDFFF) then return "" end
+	if cp < 0x80 then return string.char(cp) end
+	if cp < 0x800 then return string.char(0xC0 + math.floor(cp / 0x40), 0x80 + cp % 0x40) end
+	if cp < 0x10000 then
+		return string.char(0xE0 + math.floor(cp / 0x1000), 0x80 + math.floor(cp / 0x40) % 0x40, 0x80 + cp % 0x40)
+	end
+	return string.char(0xF0 + math.floor(cp / 0x40000), 0x80 + math.floor(cp / 0x1000) % 0x40,
+		0x80 + math.floor(cp / 0x40) % 0x40, 0x80 + cp % 0x40)
+end
+
+-- Code points dropped from text: soft hyphen, zero-width characters, BOM.
+local invisible = { [0xAD] = true, [0x200B] = true, [0x200C] = true, [0x200D] = true, [0x2060] = true, [0xFEFF] = true }
+
+local function decode_entities(s)
+	return (s:gsub("&(#?)([xX]?)(%w+);", function(hash, x, body)
+		if hash == "#" then
+			local cp = tonumber(body, x ~= "" and 16 or 10)
+			if not cp then return nil end
+			if invisible[cp] then return "" end
+			if cp == 0xA0 then return " " end
+			return utf8_char(cp)
+		end
+		return named[x .. body]
+	end))
+end
+
+local function attr(tag, name)
+	local v = tag:match("[%s:]" .. name .. '%s*=%s*"([^"]*)"') or tag:match("[%s:]" .. name .. "%s*=%s*'([^']*)'")
+	return v and decode_entities(v)
+end
+
+local function url_decode(s)
+	return (s:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end))
+end
+
+-- Resolves an href relative to the directory of `base` (an archive path).
+local function resolve(base, href)
+	href = url_decode(href:gsub("#.*$", ""))
+	local parts = {}
+	for p in (base:match("^(.*)/") or ""):gmatch("[^/]+") do parts[#parts + 1] = p end
+	for p in href:gmatch("[^/]+") do
+		if p == ".." then parts[#parts] = nil elseif p ~= "." then parts[#parts + 1] = p end
+	end
+	return table.concat(parts, "/")
+end
+
+local container = member("META-INF/container.xml")
+if not container then die(1, book .. ": no META-INF/container.xml") end
+local opf_path
+for tag in container:gmatch("<[%w:]*rootfile%s[^>]*>") do
+	opf_path = opf_path or attr(tag, "full%-path")
+end
+if not opf_path then die(1, book .. ": no rootfile in container.xml") end
+local opf = member(opf_path)
+if not opf then die(1, book .. ": cannot read " .. opf_path) end
+
+local function element_text(name)
+	local body = opf:match("<dc:" .. name .. "[^>]*>(.-)</dc:" .. name .. ">")
+	if not body then return "" end
+	return (decode_entities(body:gsub("<[^>]*>", "")):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""))
+end
+local title, author, language = element_text("title"), element_text("creator"), element_text("language")
+
+-- Encrypted members (META-INF/encryption.xml): DRM if any is a content document.
+local encryption = members["META-INF/encryption.xml"] and member("META-INF/encryption.xml") or ""
+local encrypted = {}
+for tag in encryption:gmatch("<[%w:]*CipherReference%s[^>]*>") do
+	local uri = attr(tag, "URI")
+	if uri then encrypted[resolve("", uri)] = true end
+end
+
+local items = {}
+for tag in opf:gmatch("<[%w:]*item%s[^>]*>") do
+	local id = attr(tag, "id")
+	if id then
+		items[id] = { href = attr(tag, "href") or "", media = attr(tag, "media%-type") or "", props = attr(tag, "properties") or "" }
+	end
+end
+-- Guide (EPUB 2) references whose type marks front or back matter.
+local matter_types = { cover = true, toc = true, ["title-page"] = true, titlepage = true, ["copyright-page"] = true,
+	colophon = true, landmarks = true, loi = true, lot = true, index = true, ["half-title-page"] = true, halftitlepage = true }
+local matter_hrefs = {}
+for tag in opf:gmatch("<[%w:]*reference%s[^>]*>") do
+	local t, href = attr(tag, "type"), attr(tag, "href")
+	if t and href and matter_types[t:lower()] then matter_hrefs[resolve(opf_path, href)] = true end
+end
+local matter_names = { "cover", "toc", "contents", "nav", "titlepage", "title_page", "title%-page", "halftitle",
+	"half_title", "copyright", "colophon", "alsoby", "also_by", "newsletter", "backad", "adcard", "ad_card",
+	"next%-reads", "bibliography",
+	-- Publisher member codes: ad card ("also by"), cover image, title page, copyright.
+	"adc", "cvi", "tp", "cop" }
+local function is_matter_name(s)
+	s = s:lower()
+	for _, pat in ipairs(matter_names) do
+		if s:find("%f[%a]" .. pat .. "%f[%A]") then return true end
+	end
+	-- "index" only as the last word after a prefix ("28_Index"): calibre names
+	-- whole books index.html and index_split_NNN.html.
+	return s:find("[%W_]index$") ~= nil
+end
+
+local block = { p = true, div = true, br = true, li = true, tr = true, td = true, th = true, blockquote = true,
+	section = true, article = true, aside = true, header = true, footer = true, dd = true, dt = true, pre = true,
+	hr = true, table = true, ul = true, ol = true, dl = true, figure = true, figcaption = true, h1 = true, h2 = true,
+	h3 = true, h4 = true, h5 = true, h6 = true, body = true, nav = true, caption = true }
+
+-- Markup to paragraphs: block tags become breaks, all other tags vanish,
+-- whitespace inside a paragraph collapses to single spaces.
+local function xhtml_text(doc)
+	doc = doc:gsub("<!%-%-.-%-%->", ""):gsub("<%?.-%?>", ""):gsub("<!.->", "")
+	doc = doc:gsub("<[hH][eE][aA][dD][%s>].-</[hH][eE][aA][dD]>", "")
+	for _, t in ipairs({ "script", "style", "rt", "rp" }) do
+		doc = doc:gsub("<" .. t .. "[%s>].-</" .. t .. ">", ""):gsub("<" .. t .. "%s*/>", "")
+	end
+	doc = doc:gsub("<(/?)([%w:]+)[^>]*>", function(_, name)
+		return block[name:lower():gsub("^.*:", "")] and "\1" or ""
+	end)
+	-- Literal invisible characters (as `invisible`), then Unicode spaces to spaces.
+	doc = doc:gsub("\194\173", ""):gsub("\226\128[\139-\141]", ""):gsub("\226\129\160", ""):gsub("\239\187\191", "")
+	doc = decode_entities(doc):gsub("\194\160", " "):gsub("\226\128[\128-\138\175]", " "):gsub("\227\128\128", " ")
+	doc = doc:gsub("[ \t\r\n]+", " ")
+	local out = {}
+	for para in doc:gmatch("[^\1]+") do
+		para = para:gsub("^ ", ""):gsub(" $", "")
+		if para ~= "" then out[#out + 1] = para end
+	end
+	return out
+end
+
+local stdout = io.stdout
+local chapters, skipped = 0, 0
+local spine = opf:match("<[%w:]*spine[%s>].-</[%w:]*spine>") or ""
+local entries = {}
+for tag in spine:gmatch("<[%w:]*itemref%s[^>]*>") do
+	local id = attr(tag, "idref") or ""
+	local item = items[id]
+	if item then
+		local path = resolve(opf_path, item.href)
+		if encrypted[path] then die(3, book .. ": chapters are encrypted (DRM)") end
+		entries[#entries + 1] = { id = id, item = item, path = path, linear = attr(tag, "linear") }
+	end
+end
+for _, e in ipairs(entries) do
+	do
+		local item, path = e.item, e.path
+		local base = path:match("([^/]*)$"):gsub("%.x?html?$", "")
+		local skip = e.linear == "no" or item.props:find("nav") or matter_hrefs[path] or is_matter_name(base)
+		local doc = not skip and item.media:find("html") and member(path)
+		if doc then
+			local kind = doc:match('<[%w:]*body[^>]*epub:type%s*=%s*"([^"]*)"') or doc:match('<[%w:]*section[^>]*epub:type%s*=%s*"([^"]*)"')
+			if kind and (matter_types[kind:lower()] or kind:find("toc") or kind:find("copyright")) then doc = nil end
+		end
+		if doc then
+			chapters = chapters + 1
+			for _, para in ipairs(xhtml_text(doc)) do stdout:write(para, "\n") end
+		else
+			skipped = skipped + 1
+		end
+	end
+end
+stdout:flush()
+
+if meta_path then
+	local m = io.open(meta_path, "w")
+	if not m then die(1, meta_path .. ": cannot write") end
+	local function clean(s) return (s:gsub("[\t\n]", " ")) end
+	m:write("title\t", clean(title), "\nauthor\t", clean(author), "\nlanguage\t", clean(language),
+		"\nchapters\t", chapters, "\nskipped\t", skipped, "\n")
+	m:close()
+end

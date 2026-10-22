@@ -53,8 +53,10 @@ annotate=[
 	tests/cli/cli_test = Bash CLI contract tests
 	tests/repo/allowed_binary_files = Allowlist of permitted binary/image paths
 	tests/repo/private_data_gate = Gate: no private scans or unlisted images/PDFs tracked
+	tests/tools/epub_text_test = Builds synthetic EPUBs; checks spine order, entities, DRM exit, matter-name filter over sets
 	tests/tools/export_eval_test = CLI test: ocrz-export-eval --split train names fonts and applies --polarity
 	tests/tools/font_inventory_test = CLI contract for ocrz-font-inventory scan and probe
+	tests/tools/overlap_test = CLI contract for ocrz-overlap (positive control, specificity, gate exit codes)
 	tests/tools/paired_test = CLI contract test for ocrz-paired
 	tests/tools/pdf_lines_test = End-to-end test of tools/pdf-lines on PDFs generated in the test (born-digital, scan, OCR layer, illustrated, blank, non-PDF)
 	tests/tools/synth_marks_test = CLI test for ocrz-synth-marks
@@ -63,6 +65,7 @@ annotate=[
 	tools/adjudicate-scans = Ground-truth-free engine comparison on private scans by share of lexicon words
 	tools/compare-tesseract = Differential harness: ocrz vs Tesseract default/best on an eval dir; CER/WER/time
 	tools/corpus_split.zig = Dev support: font/book loading and stable held-out split shared by trainer and exporter
+	tools/epub-text = LuaJIT: EPUB spine chapters to plain text (paragraph per line), skips front/back matter, exit 3 on DRM
 	tools/eval-ocrz = Parallel CER/WER of one model on an eval dir (JOBS, OCRZ_BIN, --json)
 	tools/export_eval.zig = Dev tool: export held-out synthetic eval lines (PGM + truth txt)
 	tools/fetch-text-corpus = Fetch PD Gutenberg texts into corpus/cache with SHA-256 verification
@@ -84,6 +87,8 @@ annotate=[
 	tools/lm_eval.zig = Measures LM beam decoding vs best path on an eval dir (sweeps LM weight and insertion bonus)
 	tools/lm_file_test.zig = Tests of the LM file against the in-memory n-gram model/lexicon, and reader == ocrz-lm-eval lattice pipeline
 	tools/normalize-page-text = LuaJIT: page text to one line, joining line-end hyphens before lowercase
+	tools/overlap.zig = Evaluation-overlap gate core (pure): word n-gram index of reference texts, per-candidate shared counts and lines to drop
+	tools/overlap_cli.zig = ocrz-overlap: I/O adapter for the overlap gate; TSV/JSON report, filtered copies, --fail-on-overlap
 	tools/overrides.zig = --set path=value overrides of config structs by comptime reflection (training ablations)
 	tools/page_eval.zig = ocrz-page-eval: line-detection precision/recall of layout.findLines against synthetic page truth (IoU 0.5/0.75, merges, splits, strata)
 	tools/paired.zig = Paired significance test core: corpus CER difference, paired bootstrap CI over lines, sign-flip p; per-line TSV format and join
