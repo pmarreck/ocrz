@@ -27,7 +27,10 @@
 - [x] Private track (BDFN, 2026-10-21; INTENT.md): evaluation-overlap filter (word 8-grams against NOD and the BnL test and validation lines), test first, gating every private source: `ocrz-overlap` (done 2026-10-21 22:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Private track: EPUB books to deduplicated plain text in corpus/private: 709 books, 546M characters, 23 overlapping lines removed (done 2026-10-21 22:40 EDT)
 - [ ] Private track: gate covers only BnL lines of 8+ words (1,015 of 2,030 are shorter); consider a shorter n for short references
-- [ ] Private track: classify PDFs as born-digital or scanned; render born-digital pages with line boxes and text-layer truth
+- [x] Private track: classify PDFs as born-digital or scanned; render born-digital pages with line boxes and text-layer truth: tools/pdf-lines, first pass 50,472 selected lines from 98 documents (done 2026-10-21 23:26 EDT) (context: docs/plan_context/pdf-lines.md)
+- [ ] Private track PDFs: exclude personal documents (the PDF shares mix them with books) before a full pass
+- [ ] Private track PDFs: trainer memory for a full pass (~365k lines, ~24 GB at 300 dpi in loadRealLines): store lines nearer model height or stream them
+- [ ] Private track PDFs: small-capitals fonts give lower-case truth for capital-shaped glyphs; decide a label policy (keep, case-fold, or drop by font name)
 - [ ] Private track: text-bearing photo prefilter on the Mac (after books and PDFs)
 - [ ] Record each model's track (public or private) in its provenance; a check refuses to export a private-track model for shipping
 - [ ] Word layer next: end-of-line junk (28 lines), recognizer+LM both wrong (143 lines, 438 edits) need new evidence (word-shape layer), not weights

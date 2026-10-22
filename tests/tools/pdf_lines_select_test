@@ -51,6 +51,11 @@ expect "selection summary" "$(tail -1 "$work/stderr")" "selected 1 lines at CER 
 expect "train holds the clean, non-excluded line" "$(cd "$OUT/train" && ls)" "0123456789abcdef-p0001-l001.pgm
 0123456789abcdef-p0001-l001.txt"
 expect "train files are links to the line files" "$(stat -c %h "$OUT/train/0123456789abcdef-p0001-l001.pgm")" "2"
+cp "$OUT/cer.tsv" "$work/cer.before"
+printf '#!/usr/bin/env bash\necho "reader called" >&2; exit 1\n' > "$work/no-reader"
+chmod +x "$work/no-reader"
+OCRZ_BIN="$work/no-reader" "$ROOT/tools/pdf-lines-cer" --reuse --select 0.05 "$OUT" "$work/missing.ocrz" > /dev/null 2> "$work/stderr"
+expect "--reuse selects from the existing table without reading" "$? $(cmp -s "$work/cer.before" "$OUT/cer.tsv" && echo same) $(grep -c 'reader called' "$work/stderr") $(tail -1 "$work/stderr" | cut -d' ' -f1-2)" "0 same 0 selected 1"
 # The document pools 8 edits over 127 characters (6.3%): above 5%, all of it goes.
 OCRZ_BIN="$work/ocrz" "$ROOT/tools/pdf-lines-cer" --select 0.05 --max-doc-cer 0.05 "$OUT" "$work/model.ocrz" > /dev/null 2> "$work/stderr"
 expect "a bad document is dropped whole" "$(tail -1 "$work/stderr") $(find "$OUT/train" -type f | wc -l)" "selected 0 lines at CER <= 0.05 into $OUT/train (1 excluded by the overlap gate; 1 documents above 0.05 pooled CER) 0"
