@@ -126,6 +126,49 @@ pub fn decodeLogits(allocator: Allocator, lg: Logits, word_layer: ?WordLayer) Re
 	};
 }
 
+const small_caps = @import("small_caps.zig");
+/// CTC emits a character late in the columns it covers, so glyph columns
+/// shift left by this share of their width. Letters measured tall or short as
+/// their shape says (ascenders b d f h k l against a c e m n o r s u v w x z),
+/// 60 NOD pages: 0.850 unshifted, 0.977 at 0.2, 0.980 at 0.25, 0.975 at 0.3.
+const path_shift: f32 = 0.25;
+
+/// The best CTC path of a line as glyphs with the crop columns each covers:
+/// a character's emission frame maps back through the framing (frameLine) to
+/// a crop column, neighbors split the columns between them halfway, and the
+/// columns shift left by path_shift of their width.
+/// Characters outside the charset's printable symbols are skipped. Caller owns.
+pub fn pathGlyphs(allocator: Allocator, lg: Logits, crop_width: u32, crop_height: u32) Allocator.Error![]small_caps.Glyph {
+	var centers: std.ArrayList(f32) = .empty;
+	defer centers.deinit(allocator);
+	var glyphs: std.ArrayList(small_caps.Glyph) = .empty;
+	errdefer glyphs.deinit(allocator);
+	if (lg.frames == 0) return glyphs.toOwnedSlice(allocator);
+	const h: f32 = @floatFromInt(crop_height);
+	const side = @round(h * frame_horizontal);
+	const framed_width = @as(f32, @floatFromInt(crop_width)) + 2 * side;
+	const per_frame = framed_width / @as(f32, @floatFromInt(lg.frames));
+	var previous: usize = std.math.maxInt(usize);
+	for (0..lg.frames) |t| {
+		const row = lg.scores[t * lg.classes ..][0..lg.classes];
+		const best = std.mem.indexOfMax(f32, row);
+		defer previous = best;
+		if (best == previous or best == ctc.blank) continue;
+		const symbol = charset.symbolOf(@intCast(best)) orelse continue;
+		try centers.append(allocator, (@as(f32, @floatFromInt(t)) + 0.5) * per_frame - side);
+		try glyphs.append(allocator, .{ .codepoint = symbol, .x0 = 0, .x1 = crop_width });
+	}
+	const width: f32 = @floatFromInt(crop_width);
+	for (glyphs.items, 0..) |*g, k| {
+		const left = if (k == 0) 0 else (centers.items[k - 1] + centers.items[k]) / 2;
+		const right = if (k + 1 == centers.items.len) width else (centers.items[k] + centers.items[k + 1]) / 2;
+		const shift = path_shift * (right - left);
+		g.x0 = @intFromFloat(std.math.clamp(@round(left - shift), 0, width));
+		g.x1 = @intFromFloat(std.math.clamp(@round(right - shift), 0, width));
+	}
+	return glyphs.toOwnedSlice(allocator);
+}
+
 /// Margin added around every line before recognition, as fractions of its height.
 pub const frame_vertical: f32 = 0.2;
 pub const frame_horizontal: f32 = 0.4;
@@ -196,6 +239,8 @@ pub const PageOptions = struct {
 	min_confidence: f64 = 0.6,
 	/// Decode each line with this word layer (decodeLogits); null reads best path.
 	word_layer: ?WordLayer = null,
+	/// Lowercase small capitals, measured in the line image (small_caps.zig).
+	small_caps: bool = true,
 };
 
 /// Read a whole page: level its skew (deskew.zig), find its text lines in
@@ -240,11 +285,17 @@ fn readLines(allocator: Allocator, architecture: []const model.Layer, params: []
 		defer allocator.free(lg.scores);
 		const confidence = lineConfidence(lg);
 		if (confidence < options.min_confidence) continue;
-		const text = try decodeLogits(allocator, lg, options.word_layer);
-		if (isStrokeNoise(text)) {
-			allocator.free(text);
+		const decoded = try decodeLogits(allocator, lg, options.word_layer);
+		if (isStrokeNoise(decoded)) {
+			allocator.free(decoded);
 			continue;
 		}
+		const text = if (options.small_caps) blk: {
+			defer allocator.free(decoded);
+			const glyphs = try pathGlyphs(allocator, lg, line.width, line.height);
+			defer allocator.free(glyphs);
+			break :blk try small_caps.restoreCase(allocator, line, glyphs, decoded);
+		} else decoded;
 		errdefer allocator.free(text);
 		try into.boxes.append(allocator, box);
 		try into.confidence.append(allocator, confidence);
@@ -686,4 +737,23 @@ test "page reading drops lines the recognizer is unsure of, unless asked not to"
 	const all = try readPageWith(testing.allocator, &default_architecture, params, page, .{ .min_confidence = 0 });
 	defer testing.allocator.free(all);
 	try testing.expectEqual(@as(usize, 2), std.mem.count(u8, all, "\n"));
+}
+
+test "path glyphs map emission frames back to crop columns, split halfway between neighbors and shifted left" {
+	// 100 x 10 crop: framed with 4 columns each side, 108 wide; 27 frames of 4 columns.
+	const frames = 27;
+	const classes = charset.class_count;
+	const scores = try testing.allocator.alloc(f32, frames * classes);
+	defer testing.allocator.free(scores);
+	@memset(scores, 0);
+	for (0..frames) |t| scores[t * classes + ctc.blank] = 1;
+	scores[5 * classes + charset.classOf('A').?] = 2;
+	scores[15 * classes + charset.classOf('B').?] = 2;
+	const glyphs = try pathGlyphs(testing.allocator, .{ .scores = scores, .frames = frames, .classes = classes }, 100, 10);
+	defer testing.allocator.free(glyphs);
+	try testing.expectEqual(@as(usize, 2), glyphs.len);
+	// Centers 5.5 x 4 - 4 = 18 and 15.5 x 4 - 4 = 58; the split is at 38.
+	// Shifted a quarter of each width: A by 9.5 (clamped at 0), B by 15.5.
+	try testing.expectEqualDeep(small_caps.Glyph{ .codepoint = 'A', .x0 = 0, .x1 = 29 }, glyphs[0]);
+	try testing.expectEqualDeep(small_caps.Glyph{ .codepoint = 'B', .x0 = 23, .x1 = 85 }, glyphs[1]);
 }

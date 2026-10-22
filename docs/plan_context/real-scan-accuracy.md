@@ -1061,3 +1061,38 @@ to +0.315, p = 0.0001): the clean born-digital crops themselves cost BnL
 accuracy. NOD, read with the current layout: ft-expanded 1.650%, ftx-bnl35
 1.665%, control 1.672%, PDF 1.690%, all within noise of each other (p > 0.8).
 More BnL weight (ftx-bnl35) is the best BnL model so far and is public-track.
+
+## Small capitals (2026-10-22)
+
+Of the case edits on NOD (1,095, 0.22 points), 1,034 were words where the
+reading has capitals and the answer key lowercase: names and headings set in
+small caps (a full capital, then capitals cut near x-height) read as
+"CHARLES BOOTH" for "Charles Booth". The recognizer reads the letter shapes
+correctly; only their size says lowercase. src/small_caps.zig restores the
+case from the ink after decoding:
+
+- Each character of the word layer's reading is aligned (case-insensitive
+  Levenshtein) to the best CTC path, whose emission frames map back to crop
+  columns (`recognize.pathGlyphs`). The reading's words and case decide, the
+  path supplies positions: the path itself often reads small capitals as
+  lowercase ("BARNABAs HoRTON"), and pairing on path words caught a third of
+  what this catches.
+- Columns shift left by a quarter of each glyph's width (CTC emits late in
+  the columns it covers) and are trimmed by an eighth at each edge. Letters
+  measured tall or short as their shapes say (ascenders b d f h k l against
+  a c e m n o r s u v w x z), 60 NOD pages: 0.850 at the emission midpoints,
+  0.980 shifted and trimmed.
+- A word of capitals whose later capitals (lower median) stand under 0.85 of
+  its first is a capitalized word in small caps. Capitals-only words whose
+  upper-median height is that short beside those full capitals read
+  lowercase ("First Settlers in this Country"). Lines without a
+  small-cap word led by a full capital are left alone: the answer keys keep
+  capitals for small-cap emphasis in running text ("The CASK, in which",
+  "His WALKING STAFF").
+
+NOD (ft-expanded, public LM): 1.650% -> 1.420% (paired -0.231 points, CI
+-0.304 to -0.165, p = 0.0001; 51 pages better, 1 worse by 2 edits). Against
+Tesseract-best (1.520%): -0.100 points, CI -0.333 to +0.131, p = 0.39, so
+ahead but not yet significantly. Cost: none measurable (30 pages, one core,
+ReleaseFast: 1.17 s/page with and without). Not yet applied to read-line,
+so BnL line scores are unchanged.

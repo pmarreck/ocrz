@@ -38,6 +38,7 @@ annotate=[
 	src/nn/model.zig = Line recognizer: conv/relu/pool/fold architecture, He init, forward trace, backward; end-to-end gradcheck + overfit test
 	src/nn/weights.zig = Model file format (magic, version, arch, classes, steps, f32 params, CRC-32) with mutation tests
 	src/recognize.zig = Line/page reading: framing, logits, decodeLogits (best path or word layer via lattice + LM), page confidence filter
+	src/small_caps.zig = Small capitals: lowercases capitals cut near x-height, measured in the line image at best-path glyph positions aligned to the reading
 	src/synth/degrade.zig = Training synth: pure seeded degradations (aging, stains, water, bleed, curl, skew, blur, noise, low-res)
 	src/synth/marks.zig = Procedural reader marks: per-instrument ink models and hand-drawn shapes on RGBA layers
 	src/synth/page.zig = Synthetic page composer: columns, headings, header/footer/page numbers, soft and hard line-end hyphens; exact line truth and its JSON format
