@@ -56,3 +56,5 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [PLAN] Reader marks batch 1: BDFN judged all 24 realistic, texts and colors as asked (done 2026-10-21 16:05 EDT)
 - [x] [PLAN] Handoff format by experiment: tie on validation (3.73% both); lattice chosen as the more general container (test gap unconfirmed) (done 2026-10-21 14:05 EDT, aa9a640)
 - [x] [PLAN] Paired significance test: ocrz-paired (bootstrap CI + sign-flip p) over ocrz-lm-eval --lines-out; on validation only multilingual vs English LM is significant (+0.18 points, p < 1e-4); top-k, full logits, word scores and the LM file are within noise (done 2026-10-21 16:05 EDT)
+- [x] [PLAN] Synthetic pages step 1 + damage part 1: src/synth/page.zig, page_damage.zig, ocrz-synth-pages, ocrz-page-eval, truth format docs/synthetic-page-truth.md (done 2026-10-21 17:30 EDT)
+- [x] [PLAN] Word layer in the reader: core lattice/beam/LM file, ocrz_lm_load + read_*_with, `--lm`, WASM; BnL val 5.24% -> 3.70%, NOD 3.22% -> 2.68% strict (p < 1e-4) (done 2026-10-21 18:10 EDT) (context: docs/plan_context/real-scan-accuracy.md)

@@ -483,13 +483,18 @@ const Analyzer = struct {
 };
 
 const line_height_strips = 16;
+/// Runs taller than this many first estimates (merged columns, pictures that
+/// survived erasing) do not count toward the refined estimate.
+const refine_line_multiple = 4;
 const min_strip_width = 64;
 
-/// Median height of text-row runs, an estimate of the line height. Runs are
+/// Median height of text-row runs, an estimate of the line height; with
+/// `refine_cap` (after large components are erased), the height-weighted
+/// median of runs no taller than it. Runs are
 /// measured in vertical strips: across the whole page, a picture beside a
 /// column fills every row and merges the column's lines into one run, while
 /// within strips the picture adds a few long runs and the text many short ones.
-fn estimateLineHeight(allocator: Allocator, analyzer: *const Analyzer, page: Region) Allocator.Error!u32 {
+fn estimateLineHeight(allocator: Allocator, analyzer: *const Analyzer, page: Region, refine_cap: ?u32) Allocator.Error!u32 {
 	var runs: std.ArrayList(u32) = .empty;
 	defer runs.deinit(allocator);
 	const strip_width = @max(min_strip_width, (page.x1 - page.x0) / line_height_strips);
@@ -507,7 +512,20 @@ fn estimateLineHeight(allocator: Allocator, analyzer: *const Analyzer, page: Reg
 	}
 	if (runs.items.len == 0) return 0;
 	std.mem.sort(u32, runs.items, {}, std.sort.asc(u32));
-	return runs.items[runs.items.len / 2];
+	const cap = refine_cap orelse return runs.items[runs.items.len / 2];
+	// Median weighted by run height over runs up to `cap`: the height below
+	// which half of those rows lie. Hatching left behind by an erased picture
+	// makes many short runs, but text lines make most of the rows.
+	var total: u64 = 0;
+	for (runs.items) |r| total += if (r <= cap) r else 0;
+	if (total == 0) return runs.items[runs.items.len / 2];
+	var below: u64 = 0;
+	for (runs.items) |r| {
+		if (r > cap) break;
+		below += r;
+		if (below * 2 >= total) return r;
+	}
+	unreachable;
 }
 
 /// Text-line boxes in reading order: block by block from a recursive XY-cut
@@ -522,10 +540,10 @@ pub fn findLines(allocator: Allocator, page: Gray) Allocator.Error![]Box {
 	errdefer analyzer.lines.deinit(allocator);
 	const whole: Region = .{ .x0 = 0, .y0 = 0, .x1 = page.width, .y1 = page.height };
 	// Erase what is far larger than a line, then measure lines again without it.
-	const first_estimate = try estimateLineHeight(allocator, &analyzer, whole);
+	const first_estimate = try estimateLineHeight(allocator, &analyzer, whole, null);
 	if (first_estimate == 0) return allocator.alloc(Box, 0);
 	try removeLargeComponents(allocator, ink, page.width, page.height, first_estimate);
-	analyzer.line_height = try estimateLineHeight(allocator, &analyzer, whole);
+	analyzer.line_height = try estimateLineHeight(allocator, &analyzer, whole, refine_line_multiple * first_estimate);
 	if (analyzer.line_height == 0) return allocator.alloc(Box, 0);
 	try analyzer.cut(whole);
 	return analyzer.lines.toOwnedSlice(allocator);
@@ -842,6 +860,32 @@ test "a large heading whose ascender rows are sparse stays one line" {
 	try expectNear(heading, lines[0], 5);
 	for (body, lines[1..]) |b, l| try expectNear(b, l, 5);
 }
+test "line height is measured from text rows, not from the many short runs of picture hatching" {
+	// Eighteen text lines 24 rows tall beside a picture of horizontal hatching: 4-row
+	// strokes 3 rows apart, which make far more row runs than the text does
+	// (NOD page a086: estimate 9 against lines about 36 tall), though fewer
+	// rows. A page that is mostly such a picture is a known limit.
+	const w: u32 = 1200;
+	const h: u32 = 800;
+	const ink = try testing.allocator.alloc(bool, w * h);
+	defer testing.allocator.free(ink);
+	@memset(ink, false);
+	for (0..18) |line| for (40 + line * 40..64 + line * 40) |y| for (20..500) |x| {
+		if (x % 6 < 2) ink[y * w + x] = true;
+	};
+	var y: usize = 20;
+	while (y + 4 < 780) : (y += 7) for (y..y + 4) |yy| for (560..860) |x| {
+		ink[yy * w + x] = true;
+	};
+	const analyzer: Analyzer = .{ .allocator = testing.allocator, .width = w, .ink = ink, .line_height = 0 };
+	const first = try estimateLineHeight(testing.allocator, &analyzer, .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, null);
+	try testing.expect(first < 10); // the plain median is fooled
+	// The refined pass gets its cap from the first estimate, made before the
+	// picture was erased (right on a086: 23).
+	const estimate = try estimateLineHeight(testing.allocator, &analyzer, .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, refine_line_multiple * 24);
+	try testing.expect(estimate >= 20 and estimate <= 28);
+}
+
 test "a dashed column rule does not merge the columns" {
 	const page = try blankPage(testing.allocator, 700, 300);
 	defer page.deinit(testing.allocator);

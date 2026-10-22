@@ -8,7 +8,6 @@
 - [ ] Reader marks, procedural (BDFN): stroke and ink models per instrument in src/synth/marks.zig; BDFN judges side by side against the vetted reference images and the code is refined from his notes; generated images stay out of training
 - [ ] Seeded generation via the sibling random project (BDFN): its Zig core gives bit-identical streams across OSes and CPUs, so training data regenerates identically on every machine; swap it in behind the injected std.Random where float math is also checked for cross-machine equality
 - [ ] Smartphone photos of sheets among real objects (desk items, pens, wood, tile), perspective and lighting (BDFN) (context: docs/plan_context/synthetic-pages.md)
-- [x] Synthetic pages step 1 + damage part 1: src/synth/page.zig, page_damage.zig, ocrz-synth-pages, ocrz-page-eval, truth format docs/synthetic-page-truth.md (done 2026-10-21 17:30 EDT)
 - [ ] Layout baseline on 200 held-out synthetic pages (text weights): clean P 0.59 R 0.89 at IoU 0.5 (proportional P 0.88 R 0.97, monospace P 0.15 R 0.51); default damage P 0.50 R 0.78; read-page CER 4.6% clean, 28.0% damaged
 - [x] Layout: monospaced single-column pages split at every word gap by XY-cut: fixed by the gutter-support rule (monospace P 0.15 -> 0.62, R 0.51 -> 0.91) (done 2026-10-22 13:55 EDT)
 - [ ] Layout: thin weights (Thin, Hairline, Fira Two/Four) give zero lines on some pages; decide whether they belong in page training data
@@ -19,10 +18,12 @@
 - [ ] Synthetic pages next: illegible marking for destructive damage (tears, staples), reader marks, print processes, structure (drop caps, TOC leaders, mixed scripts)
 - [ ] LM weight per line (BDFN design: dialable layers): BnL prefers weight ~0.08, NOD 0.22 (both significant); scale the weight by how well the LM knows the line (per-character log probability of the best path, or detected language), judged on both sets (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Rule out NOD overlap with the LM books: no shared book; 6 pages quote the King James Bible, at most 0.01 points of inflation (done 2026-10-21 21:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
-- [ ] Fine-tune ft-expanded 2,000 steps on BnL + 50k private PDF lines (real_fraction 0.35) vs matched control (BnL only, 0.1); judge on BnL val and NOD with ocrz-paired
+- [x] Fine-tune ft-expanded on BnL + 50k private PDF lines vs matched control: PDF lines hurt BnL (+0.17, p = 0.0001), NOD flat; control (more steps) BnL -0.13 (done 2026-10-22 14:00 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] Layout: refined line height is the height-weighted median of runs up to 4 first estimates (hatching made a086 read 9 px): NOD 2.18% -> 1.71% (p = 0.0001), 0.19 pt behind Tesseract (done 2026-10-22 14:10 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] PDF lines next: degrade the crops with the synthetic damage pipeline; per-directory shares for --real; then a fine-tune vs control
 - [x] NOD error breakdown vs Tesseract by class: tools/error-breakdown; half the gap was reading order (moved 0.61 vs 0.12 pt) (done 2026-10-22 13:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Layout: XY-cut gutters need ink on both sides over more than one line (or 3+ line heights wide): NOD 2.52% -> 2.18% (p = 0.0001), synthetic clean-text P 0.59 -> 0.87, R 0.89 -> 0.97 (done 2026-10-22 13:55 EDT) (context: docs/plan_context/real-scan-accuracy.md)
-- [ ] NOD after the gutter fix: letters 0.45, moved 0.35, insertion 0.31 pt vs Tesseract 0.30/0.12/0.20; inspect remaining moved and insertion regions; h011 regression (errata sheet on black)
+- [ ] NOD now 1.71%: letters 0.40, insertion 0.26, moved 0.24 pt vs Tesseract 0.30/0.20/0.12; figures read as text (j043, d014, j021); h011 (errata sheet on black) 28 -> 196 edits
 - [ ] Layout: merges rose on damaged synthetic pages (28 -> 135) with the gutter fix; find which
 - [ ] Speed: ocrz is only ~13% faster than Tesseract-best per NOD page (1.85 s vs 2.09 s, one thread); profile read-page (layout vs recognizer vs LM load) and time Tesseract fast models (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Private track (BDFN, 2026-10-21; INTENT.md): evaluation-overlap filter (word 8-grams against NOD and the BnL test and validation lines), test first, gating every private source: `ocrz-overlap` (done 2026-10-21 22:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
@@ -42,7 +43,6 @@
 - [ ] Train on real lines (BDFN: train on anything licensed for it): BnL antiqua+fraktur except the validation and test residues, then GT4HistOCR; trainer needs a real-line source mixed with synthetic
 - [ ] Run 5: architecture 1 from scratch to step 16500 (unframed recipe, Fraktur fonts), compare with run4-final on validation
 - [ ] Language model (BDFN: whole-word and context layers): multilingual Romance+Germanic character LM plus word lexicon bonus in beam search; measure on BnL validation and private scans; ship as an optional data file (context: docs/plan_context/real-scan-accuracy.md)
-- [x] Word layer in the reader: core lattice/beam/LM file, ocrz_lm_load + read_*_with, `--lm`, WASM; BnL val 5.24% -> 3.70%, NOD 3.22% -> 2.68% strict (p < 1e-4) (done 2026-10-21 18:10 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Distribute the default LM file (7-gram min 10 4-bit, 10.8 MB; small 5-gram 2.5 MB) with releases and the WASM demo; it is built from Gutenberg and not in the repo
 - [ ] LM on junk lines: with an uncertain recognizer the LM writes plausible text (a random model reads "the" on a blank line); check pictures/ornaments that pass the page confidence filter
 - [ ] CLI decoding knobs (beam width, LM weight, lattice beam) only via the C ABI so far; add flags if a use appears

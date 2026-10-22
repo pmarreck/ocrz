@@ -952,3 +952,66 @@ directory under the inherited one (`tools/zig-cache-dir`, tested by
 tests/tools/zig_cache_dir_test). Measurements taken from the main checkout
 while worktrees were building may have used such binaries; the numbers above
 were all taken with fresh caches.
+
+## Line height on picture pages (2026-10-22)
+
+After the gutter fix, a086 (an engraving above and below text) was still read
+word by word: its line height estimate was 9 px against lines about 36 px
+tall, so every word space passed as a gutter. `estimateLineHeight` takes the
+median of text-row run heights in vertical strips, twice: before and after
+erasing components far larger than a line. The first estimate was right (23);
+erasing the engraving's connected frame left its hatching as hundreds of
+short runs, and the second median fell to 9 (j071, figures of chair caning:
+6 and 5). The second estimate is now the height-weighted median (the height
+below which half the run rows lie) of runs no taller than 4 first
+estimates: hatching makes most runs, text makes most rows. The first stays a
+plain median, because there a picture adds a few very tall runs that a
+weighted median would follow (the engraving tests). A page that is mostly
+hatching would still fool it.
+
+NOD, ft-expanded with the LM: 2.184% -> 1.715% (paired -0.469 points, CI
+-0.852 to -0.195, p = 0.0001; 61 pages differ; largest regression h011
+138 -> 196). Tesseract-best: 1.52%, so the gap is 0.19 points.
+
+| Class (CER points) | Tesseract | gutter fix | + line height |
+|---|---|---|---|
+| letters | 0.30 | 0.45 | 0.40 |
+| insertion | 0.20 | 0.31 | 0.26 |
+| punctuation | 0.35 | 0.24 | 0.25 |
+| moved | 0.12 | 0.35 | 0.24 |
+| case | 0.18 | 0.23 | 0.22 |
+| digits | 0.14 | 0.18 | 0.16 |
+| omission | 0.10 | 0.19 | 0.07 |
+| garbled | 0.03 | 0.19 | 0.07 |
+| spacing | 0.09 | 0.03 | 0.03 |
+| diacritics | 0.02 | 0.02 | 0.02 |
+| total | 1.52 | 2.18 | 1.71 |
+
+Synthetic held-out pages (IoU 0.5), after the gutter fix -> now: clean P
+0.85 -> 0.91, R 0.89 -> 0.90, splits 720 -> 499; clean text weights P 0.87
+-> 0.92, R 0.97 -> 0.98; damaged P 0.66 -> 0.76, R 0.77 -> 0.79, merges
+135 -> 145; damaged text weights P 0.70 -> 0.74, R 0.85 -> 0.86, merges 121
+-> 115.
+
+## Fine-tune on private born-digital PDF lines (2026-10-22): no gain
+
+Two matched 2,000-step continuations of ft-expanded (steps 18,500 to 20,500,
+same seed, binary and schedule): control with BnL antiqua lines at
+real_fraction 0.1; treatment with BnL plus the 50,472 private PDF lines
+pooled at real_fraction 0.35 (BnL's share about 0.09, PDF lines about
+0.26). Read with the LM and the gutter-fixed layout:
+
+| | BnL validation | NOD |
+|---|---|---|
+| ft-expanded | 2.176% | 2.184% |
+| control | 2.044% | 2.190% |
+| PDF lines | 2.217% | 2.224% |
+
+Control minus ft-expanded: BnL -0.132 (CI -0.200 to -0.071, p = 0.0001), NOD
++0.006 (p = 0.72). PDF minus control: BnL +0.173 (CI +0.099 to +0.248, p =
+0.0001), NOD +0.034 (p = 0.24). The PDF crops are clean 300 dpi renders, the
+trainer applies only polarity to real lines, and the treatment also cut the
+synthetic share from 0.9 to 0.65. Next: degrade the PDF crops with the
+synthetic damage pipeline (real layouts and fonts, synthetic damage) and give
+each --real directory its own share. The control model (2,000 more BnL steps)
+is a free BnL gain; it is public-track and kept with the private models.
