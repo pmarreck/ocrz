@@ -1028,3 +1028,24 @@ wide (a word fits) but narrower than 6 line heights (no text column is):
 NOD 1.715% -> 1.677% (paired -0.038, CI -0.079 to -0.003, p = 0.047; 31
 pages differ); synthetic clean P 0.91 -> 0.92 (splits 499 -> 407), damaged P
 0.76 -> 0.78. Gap to Tesseract: 0.16 points.
+
+## Line confidence threshold (2026-10-22): unchanged
+
+read-page drops lines whose mean best-class probability is below 0.6 (set
+from BnL). Swept on NOD after the table rule: 0.65 -1.614% (-0.063, p =
+0.0003), 0.7 1.587% (-0.090, p = 0.0002), 0.75 1.623% (p = 0.17), 0.8 1.786%
+(+0.109). On the synthetic held-out pages, which chose nothing so far and so
+serve as the tuning set, higher thresholds do not help: clean text weights
+2.40% at 0.6 to 0.7, 2.45% at 0.75; damaged text weights 25.95%, 26.07%,
+26.25%, 26.46%. Picking 0.7 from NOD would tune on the test set, so the
+default stays 0.6. A tuning set of real pages (not NOD) would settle it.
+
+## Lines read as a lone stroke (2026-10-22)
+
+Readings had 80 lines that were only "I", "l", "|" or "1" (page edges,
+column rules, gutter shadows kept as lines); the NOD answer keys have one
+such line in 322 pages, Tesseract 19. read-page now drops a line whose whole
+reading is one of I l | 1 ! (`isStrokeNoise`, tested as a classifier over
+sets). NOD 1.677% -> 1.650% (paired -0.026, CI -0.040 to -0.015, p =
+0.0002); synthetic pages +7 edits (clean) and +16 (damaged) of 663,365
+characters. With the private-track LM, NOD was 1.624% before this filter.

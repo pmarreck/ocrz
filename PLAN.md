@@ -16,13 +16,15 @@
 - [ ] Synthetic text: Gutenberg ASCII "--" becomes an em dash (and similar typesetting conventions) when rendered as print, for lines and pages
 - [ ] Synthetic pages next: illegible marking for destructive damage (tears, staples), reader marks, print processes, structure (drop caps, TOC leaders, mixed scripts)
 - [ ] LM weight per line (BDFN design: dialable layers): BnL prefers weight ~0.08, NOD 0.22 (both significant); scale the weight by how well the LM knows the line (per-character log probability of the best path, or detected language), judged on both sets (context: docs/plan_context/real-scan-accuracy.md)
-- [x] Rule out NOD overlap with the LM books: no shared book; 6 pages quote the King James Bible, at most 0.01 points of inflation (done 2026-10-21 21:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Fine-tune ft-expanded on BnL + 50k private PDF lines vs matched control: PDF lines hurt BnL (+0.17, p = 0.0001), NOD flat; control (more steps) BnL -0.13 (done 2026-10-22 14:00 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Layout: refined line height is the height-weighted median of runs up to 4 first estimates (hatching made a086 read 9 px): NOD 2.18% -> 1.71% (p = 0.0001), 0.19 pt behind Tesseract (done 2026-10-22 14:10 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] read-page drops lines read as a lone vertical stroke (I l | 1 !): NOD 1.677% -> 1.650% (p = 0.0002) (done 2026-10-22 14:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Line confidence threshold: NOD prefers 0.7 (-0.09) but synthetic pages do not; needs a real-page tuning set apart from NOD (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] PDF lines next: degrade the crops with the synthetic damage pipeline; per-directory shares for --real; then a fine-tune vs control
 - [x] NOD error breakdown vs Tesseract by class: tools/error-breakdown; half the gap was reading order (moved 0.61 vs 0.12 pt) (done 2026-10-22 13:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Layout: XY-cut gutters need ink on both sides over more than one line (or 3+ line heights wide): NOD 2.52% -> 2.18% (p = 0.0001), synthetic clean-text P 0.59 -> 0.87, R 0.89 -> 0.97 (done 2026-10-22 13:55 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Layout: a supported gap with a side 1-6 line heights wide is a table, read row by row: NOD 1.715% -> 1.677% (p = 0.047) (done 2026-10-22 14:20 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Layout: three-column tables (h036 "1. Anna; | married | Dunham.") still read column-wise; a ragged-line-end rule (median line end 2+ line heights short of the gap) fixed them but merged synthetic text columns (clean merges 0 -> 2,465), reverted
 - [ ] NOD now 1.68%: letters 0.39, moved 0.31, insertion 0.25 pt vs Tesseract 0.30/0.12/0.20; figures read as text (j043, d014, j021); h011 (errata sheet on black) 28 -> 196 edits
 - [ ] Layout: merges rose on damaged synthetic pages (28 -> 135) with the gutter fix; find which
 - [ ] Speed: ocrz is only ~13% faster than Tesseract-best per NOD page (1.85 s vs 2.09 s, one thread); profile read-page (layout vs recognizer vs LM load) and time Tesseract fast models (context: docs/plan_context/real-scan-accuracy.md)

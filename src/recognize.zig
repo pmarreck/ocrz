@@ -225,7 +225,8 @@ const PageLines = struct {
 };
 
 /// Finds and reads the lines of one (leveled) page image, in reading order,
-/// keeping those read at least as confidently as `options.min_confidence`.
+/// keeping those read at least as confidently as `options.min_confidence`
+/// and not read as a lone vertical stroke (isStrokeNoise).
 fn readLines(allocator: Allocator, architecture: []const model.Layer, params: []const f32, level: Gray, options: PageOptions, into: *PageLines) ReadError!void {
 	const boxes = try layout.findLines(allocator, level);
 	defer allocator.free(boxes);
@@ -240,6 +241,10 @@ fn readLines(allocator: Allocator, architecture: []const model.Layer, params: []
 		const confidence = lineConfidence(lg);
 		if (confidence < options.min_confidence) continue;
 		const text = try decodeLogits(allocator, lg, options.word_layer);
+		if (isStrokeNoise(text)) {
+			allocator.free(text);
+			continue;
+		}
 		errdefer allocator.free(text);
 		try into.boxes.append(allocator, box);
 		try into.confidence.append(allocator, confidence);
@@ -319,6 +324,22 @@ pub fn lineConfidence(lg: Logits) f64 {
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;
+
+/// Whether a line's whole reading is one vertical stroke (I, l, |, 1, !,
+/// with surrounding spaces): page edges, column rules and gutter shadows that
+/// layout kept as a line. NOD answer keys: 1 such line in 322 pages; readings
+/// before this filter: 80.
+pub fn isStrokeNoise(text: []const u8) bool {
+	const t = std.mem.trim(u8, text, " \t\r\n");
+	return t.len == 1 and std.mem.indexOfScalar(u8, "Il|1!", t[0]) != null;
+}
+
+test "stroke noise as a classifier over sets of line readings" {
+	const noise = [_][]const u8{ "I", "l", "|", "1", "!", " I ", "\tl", "I\n" };
+	const kept = [_][]const u8{ "", "I am", "II", "Il", "a", "1.", "CHAPTER I", "10", "i", "L", "—", "I.", "|I" };
+	for (noise) |t| try testing.expect(isStrokeNoise(t));
+	for (kept) |t| try testing.expect(!isStrokeNoise(t));
+}
 
 test "ink stretches the darkest pixel to 1 and the lightest to 0" {
 	var pixels = [_]u8{ 200, 100, 150, 200 };
