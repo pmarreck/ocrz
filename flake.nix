@@ -142,6 +142,14 @@
           # harfbuzz.dev carries hb-subset, which pins variable-font instances (tools/instance-fonts).
           # ghostscript renders PDF pages without their text (tools/pdf-lines: OCR layer or drawn text).
           packages = [ zigPkg pkgs.tesseract pkgs.poppler-utils pkgs.jq pkgs.gawk pkgs.luajit pkgs.unzip pkgs.zip pkgs.hyperfine pkgs.nodejs pkgs.llvmPackages_21.llvm pkgs.harfbuzz.dev pkgs.ghostscript ];
+          # One Zig local cache per checkout (tools/zig-cache-dir): an inherited
+          # ZIG_LOCAL_CACHE_DIR shared by worktrees serves one checkout's build
+          # to another.
+          shellHook = ''
+            if top=$(git rev-parse --show-toplevel 2> /dev/null) && [ -x "$top/tools/zig-cache-dir" ]; then
+              export ZIG_LOCAL_CACHE_DIR="$("$top/tools/zig-cache-dir" "''${ZIG_LOCAL_CACHE_DIR:-}" "$top")"
+            fi
+          '';
         };
       });
 }

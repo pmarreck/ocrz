@@ -286,7 +286,10 @@ const Analyzer = struct {
 	const Gap = struct { start: u32, end: u32 };
 
 	/// Widest interior run of empty columns (vertical) or rows (horizontal).
-	fn widestGap(self: *const Analyzer, r: Region, vertical: bool) ?Gap {
+	/// Vertical runs narrower than `min_vertical` are ignored, and so are runs
+	/// narrower than `wide_gutter_lines` without text on both sides over more
+	/// than one line (`gutterSupported`).
+	fn widestGap(self: *const Analyzer, r: Region, vertical: bool, min_vertical: u32) ?Gap {
 		var best: ?Gap = null;
 		var run_start: ?u32 = null;
 		const lo = if (vertical) r.x0 else r.y0;
@@ -297,11 +300,40 @@ const Analyzer = struct {
 			if (empty) {
 				if (run_start == null) run_start = i;
 			} else if (run_start) |s| {
-				if (s > lo and (best == null or i - s > best.?.end - best.?.start)) best = .{ .start = s, .end = i };
+				const wider = best == null or i - s > best.?.end - best.?.start;
+				const qualifies = !vertical or (i - s >= min_vertical and
+					(i - s >= wide_gutter_lines * self.line_height or self.gutterSupported(r, s, i)));
+				if (s > lo and wider and qualifies) best = .{ .start = s, .end = i };
 				run_start = null;
 			}
 		}
 		return best;
+	}
+
+	/// A gap this many line heights wide is never a word space, so it is a
+	/// gutter (or empty space inside a picture) without further evidence.
+	const wide_gutter_lines = 3;
+
+	/// A column gutter has text beside it on both sides over several lines. A
+	/// word space wider than a line height (justified text) can also run
+	/// through a short block when the lines below it end before it, as a
+	/// paragraph's last line does, but text flanks it on one line only. A
+	/// region one line tall may still be cut anywhere: left stays before right,
+	/// so reading order is kept (and pictures fall apart into dense pieces).
+	fn gutterSupported(self: *const Analyzer, r: Region, start: u32, end: u32) bool {
+		if ((r.y1 - r.y0) * 2 <= self.line_height * 3) return true;
+		var rows: u32 = 0;
+		for (r.y0..r.y1) |y| {
+			const left = for (r.x0..start) |x| {
+				if (self.isInk(x, y)) break true;
+			} else false;
+			if (!left) continue;
+			const right = for (end..r.x1) |x| {
+				if (self.isInk(x, y)) break true;
+			} else false;
+			rows += @intFromBool(right);
+		}
+		return rows * 2 > self.line_height * 3;
 	}
 
 	/// Recursive XY-cut: split at the widest whitespace gap (columns before
@@ -312,8 +344,8 @@ const Analyzer = struct {
 		// A gutter of one line height is still about three word spaces.
 		const column_gap = self.line_height;
 		const block_gap = self.line_height * 3 / 2;
-		const v = self.widestGap(r, true);
-		const h = self.widestGap(r, false);
+		const v = self.widestGap(r, true, column_gap);
+		const h = self.widestGap(r, false, 0);
 		const v_score: f32 = if (v) |g| @as(f32, @floatFromInt(g.end - g.start)) / @as(f32, @floatFromInt(column_gap)) else 0;
 		const h_score: f32 = if (h) |g| @as(f32, @floatFromInt(g.end - g.start)) / @as(f32, @floatFromInt(block_gap)) else 0;
 		if (v_score >= 1 and v_score >= h_score) {
@@ -351,7 +383,10 @@ const Analyzer = struct {
 			const sides = [_]Region{ .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = start }, .{ .x0 = r.x0, .y0 = y, .x1 = r.x1, .y1 = r.y1 } };
 			for (sides) |side| {
 				const t = self.trim(side) orelse continue;
-				if (self.widestGap(t, true)) |g| if (g.end - g.start >= column_gap) return .{ .start = start, .end = y };
+				// One line has no columns to free (and its word spaces pass
+				// the gutter test, which is waived for single lines).
+				if ((t.y1 - t.y0) * 2 <= self.line_height * 3) continue;
+				if (self.widestGap(t, true, column_gap)) |_| return .{ .start = start, .end = y };
 			}
 		}
 		return null;
@@ -560,6 +595,23 @@ test "two columns are read column by column" {
 	try testing.expectEqual(@as(usize, 5), lines.len);
 	for (left, lines[0..2]) |t, l| try expectNear(t, l, 6);
 	for (right, lines[2..5]) |t, l| try expectNear(t, l, 6);
+}
+
+test "a wide word space above a paragraph's short last line is not a gutter" {
+	// Justified text: the full line has a word space wider than a line height,
+	// and the short last line ends before it, so the space runs through the
+	// whole two-line block. Read as a gutter, it would put "bore the" after
+	// "Major." (NOD page h040).
+	const page = try blankPage(testing.allocator, 700, 200);
+	defer page.deinit(testing.allocator);
+	drawLine(page, .{ .x = 20, .y = 20, .width = 280, .height = 20 });
+	drawLine(page, .{ .x = 330, .y = 20, .width = 290, .height = 20 });
+	drawLine(page, .{ .x = 20, .y = 52, .width = 100, .height = 20 });
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 2), lines.len);
+	try expectNear(.{ .x = 20, .y = 20, .width = 598, .height = 20 }, lines[0], 6);
+	try expectNear(.{ .x = 20, .y = 52, .width = 100, .height = 20 }, lines[1], 6);
 }
 
 test "a blank page has no lines; isolated specks are ignored" {

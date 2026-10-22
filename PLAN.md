@@ -1,20 +1,16 @@
 # PLAN
 
 
-- [x] Word layer gap analyzed: no search errors, all scoring errors; wider beams and re-weighting recover <0.05 pt held-out (done 2026-10-21 14:25 EDT) (context: docs/plan_context/real-scan-accuracy.md)
-- [x] Fonts: inventory of both machines (6,604 faces, none forbid training), selection 7,029 faces / 2,145 families with weight instances, --font-list + MODEL.fonts.tsv; matched fine-tune: NOD -0.24 pt (p < 1e-4), BnL val within noise (done 2026-10-21 17:00 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Run 7 (from scratch, expanded fonts + 117 books): BnL val 2.00% vs run6b 2.15% (-0.15, p = 0.004); NOD 3.08% vs 3.22% (p = 0.13), worse than ft-expanded 2.95% (done 2026-10-21 18:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Fonts next: separate fonts from books (run 7 with the 45 books, or run 6b recipe + 117 books); second seed for run-to-run variance; fine-tune run7 2,000 steps to compare with ft-expanded; tune category weights; small-caps detection beyond names
 - [ ] Synthetic pages (BDFN): page composer with exact layout truth, then page-level damage, print processes and structure (context: docs/plan_context/synthetic-pages.md)
 - [ ] Handwriting generators (BDFN): ScribbleSync and other AI generators as labeled handwriting for reader marks now and handwriting recognition later; survey how each is driven, output, variety, terms (context: docs/plan_context/synthetic-pages.md)
-- [x] Synthetic line review: BDFN looked through the 120-line sample and found it realistic (no per-line verdicts saved) (done 2026-10-21 16:00 EDT)
-- [x] Reader marks batch 1: BDFN judged all 24 realistic, texts and colors as asked (done 2026-10-21 16:05 EDT)
 - [ ] Reader marks, procedural (BDFN): stroke and ink models per instrument in src/synth/marks.zig; BDFN judges side by side against the vetted reference images and the code is refined from his notes; generated images stay out of training
 - [ ] Seeded generation via the sibling random project (BDFN): its Zig core gives bit-identical streams across OSes and CPUs, so training data regenerates identically on every machine; swap it in behind the injected std.Random where float math is also checked for cross-machine equality
 - [ ] Smartphone photos of sheets among real objects (desk items, pens, wood, tile), perspective and lighting (BDFN) (context: docs/plan_context/synthetic-pages.md)
 - [x] Synthetic pages step 1 + damage part 1: src/synth/page.zig, page_damage.zig, ocrz-synth-pages, ocrz-page-eval, truth format docs/synthetic-page-truth.md (done 2026-10-21 17:30 EDT)
 - [ ] Layout baseline on 200 held-out synthetic pages (text weights): clean P 0.59 R 0.89 at IoU 0.5 (proportional P 0.88 R 0.97, monospace P 0.15 R 0.51); default damage P 0.50 R 0.78; read-page CER 4.6% clean, 28.0% damaged
-- [ ] Layout: monospaced single-column pages split at every word gap by XY-cut (typewritten legal pages are monospaced); fix the vertical-cut threshold relative to line height
+- [x] Layout: monospaced single-column pages split at every word gap by XY-cut: fixed by the gutter-support rule (monospace P 0.15 -> 0.62, R 0.51 -> 0.91) (done 2026-10-22 13:55 EDT)
 - [ ] Layout: thin weights (Thin, Hairline, Fira Two/Four) give zero lines on some pages; decide whether they belong in page training data
 - [ ] Deskew: level multi-column pages with unaligned baselines estimate up to 0.8 degrees of skew; mean error 0.33 degrees on damaged pages
 - [ ] Damaged-page CER is dominated by line order and omissions, not misreads (one page inspected); measure order separately from character errors
@@ -23,19 +19,24 @@
 - [ ] Synthetic pages next: illegible marking for destructive damage (tears, staples), reader marks, print processes, structure (drop caps, TOC leaders, mixed scripts)
 - [ ] LM weight per line (BDFN design: dialable layers): BnL prefers weight ~0.08, NOD 0.22 (both significant); scale the weight by how well the LM knows the line (per-character log probability of the best path, or detected language), judged on both sets (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Rule out NOD overlap with the LM books: no shared book; 6 pages quote the King James Bible, at most 0.01 points of inflation (done 2026-10-21 21:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Fine-tune ft-expanded 2,000 steps on BnL + 50k private PDF lines (real_fraction 0.35) vs matched control (BnL only, 0.1); judge on BnL val and NOD with ocrz-paired
+- [x] NOD error breakdown vs Tesseract by class: tools/error-breakdown; half the gap was reading order (moved 0.61 vs 0.12 pt) (done 2026-10-22 13:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] Layout: XY-cut gutters need ink on both sides over more than one line (or 3+ line heights wide): NOD 2.52% -> 2.18% (p = 0.0001), synthetic clean-text P 0.59 -> 0.87, R 0.89 -> 0.97 (done 2026-10-22 13:55 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] NOD after the gutter fix: letters 0.45, moved 0.35, insertion 0.31 pt vs Tesseract 0.30/0.12/0.20; inspect remaining moved and insertion regions; h011 regression (errata sheet on black)
+- [ ] Layout: merges rose on damaged synthetic pages (28 -> 135) with the gutter fix; find which
 - [ ] Speed: ocrz is only ~13% faster than Tesseract-best per NOD page (1.85 s vs 2.09 s, one thread); profile read-page (layout vs recognizer vs LM load) and time Tesseract fast models (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Private track (BDFN, 2026-10-21; INTENT.md): evaluation-overlap filter (word 8-grams against NOD and the BnL test and validation lines), test first, gating every private source: `ocrz-overlap` (done 2026-10-21 22:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Private track: EPUB books to deduplicated plain text in corpus/private: 709 books, 546M characters, 23 overlapping lines removed (done 2026-10-21 22:40 EDT)
 - [ ] Private track: gate covers only BnL lines of 8+ words (1,015 of 2,030 are shorter); consider a shorter n for short references
 - [x] Private track: classify PDFs as born-digital or scanned; render born-digital pages with line boxes and text-layer truth: tools/pdf-lines, first pass 50,472 selected lines from 98 documents (done 2026-10-21 23:26 EDT) (context: docs/plan_context/pdf-lines.md)
+- [ ] Private track: privacy issues (personal documents among PDFs, etc.) resolved in one final sweep (BDFN, 2026-10-22)
 - [ ] Private track PDFs: exclude personal documents (the PDF shares mix them with books) before a full pass
-- [ ] Private track PDFs: trainer memory for a full pass (~365k lines, ~24 GB at 300 dpi in loadRealLines): store lines nearer model height or stream them
+- [ ] Private track PDFs: trainer memory for a full pass (~365k lines, ~24 GB at 300 dpi in loadRealLines): keep each line zstd-compressed in memory via the sibling zstdz Zig package (BDFN); measured 11.5x at -9 (2.1 GB), ~45 us per line to decompress, bit-identical; build if the 50k-line fine-tune gains
 - [ ] Private track PDFs: small-capitals fonts give lower-case truth for capital-shaped glyphs; decide a label policy (keep, case-fold, or drop by font name)
 - [ ] Private track: text-bearing photo prefilter on the Mac (after books and PDFs)
 - [ ] Record each model's track (public or private) in its provenance; a check refuses to export a private-track model for shipping
 - [ ] Word layer next: end-of-line junk (28 lines), recognizer+LM both wrong (143 lines, 438 edits) need new evidence (word-shape layer), not weights
 - [ ] Decode scaling: lattice decode is 1.5 ms/line on one thread but about 14 ms/line per thread at 32 threads (load average ~11); find the contention (allocator? arena per call?) before parallel decoding in read-page
-- [x] Handoff format by experiment: tie on validation (3.73% both); lattice chosen as the more general container (test gap unconfirmed) (done 2026-10-21 14:05 EDT, aa9a640)
 - [ ] Layered pipeline (BDFN): layout -> glyph lattice -> word layer -> ordering -> line joiner -> dehyphenator -> output with provenance; each layer separately tested, pluggable, weighted; LM decoder goes into read-page as the word layer (context: docs/plan_context/layered-pipeline.md)
 - [ ] Confusable pairs: measured, a small share (4-5% of error regions; biggest is old-style 1 read as I, 220 on NOD); low priority: targeted synthetic lines plus a tracking (tight letter spacing) augmentation (context: docs/plan_context/layered-pipeline.md)
 - [ ] Train on real lines (BDFN: train on anything licensed for it): BnL antiqua+fraktur except the validation and test residues, then GT4HistOCR; trainer needs a real-line source mixed with synthetic
@@ -55,7 +56,6 @@
 - [ ] BnL reference audit (review page, verdicts in its db): 21 truncation candidates; then a ~100-line random sample to estimate the key's own error rate; then lines where ocrz and Tesseract agree against the key
 - [ ] Exclude BDFN-confirmed bad references from scoring for every engine; rescore Tesseract and ocrz on the cleaned sets
 - [ ] Human baseline for muddled text: ~100 badly degraded real lines (BnL plus worst private crops), a review page, BDFN transcribes blind; measure human CER vs ocrz
-- [x] Paired significance test: ocrz-paired (bootstrap CI + sign-flip p) over ocrz-lm-eval --lines-out; on validation only multilingual vs English LM is significant (+0.18 points, p < 1e-4); top-k, full logits, word scores and the LM file are within noise (done 2026-10-21 16:05 EDT)
 - [ ] Report ocrz-paired with every future decoder comparison; consider a page-level bootstrap once eval line ids carry page ids
 - [ ] Fair speed comparison on the Mac: ocrz native build vs Apple Vision, same lines, one process
 - [ ] Learned line detector: page composer for synthetic pages, small U-Net line-core map, compared with findLines on held-out synthetic pages and the 145-page valid-word check (context: docs/plan_context/learned-line-detection.md)

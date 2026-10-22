@@ -882,3 +882,73 @@ paired against the public LM file:
 More modern English text helps both sets, French and German newspapers
 included, but by a few hundredths of a point: the language model is not
 where most of the remaining NOD gap to Tesseract (1.52%) lives.
+
+## Where the NOD gap goes, and a gutter fix (2026-10-22)
+
+`tools/error-breakdown` (core in `tools/error_classes.zig`, CLI
+`ocrz-error-classes`) cuts each page's optimal character alignment into edit
+regions and classes them: spacing, case, punctuation, diacritics (each when
+the two sides are equal after removing that difference), then long densely
+edited blocks (12+ scalars, edits on half or more): moved when half of their
+8-scalar shingles occur in the other text, else omission, insertion or
+garbled; the rest are digits or letters. Edit runs fewer than 3 matching
+scalars apart are one region, because the optimal alignment of two unrelated
+stretches (a paragraph read out of order) substitutes most characters and
+matches spaces by chance; unmerged, a moved paragraph splinters into small
+"letter" errors. Class edits add up exactly to the `ocrz score` count; the
+wrapper checks this on every page and fails otherwise (it held on all 322).
+
+NOD, ft-expanded with the public LM, against Tesseract-best (CER points):
+
+| Class | Tesseract | ocrz before | ocrz after the fix |
+|---|---|---|---|
+| moved | 0.12 | 0.61 | 0.35 |
+| letters | 0.30 | 0.56 | 0.45 |
+| insertion | 0.20 | 0.29 | 0.31 |
+| punctuation | 0.35 | 0.24 | 0.24 |
+| garbled | 0.03 | 0.23 | 0.19 |
+| digits | 0.14 | 0.21 | 0.18 |
+| case | 0.18 | 0.20 | 0.23 |
+| omission | 0.10 | 0.12 | 0.19 |
+| spacing | 0.09 | 0.03 | 0.03 |
+| diacritics | 0.02 | 0.02 | 0.02 |
+| total | 1.52 | 2.52 | 2.18 |
+
+Half of the one-point gap was reading order. The largest moved regions were
+justified lines read word by word in the wrong order: XY-cut took any empty
+column at least a line height wide as a gutter, and a paragraph's short last
+line leaves the area right of it empty, so a wide word space in the line
+above ran through the whole two-line block. A vertical cut in a region taller
+than 1.5 lines now needs ink on both sides of the gap over more than 1.5 line
+heights of rows (`gutterSupported`), unless the gap is at least 3 line
+heights wide (never a word space; also empty space inside pictures, which the
+picture tests rely on). Single-line regions may still be cut anywhere, since
+left stays before right. `headingSplit` ignores one-line sides.
+
+Result: NOD 2.524% -> 2.184% (ocrz-paired, pages: -0.340, CI -0.494 to
+-0.196, p = 0.0001; 131 pages better, 47 worse; worst regression h011, an
+errata sheet photographed on black, 28 -> 138 edits). The gap to Tesseract is
+now 0.66 points. Synthetic held-out pages (200 each, IoU 0.5):
+
+| Set | Precision | Recall | Splits | Merges |
+|---|---|---|---|---|
+| clean | 0.62 -> 0.85 | 0.82 -> 0.89 | 1,747 -> 720 | 0 -> 0 |
+| clean, text weights | 0.59 -> 0.87 | 0.89 -> 0.97 | 2,018 -> 666 | 0 -> 1 |
+| (monospace) | 0.15 -> 0.62 | 0.51 -> 0.91 | 1,643 -> 460 | |
+| damaged | 0.47 -> 0.66 | 0.72 -> 0.77 | 2,322 -> 1,174 | 28 -> 135 |
+| damaged, text weights | 0.50 -> 0.70 | 0.78 -> 0.85 | 2,602 -> 1,342 | 29 -> 121 |
+
+Cost: no measurable change in read-page time (322 NOD pages, 24 jobs: 39 s
+before and after); one more pass over a region's rows per candidate gap at
+least a line height wide.
+
+Build hazard found on the way: the dev environment exported one
+ZIG_LOCAL_CACHE_DIR per project, inherited by every git worktree's commands.
+Zig keys a cache entry by the root source's path relative to the build root
+and records dependencies by absolute path, so the main checkout was served a
+binary built from a worktree's unchanged sources (`compile lib ocrz ...
+cached` after an edit). The dev shell now gives each checkout its own
+directory under the inherited one (`tools/zig-cache-dir`, tested by
+tests/tools/zig_cache_dir_test). Measurements taken from the main checkout
+while worktrees were building may have used such binaries; the numbers above
+were all taken with fresh caches.

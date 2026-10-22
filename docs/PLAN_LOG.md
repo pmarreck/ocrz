@@ -47,3 +47,12 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [PLAN] Architecture 3 (third temporal layer) vs 1 from scratch: better on synthetic, not on real lines; architecture 1 stays (done 2026-10-21 07:50 EDT)
 - [x] [PLAN] Apple Vision baseline: test 4.19% (correction on), validation 3.36% (after an ordering fix); ocrz + LM 4.68% test (done 2026-10-21 11:33 EDT)
 - [x] [PLAN] Quotes: ocrz score --fold-quotes and both scores from score-pages; reader output keeps printed quotes (optional folding output layer deferred) (done 2026-10-21 13:58 EDT, 51fe766)
+
+## Retired 2026-10-22
+
+- [x] [PLAN] Word layer gap analyzed: no search errors, all scoring errors; wider beams and re-weighting recover <0.05 pt held-out (done 2026-10-21 14:25 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] [PLAN] Fonts: inventory of both machines (6,604 faces, none forbid training), selection 7,029 faces / 2,145 families with weight instances, --font-list + MODEL.fonts.tsv; matched fine-tune: NOD -0.24 pt (p < 1e-4), BnL val within noise (done 2026-10-21 17:00 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] [PLAN] Synthetic line review: BDFN looked through the 120-line sample and found it realistic (no per-line verdicts saved) (done 2026-10-21 16:00 EDT)
+- [x] [PLAN] Reader marks batch 1: BDFN judged all 24 realistic, texts and colors as asked (done 2026-10-21 16:05 EDT)
+- [x] [PLAN] Handoff format by experiment: tie on validation (3.73% both); lattice chosen as the more general container (test gap unconfirmed) (done 2026-10-21 14:05 EDT, aa9a640)
+- [x] [PLAN] Paired significance test: ocrz-paired (bootstrap CI + sign-flip p) over ocrz-lm-eval --lines-out; on validation only multilingual vs English LM is significant (+0.18 points, p < 1e-4); top-k, full logits, word scores and the LM file are within noise (done 2026-10-21 16:05 EDT)

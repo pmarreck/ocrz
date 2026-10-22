@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Prints the Zig local cache directory for one checkout: BASE/checkout-<first
+# 12 hex digits of sha256(TOPLEVEL)>. Zig keys a cache entry by the root
+# source's path relative to the build root, so checkouts (the main one and
+# each git worktree) sharing one cache directory are served each other's
+# builds; an inherited ZIG_LOCAL_CACHE_DIR would do exactly that. A BASE that
+# is already a checkout directory is re-keyed, not nested. With an empty BASE
+# the result is Zig's default, TOPLEVEL/.zig-cache.
+# Usage: zig-cache-dir BASE TOPLEVEL   (flake.nix's shellHook runs it)
+set -u
+if [[ $# -ne 2 ]]; then echo "usage: zig-cache-dir BASE TOPLEVEL" >&2; exit 2; fi
+base=$1 top=$2
+if [[ -z "$base" ]]; then printf '%s\n' "$top/.zig-cache"; exit 0; fi
+[[ "$(basename "$base")" =~ ^checkout-[0-9a-f]{12}$ ]] && base=$(dirname "$base")
+digest=$(printf '%s' "$top" | sha256sum)
+printf '%s\n' "$base/checkout-${digest:0:12}"

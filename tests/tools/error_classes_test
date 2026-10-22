@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# ocrz-error-classes and tools/error-breakdown: edits by class, adding up to
+# the `ocrz score` edit count.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BIN="${OCRZ_BIN_DIR:-$ROOT/zig-out/bin}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/error-classes-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+mkdir -p "$work/gt dir" "$work/hyp dir"
+printf 'The barn stood there.\nIn 1860 it burned.\n' > "$work/gt dir/p1.txt"
+printf 'The bam stood there.\nIn 186o it burned\n' > "$work/hyp dir/p1.txt"
+printf 'Start. A whole line that was never read. End.\n' > "$work/gt dir/p2.txt"
+printf 'Start. End.\n' > "$work/hyp dir/p2.txt"
+printf 'No reading at all.\n' > "$work/gt dir/p3.txt"
+
+out="$("$BIN/ocrz-error-classes" "$work/gt dir/p1.txt" "$work/hyp dir/p1.txt")"
+expect "exit status" "$?" "0"
+expect "header" "$(head -1 <<< "$out")" "$(printf 'class\tregions\tedits')"
+expect "one letters region (rn read as m)" "$(awk -F'\t' '$1 == "letters" { print $2, $3 }' <<< "$out")" "1 2"
+expect "digits and punctuation" "$(awk -F'\t' '$1 == "digits" || $1 == "punctuation" { printf "%s=%s ", $1, $3 }' <<< "$out")" "punctuation=1 digits=1 "
+expect "total" "$(tail -1 <<< "$out")" "$(printf 'total\t3\t4')"
+expect "regions listing" "$("$BIN/ocrz-error-classes" --regions "$work/gt dir/p2.txt" "$work/hyp dir/p2.txt" | cut -f1,2)" "$(printf 'omission\t34')"
+expect "JSON from stdin" "$("$BIN/ocrz-error-classes" --json - "$work/hyp dir/p2.txt" < "$work/gt dir/p2.txt" | jq -r '"\(.edits) \(.classes.omission.edits)"')" "34 34"
+"$BIN/ocrz-error-classes" "$work/gt dir/p1.txt" > /dev/null 2> "$work/err"
+expect "one path is a usage error" "$?" "2"
+expect "with usage on stderr" "$(grep -c '^usage: ocrz-error-classes' "$work/err")" "1"
+
+table="$(OCRZ_BIN_DIR="$BIN" "$ROOT/tools/error-breakdown" --regions "$work/regions.tsv" "$work/gt dir" "$work/hyp dir" 2> "$work/err")"
+expect "breakdown exit status (class edits match the score on every page)" "$?" "0"
+expect "breakdown is silent on stderr" "$(cat "$work/err")" ""
+expect "missing reading counts as an omission" "$(awk -F'\t' '$1 == "omission" { print $2, $3 }' <<< "$table")" "2 52"
+expect "breakdown total" "$(tail -1 <<< "$table" | cut -f1,3)" "$(printf 'total\t56')"
+expect "regions file names the page" "$(cut -f1,2 "$work/regions.tsv" | sort | tr '\n' ' ')" "p1	digits p1	letters p1	punctuation p2	omission p3	omission "
+exit $((failures > 0))

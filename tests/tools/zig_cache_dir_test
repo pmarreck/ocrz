@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# tools/zig-cache-dir: each checkout (main or worktree) gets its own Zig local
+# cache under an inherited base, because Zig keys cache entries by relative
+# source paths and a shared cache serves one checkout's build to another.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+T="$ROOT/tools/zig-cache-dir"
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+
+a="$("$T" /cache/zig-local /home/u/Code/ocrz)"
+b="$("$T" /cache/zig-local /home/u/Code/ocrz/.claude/worktrees/agent-1)"
+c="$("$T" "/cache/with space/zig-local" "/home/u/Code/my ocrz")"
+expect "under the base" "${a%/*}" "/cache/zig-local"
+expect "named for the checkout" "$(basename "$a" | grep -cE '^checkout-[0-9a-f]{12}$')" "1"
+expect "two checkouts differ" "$([[ "$a" != "$b" ]] && echo differ)" "differ"
+expect "same checkout is stable" "$("$T" /cache/zig-local /home/u/Code/ocrz)" "$a"
+expect "idempotent when the base is already a checkout dir" "$("$T" "$a" /home/u/Code/ocrz)" "$a"
+expect "re-keys an inherited checkout dir for another checkout" "$("$T" "$a" /home/u/Code/ocrz/.claude/worktrees/agent-1)" "$b"
+expect "paths with spaces" "${c%/*}" "/cache/with space/zig-local"
+expect "no base: Zig's default directory in the checkout" "$("$T" "" /home/u/Code/ocrz)" "/home/u/Code/ocrz/.zig-cache"
+"$T" > /dev/null 2> /dev/null
+expect "missing arguments are a usage error" "$?" "2"
+# The dev shell applies it (real adapter): an inherited base gains this
+# checkout's directory.
+got="$(cd "$ROOT" && ZIG_LOCAL_CACHE_DIR=/inherited/zig-local nix develop -c printenv ZIG_LOCAL_CACHE_DIR 2> /dev/null)"
+expect "nix develop re-keys an inherited cache dir" "$got" "$("$T" /inherited/zig-local "$(git -C "$ROOT" rev-parse --show-toplevel)")"
+exit $((failures > 0))
