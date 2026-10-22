@@ -1049,3 +1049,15 @@ reading is one of I l | 1 ! (`isStrokeNoise`, tested as a classifier over
 sets). NOD 1.677% -> 1.650% (paired -0.026, CI -0.040 to -0.015, p =
 0.0002); synthetic pages +7 edits (clean) and +16 (damaged) of 663,365
 characters. With the private-track LM, NOD was 1.624% before this filter.
+
+### Third arm: is it the PDF lines or fewer synthetic lines?
+
+The treatment above raised real_fraction to 0.35, cutting synthetic lines
+from 90% to 65%. A third arm (ftx-bnl35) trained on BnL lines only at
+real_fraction 0.35, otherwise identical. BnL validation: 1.981%, better than
+the control (2.044%; -0.062, CI -0.121 to -0.005, p = 0.047), so fewer
+synthetic lines did not hurt. The PDF arm is +0.235 worse than it (CI +0.158
+to +0.315, p = 0.0001): the clean born-digital crops themselves cost BnL
+accuracy. NOD, read with the current layout: ft-expanded 1.650%, ftx-bnl35
+1.665%, control 1.672%, PDF 1.690%, all within noise of each other (p > 0.8).
+More BnL weight (ftx-bnl35) is the best BnL model so far and is public-track.

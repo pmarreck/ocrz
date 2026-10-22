@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# ocrz-layout: prints the line boxes read-page finds, optionally an overlay.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BIN="${OCRZ_BIN_DIR:-$ROOT/zig-out/bin}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/layout-dump-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+# A 300x120 page with two fake text lines: 2-px strokes every 6 px.
+LC_ALL=C awk 'BEGIN { printf "P5\n300 120\n255\n"; for (y = 0; y < 120; y++) for (x = 0; x < 300; x++) {
+	ink = ((y >= 20 && y < 40 && x >= 20 && x < 260) || (y >= 70 && y < 90 && x >= 20 && x < 200)) && (x - 20) % 6 < 2
+	printf "%c", ink ? 30 : 235 } }' > "$work/page one.pgm"
+out="$("$BIN/ocrz-layout" --overlay "$work/over lay.ppm" "$work/page one.pgm" 2> "$work/err")"
+expect "exit status" "$?" "0"
+expect "silent on stderr" "$(cat "$work/err")" ""
+expect "header" "$(head -1 <<< "$out")" "$(printf 'index\tx\ty\twidth\theight')"
+expect "two lines in reading order" "$(tail -n +2 <<< "$out" | awk -F'\t' '{ printf "%s:%s,%s ", $1, ($2 >= 14 && $2 <= 26), ($3 >= 14 && $3 <= 26 || $3 >= 64 && $3 <= 76) }')" "0:1,1 1:1,1 "
+expect "overlay is a 300x120 PPM" "$(head -c 15 "$work/over lay.ppm" | head -2 | tr '\n' ' ')" "P6 300 120 "
+expect "overlay size" "$(stat -c %s "$work/over lay.ppm")" "$((15 + 300 * 120 * 3))"
+expect "stdin" "$("$BIN/ocrz-layout" - < "$work/page one.pgm" | wc -l)" "3"
+"$BIN/ocrz-layout" > /dev/null 2> "$work/err"
+expect "no page is a usage error" "$?" "2"
+expect "with usage on stderr" "$(grep -c '^usage: ocrz-layout' "$work/err")" "1"
+exit $((failures > 0))

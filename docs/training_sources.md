@@ -34,6 +34,7 @@ unsettled; the ledger exists so that what any model saw can be answered later.
 | ft-expanded (same fine-tune, expanded fonts) | As ft-current plus the font inventory selection (`--font-list`, 7,029 faces); fonts in `ft-expanded.ocrz.fonts.tsv` |
 | run7 (from scratch, 2026-10-21) | Expanded font selection (as ft-expanded), the 117 Gutenberg books, BnL antiqua training lines; fonts in `run7.ocrz.fonts.tsv` |
 | ftx-ctl (2,000-step continuation of ft-expanded, 2026-10-22) | As ft-expanded; fonts in `ftx-ctl.ocrz.fonts.tsv` |
+| ftx-bnl35 (same continuation, BnL lines at real_fraction 0.35, 2026-10-22) | As ftx-ctl |
 | ftx-pdf (private track; same continuation, 2026-10-22) | As ftx-ctl plus 50,472 born-digital PDF lines from BDFN's private collection (overlap-gated); never shipped |
 | 7-gram character language model (experimental) | The 45 Gutenberg books |
 | Multilingual character language model and lexicon, and its compact files (src/lm_file.zig; read by `ocrz --lm`) | The 117 Gutenberg books (45 plus the 72 multilingual ones); training books only, per tools/corpus_split.zig |
