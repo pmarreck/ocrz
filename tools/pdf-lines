@@ -77,7 +77,7 @@ page_inputs() {
 lines_so_far() { find "$OUT/parts" -name '*.lines.tsv' -exec cat {} + 2>/dev/null | wc -l; }
 
 process_pdf() {
-	local path="$1" sha work pages class sampled n_text n_imgtext n_img n_empty unembedded fonts p id
+	local path="$1" sha work pages rot class sampled n_text n_imgtext n_img n_empty unembedded fonts p id
 	[[ -f "$path" ]] || { echo "pdf-lines: not a file: $path" >&2; return 0; }
 	if [[ "$MAX_LINES" -gt 0 && "$(lines_so_far)" -ge "$MAX_LINES" ]]; then return 0; fi
 	sha="$(sha256sum < "$path" | cut -c1-64)"
@@ -104,6 +104,9 @@ process_pdf() {
 		: > "$work/lines.tsv"; : > "$work/rejects.tsv"
 		if [[ "${class:-}" == born-digital ]]; then
 			for p in $(spread "$pages" "$PAGES"); do
+				# pdftotext's boxes and pdftoppm's render disagree on /Rotate pages.
+				rot="$(timeout 120 pdfinfo -f "$p" -l "$p" "$path" 2>/dev/null | awk '/^Page +[0-9]+ rot:/ { print $NF }')"
+				if [[ -n "$rot" && "$rot" != 0 ]]; then printf '%s\t%s\t0\trotated_page\t\n' "$sha" "$p" >> "$work/rejects.tsv"; continue; fi
 				mkdir -p "$work/p$p"
 				page_inputs "$path" "$p" "$work/p$p"
 				timeout 300 pdftoppm -q -r "$DPI" -gray -f "$p" -l "$p" -singlefile "$path" "$work/page" 2>/dev/null || { printf '%s\t%s\t0\trender_failed\t\n' "$sha" "$p" >> "$work/rejects.tsv"; continue; }

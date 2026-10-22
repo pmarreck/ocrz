@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Runs the evaluation-overlap gate (ocrz-overlap) over tools/pdf-lines output:
+# the manifest's line texts, in manifest order (so 8-grams run across
+# consecutive lines of a page, as in the running text), against the
+# evaluation references. Writes OUT/excluded.txt, the ids of every line the
+# gate removes; tools/pdf-lines-cer --select leaves them out of OUT/train.
+#
+# Usage: tools/pdf-lines-overlap [--ref PATH ...] OUT
+# Default references: the NOD old-books ground truth and the BnL test and
+# validation lines in corpus/cache.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OVERLAP="${OCRZ_OVERLAP:-$ROOT/zig-out/bin/ocrz-overlap}"
+usage() { sed -n '/^# Usage:/,/^# validation/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+refs=()
+args=()
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		--ref) refs+=(--ref "${2:?}"); shift 2 ;;
+		-h|--help) usage ;;
+		-?*) echo "pdf-lines-overlap: unknown option $1" >&2; usage ;;
+		*) args+=("$1"); shift ;;
+	esac
+done
+[[ ${#args[@]} -eq 1 ]] || usage
+OUT="${args[0]}"
+[[ -f "$OUT/manifest.tsv" ]] || { echo "pdf-lines-overlap: no $OUT/manifest.tsv" >&2; exit 2; }
+[[ -x "$OVERLAP" ]] || { echo "pdf-lines-overlap: $OVERLAP not built (zig build tools)" >&2; exit 2; }
+if [[ ${#refs[@]} -eq 0 ]]; then
+	cache="$ROOT/corpus/cache"
+	refs=(--ref "$cache/nod/ground_truth/ground_truth/old_books_gt" --ref "$cache/eval/bnl-antiqua-v1" --ref "$cache/eval/bnl-antiqua-val-v1")
+fi
+work="$(mktemp -d "${TMPDIR:-/tmp}/pdf-lines-overlap.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+tail -n +2 "$OUT/manifest.tsv" | cut -f1 > "$work/ids"
+tail -n +2 "$OUT/manifest.tsv" | cut -f10 > "$work/texts"
+"$OVERLAP" "${refs[@]}" --out-dir "$work/kept" "$work/texts" > "$work/report" 2> "$work/log" || { cat "$work/log" >&2; exit 1; }
+# Numbers of the lines the filtered copy dropped (it keeps the others in order).
+diff --unchanged-line-format= --old-line-format='%dn
+' --new-line-format= "$work/texts" "$work/kept/texts" > "$work/removed"
+awk 'NR == FNR { drop[$1] = 1; next } drop[FNR]' "$work/removed" "$work/ids" > "$OUT/excluded.txt.tmp" && mv "$OUT/excluded.txt.tmp" "$OUT/excluded.txt"
+echo "excluded $(wc -l < "$OUT/excluded.txt") of $(wc -l < "$work/ids") lines sharing an 8-gram with the references" >&2

@@ -16,9 +16,9 @@ expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expec
 # mkpdf OUT CONTENT [image] [CONTENT2]: a letter PDF whose page draws CONTENT
 # (and, given CONTENT2, a second page drawing that) with font /F1 (Liberation
 # Serif, embedded) and, with "image", /Im1: a 16 x 20 gray image (ASCIIHex)
-# scaled over the page.
+# scaled over the page; ROTATE (fifth argument) sets the pages' /Rotate.
 mkpdf() {
-	local out="$1" content="$2" image="${3:-}" two="${4:-}" pdf="" offsets=() hexfont hexim xobj="" kids="3 0 R" count=1 size=9
+	local out="$1" content="$2" image="${3:-}" two="${4:-}" rotate="${5:-0}" pdf="" offsets=() hexfont hexim xobj="" kids="3 0 R" count=1 size=9
 	[[ -n "$two" ]] && kids="3 0 R 9 0 R" count=2 size=11
 	hexfont="$(od -An -v -tx1 "$FONT" | tr -d ' \n')>"
 	obj() { offsets+=("${#pdf}"); pdf+="$1 0 obj
@@ -30,7 +30,7 @@ endobj
 	[[ -n "$image" ]] && xobj="/XObject << /Im1 7 0 R >>"
 	obj 1 "<< /Type /Catalog /Pages 2 0 R >>"
 	obj 2 "<< /Type /Pages /Kids [$kids] /Count $count >>"
-	local page="<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> $xobj >> /Contents 5 0 R >>"
+	local page="<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate $rotate /Resources << /Font << /F1 4 0 R >> $xobj >> /Contents 5 0 R >>"
 	obj 3 "$page"
 	obj 4 "<< /Type /Font /Subtype /TrueType /BaseFont /LiberationSerif /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R >>"
 	obj 5 "<< /Length ${#content} >>
@@ -89,15 +89,17 @@ BT 3 Tr /F1 14 Tf 72 500 Td (A second invisible line so the layer has text.) Tj 
 mkpdf "$work/in/illustrated.pdf" "q 612 0 0 792 0 0 cm /Im1 Do Q
 $visible" image
 mkpdf "$work/in/blank.pdf" ''
+# A /Rotate 180 page: pdftotext's boxes would not match the render.
+mkpdf "$work/in/turned.pdf" "$visible" "" "" 180
 printf 'not a pdf' > "$work/in/text.pdf"
-printf '%s\n' "$work/in/with space/born.pdf" "$work/in/copy-of-born.pdf" "$work/in/scan.pdf" "$work/in/ocr.pdf" "$work/in/blank.pdf" "$work/in/illustrated.pdf" "$work/in/text.pdf" > "$work/list"
+printf '%s\n' "$work/in/with space/born.pdf" "$work/in/copy-of-born.pdf" "$work/in/scan.pdf" "$work/in/ocr.pdf" "$work/in/blank.pdf" "$work/in/illustrated.pdf" "$work/in/turned.pdf" "$work/in/text.pdf" > "$work/list"
 
 OUT="$work/out dir"
 "$ROOT/tools/pdf-lines" --jobs 2 "$work/list" "$OUT" > "$work/stdout" 2> "$work/stderr"
 expect "exit status" "$?" "0"
 expect "quiet stdout" "$(cat "$work/stdout")" ""
-expect "summary on stderr" "$(cat "$work/stderr")" "documents: born-digital 2 error 1 no-text 1 scanned 1 scanned-ocr 1
-lines: 3, rejected: 3"
+expect "summary on stderr" "$(cat "$work/stderr")" "documents: born-digital 3 error 1 no-text 1 scanned 1 scanned-ocr 1
+lines: 3, rejected: 4"
 sha_of() { sha256sum < "$1" | cut -c1-64; }
 class_of() { awk -F'\t' -v s="$(sha_of "$1")" '$1 == s { print $2 }' "$OUT/documents.tsv"; }
 expect "born-digital class" "$(class_of "$work/in/with space/born.pdf")" "born-digital"
@@ -106,7 +108,7 @@ expect "OCR layer class" "$(class_of "$work/in/ocr.pdf")" "scanned-ocr"
 expect "text drawn over an image" "$(class_of "$work/in/illustrated.pdf")" "born-digital"
 expect "blank class" "$(class_of "$work/in/blank.pdf")" "no-text"
 expect "not a PDF" "$(class_of "$work/in/text.pdf")" "error"
-expect "duplicate listed once" "$(wc -l < "$OUT/documents.tsv")" "7"
+expect "duplicate listed once" "$(wc -l < "$OUT/documents.tsv")" "8"
 born="$(sha_of "$work/in/with space/born.pdf")"
 expect "fonts of the born-digital document" "$(awk -F'\t' -v s="$born" '$1 == s { print $10, $11 }' "$OUT/documents.tsv")" "0 LiberationSerif"
 expect "manifest header" "$(head -1 "$OUT/manifest.tsv")" $'id\tsha256\tpage\tline\tclass\twidth\theight\tchars\tfonts\ttext'
@@ -116,7 +118,8 @@ Sphinx of black quartz, judge my vow."
 expect "manifest page, class and fonts" "$(cut -f2,3,5,9 "$OUT/manifest.tsv" | tail -n +2 | sort -u)" "$born	1	born-digital	LiberationSerif
 $born	2	born-digital	LiberationSerif"
 expect "figure page rejected whole" "$(grep -c "^$(sha_of "$work/in/illustrated.pdf")	1	0	figure_page" "$OUT/rejects.tsv")" "1"
-expect "invisible line rejected for no ink" "$(tail -n +2 "$OUT/rejects.tsv" | grep -v figure_page | cut -f1,2,4,5)" "$born	1	no_ink	This sentence is in the text layer but never drawn.
+expect "rotated page rejected whole" "$(grep -c "^$(sha_of "$work/in/turned.pdf")	1	0	rotated_page" "$OUT/rejects.tsv")" "1"
+expect "invisible line rejected for no ink" "$(tail -n +2 "$OUT/rejects.tsv" | grep -v -e figure_page -e rotated_page | cut -f1,2,4,5)" "$born	1	no_ink	This sentence is in the text layer but never drawn.
 $born	2	duplicate	The quick brown fox jumps over the lazy dog."
 id="$(awk -F'\t' 'NR == 2 { print $1 }' "$OUT/manifest.tsv")"
 expect "line id" "$id" "${born:0:16}-p0001-l001"
@@ -131,7 +134,7 @@ cp "$OUT/manifest.tsv" "$work/manifest.before"
 "$ROOT/tools/pdf-lines" "$work/list" "$OUT" > /dev/null 2> "$work/stderr"
 expect "rerun exit status" "$?" "0"
 expect "rerun leaves the manifest unchanged" "$(cmp -s "$work/manifest.before" "$OUT/manifest.tsv" && echo same)" "same"
-expect "rerun summary" "$(tail -1 "$work/stderr")" "lines: 3, rejected: 3"
+expect "rerun summary" "$(tail -1 "$work/stderr")" "lines: 3, rejected: 4"
 
 "$ROOT/tools/pdf-lines" --max-lines x "$work/list" "$OUT" > /dev/null 2> "$work/stderr"
 expect "bad number rejected" "$? $(cat "$work/stderr")" "2 pdf-lines: not a number: x"

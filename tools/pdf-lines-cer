@@ -3,18 +3,21 @@
 # reading is far from its text-layer truth usually has bad truth (a wrong
 # glyph-to-Unicode mapping, text drawn elsewhere), not a bad model.
 #
-# Usage: tools/pdf-lines-cer [--jobs N] [--sample N] [--seed S] [--select MAX_CER] OUT MODEL
+# Usage: tools/pdf-lines-cer [--jobs N] [--sample N] [--seed S] [--select MAX_CER]
+#                           [--max-doc-cer MAX] OUT MODEL
 #   Writes OUT/cer.tsv (id, reference characters, edits, CER) for every line
 #   of OUT/manifest.tsv, or for a deterministic sample of N lines, and prints
 #   the CER distribution. With --select, links every manifest line scored at
 #   or below MAX_CER (lines not scored are left out) into OUT/train/, the
 #   directory to pass to ocrz-train --real; OUT/train is rebuilt each time.
-# Defaults: 4 jobs, every line, seed 1. Runs at nice 19 and idle I/O priority.
+#   Lines listed in OUT/excluded.txt (tools/pdf-lines-overlap) and every
+#   line of a document whose scored lines pool above --max-doc-cer are left out.
+# Defaults: 4 jobs, every line, seed 1, --max-doc-cer 0.25. Runs at nice 19 and idle I/O priority.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OCRZ="${OCRZ_BIN:-$ROOT/zig-out/bin/ocrz}"
 usage() { sed -n '/^# Usage:/,/^# Defaults/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
-jobs=4 sample=0 seed=1 select=""
+jobs=4 sample=0 seed=1 select="" max_doc_cer=0.25
 args=()
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -22,6 +25,7 @@ while [[ $# -gt 0 ]]; do
 		--sample) sample="${2:?}"; shift 2 ;;
 		--seed) seed="${2:?}"; shift 2 ;;
 		--select) select="${2:?}"; shift 2 ;;
+		--max-doc-cer) max_doc_cer="${2:?}"; shift 2 ;;
 		-h|--help) usage ;;
 		-?*) echo "pdf-lines-cer: unknown option $1" >&2; usage ;;
 		*) args+=("$1"); shift ;;
@@ -58,8 +62,19 @@ awk -F'\t' 'NR > 1 { n++; c = $4 + 0; b = c == 0 ? "0" : c <= 0.02 ? "(0,2%]" : 
 if [[ -n "$select" ]]; then
 	mkdir -p "$OUT/train"
 	find "$OUT/train" -mindepth 1 -maxdepth 1 \( -name '*.pgm' -o -name '*.txt' \) -delete # links only; OUT/lines keeps the files
-	awk -F'\t' -v max="$select" 'NR > 1 && $4 + 0 <= max + 0 { print $1 }' "$OUT/cer.tsv" | while IFS= read -r id; do
+	excluded="$OUT/excluded.txt"
+	[[ -f "$excluded" ]] || excluded=/dev/null
+	# Documents (id prefix before -p) whose scored lines read worse than
+	# MAX_DOC_CER pooled have wrong truth throughout (font encodings without a
+	# usable Unicode mapping, misplaced boxes): none of their lines is taken.
+	awk -F"\t" -v ex="$excluded" -v max="$select" -v maxdoc="$max_doc_cer" -v bad_docs="$work/bad-docs" '
+		FILENAME == ex { skip[$1] = 1; next }
+		FNR > 1 { split($1, a, "-p"); d = a[1]; e[d] += $3; r[d] += $2; id[FNR] = $1; doc[FNR] = d; cer[FNR] = $4 + 0; n = FNR }
+		END {
+			for (d in e) if (r[d] > 0 && e[d] / r[d] > maxdoc + 0) { bad[d] = 1; print d > bad_docs }
+			for (i = 2; i <= n; i++) if (cer[i] <= max + 0 && !(id[i] in skip) && !(doc[i] in bad)) print id[i]
+		}' "$excluded" "$OUT/cer.tsv" | while IFS= read -r id; do
 		ln "$OUT/lines/$id.txt" "$OUT/train/$id.txt" && ln "$OUT/lines/$id.pgm" "$OUT/train/$id.pgm"
 	done
-	echo "selected $(find "$OUT/train" -name '*.pgm' | wc -l) lines at CER <= $select into $OUT/train" >&2
+	echo "selected $(find "$OUT/train" -name '*.pgm' | wc -l) lines at CER <= $select into $OUT/train ($(wc -l < "$excluded") excluded by the overlap gate; $(cat "$work/bad-docs" 2>/dev/null | wc -l) documents above $max_doc_cer pooled CER)" >&2
 fi

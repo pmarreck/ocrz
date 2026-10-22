@@ -306,6 +306,7 @@ pub const Reject = enum {
 	no_ink,
 	figure_page,
 	no_text_page,
+	page_geometry,
 };
 
 fn expansion(cp: u21) ?[]const u8 {
@@ -516,6 +517,15 @@ pub fn summarize(arena: Allocator, pages: []const PageInput) Allocator.Error!Sum
 	return .{ .class = classify(facts), .facts = facts, .fonts = fonts, .unembedded = unembedded };
 }
 
+/// Largest relative difference between the render's and the page's aspect ratios.
+pub const aspect_tolerance = 0.02;
+
+fn sameAspect(page: Page, image: Gray) bool {
+	if (page.width <= 0 or page.height <= 0 or image.width == 0 or image.height == 0) return false;
+	const rendered = @as(f64, @floatFromInt(image.width)) / @as(f64, @floatFromInt(image.height));
+	return @abs(rendered / (page.width / page.height) - 1) <= aspect_tolerance;
+}
+
 /// One line's fate: its 1-based number on the page, its text, and either a
 /// rejection or the crop to keep.
 pub const Outcome = struct { line: u32, text: []const u8, reject: ?Reject, crop: ?Gray };
@@ -525,14 +535,16 @@ pub const PagePlan = struct { reject: ?Reject, outcomes: []const Outcome };
 /// Every line of one born-digital page, checked in order: text, then box
 /// geometry, then ink in the rendered crop. A page with no text layer or
 /// one mostly covered by images (figures, plates, scanned inserts) yields
-/// no lines. `image` is the page rendered at any resolution; box scaling
-/// follows from its size.
+/// no lines, and so does a page whose render does not have the text layer's
+/// aspect ratio (a /Rotate page: pdftotext's boxes are unrotated). `image`
+/// is the page rendered at any resolution; box scaling follows from its size.
 pub fn planPage(arena: Allocator, html: []const u8, images: []const u8, image: Gray) Allocator.Error!PagePlan {
 	const page = parseBboxLayout(arena, html) catch |err| switch (err) {
 		error.OutOfMemory => return error.OutOfMemory,
 		else => return .{ .reject = .no_text_page, .outcomes = &.{} },
 	};
 	if (page.lines.len == 0) return .{ .reject = .no_text_page, .outcomes = &.{} };
+	if (!sameAspect(page, image)) return .{ .reject = .page_geometry, .outcomes = &.{} };
 	if (imageCoverage(try parseImages(arena, images), page.width, page.height) >= figure_coverage) return .{ .reject = .figure_page, .outcomes = &.{} };
 	const outcomes = try arena.alloc(Outcome, page.lines.len);
 	for (page.lines, 0..) |l, i| {
@@ -665,6 +677,16 @@ test "planPage: text, geometry and ink checks in order, crops at the image's sca
 	const covered = images_fixture[0 .. std.mem.indexOf(u8, images_fixture, "   1     1").?];
 	try testing.expectEqual(Reject.figure_page, (try planPage(arena, html, covered, image)).reject.?);
 	try testing.expectEqual(Reject.no_text_page, (try planPage(arena, "<html/>", "", image)).reject.?);
+	// A /Rotate 90 page: pdftotext's boxes are unrotated, the render is not.
+	const turned = try Gray.init(arena, 1584, 1224);
+	@memset(turned.pixels, 255);
+	try testing.expectEqual(Reject.page_geometry, (try planPage(arena, html, "", turned)).reject.?);
+	const squashed = try Gray.init(arena, 1224, 1500); // aspect off by more than 2%
+	@memset(squashed.pixels, 255);
+	try testing.expectEqual(Reject.page_geometry, (try planPage(arena, html, "", squashed)).reject.?);
+	const rounded = try Gray.init(arena, 1225, 1583); // pixel rounding is fine
+	@memset(rounded.pixels, 255);
+	try testing.expectEqual(@as(?Reject, null), (try planPage(arena, html, "", rounded)).reject);
 	try testing.expectEqual(Reject.no_text_page, (try planPage(arena, "<page width=\"1\" height=\"1\"></page>", "", image)).reject.?);
 }
 
