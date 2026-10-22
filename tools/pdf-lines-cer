@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Reads tools/pdf-lines output back with a recognition model: a line whose
+# reading is far from its text-layer truth usually has bad truth (a wrong
+# glyph-to-Unicode mapping, text drawn elsewhere), not a bad model.
+#
+# Usage: tools/pdf-lines-cer [--jobs N] [--sample N] [--seed S] [--select MAX_CER]
+#                           [--max-doc-cer MAX] [--reuse] OUT MODEL
+#   Writes OUT/cer.tsv (id, reference characters, edits, CER) for every line
+#   of OUT/manifest.tsv, or for a deterministic sample of N lines, and prints
+#   the CER distribution. With --select, links every manifest line scored at
+#   or below MAX_CER (lines not scored are left out) into OUT/train/, the
+#   directory to pass to ocrz-train --real; OUT/train is rebuilt each time.
+#   Lines listed in OUT/excluded.txt (tools/pdf-lines-overlap) and every
+#   line of a document whose scored lines pool above --max-doc-cer are left out.
+#   --reuse selects from an existing OUT/cer.tsv without reading lines again.
+# Defaults: 4 jobs, every line, seed 1, --max-doc-cer 0.25. Runs at nice 19 and idle I/O priority.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OCRZ="${OCRZ_BIN:-$ROOT/zig-out/bin/ocrz}"
+usage() { sed -n '/^# Usage:/,/^# Defaults/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+jobs=4 sample=0 seed=1 select="" max_doc_cer=0.25 reuse=0
+args=()
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		--jobs) jobs="${2:?}"; shift 2 ;;
+		--sample) sample="${2:?}"; shift 2 ;;
+		--seed) seed="${2:?}"; shift 2 ;;
+		--select) select="${2:?}"; shift 2 ;;
+		--max-doc-cer) max_doc_cer="${2:?}"; shift 2 ;;
+		--reuse) reuse=1; shift ;;
+		-h|--help) usage ;;
+		-?*) echo "pdf-lines-cer: unknown option $1" >&2; usage ;;
+		*) args+=("$1"); shift ;;
+	esac
+done
+[[ ${#args[@]} -eq 2 ]] || usage
+OUT="${args[0]}" MODEL="${args[1]}"
+[[ -f "$OUT/manifest.tsv" ]] || { echo "pdf-lines-cer: no $OUT/manifest.tsv" >&2; exit 2; }
+if [[ $reuse == 1 ]]; then
+	[[ -f "$OUT/cer.tsv" ]] || { echo "pdf-lines-cer: --reuse needs $OUT/cer.tsv" >&2; exit 2; }
+else
+	[[ -x "$OCRZ" ]] || { echo "pdf-lines-cer: $OCRZ not built (zig build)" >&2; exit 2; }
+	[[ -f "$MODEL" ]] || { echo "pdf-lines-cer: no model $MODEL" >&2; exit 2; }
+fi
+renice -n 19 $$ >/dev/null 2>&1
+ionice -c 3 -p $$ >/dev/null 2>&1
+work="$(mktemp -d "${TMPDIR:-/tmp}/pdf-lines-cer.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+score() {
+	tail -n +2 "$OUT/manifest.tsv" | cut -f1 > "$work/ids"
+	if [[ "$sample" -gt 0 ]]; then
+		# Deterministic sample: order ids by a keyed hash, take the first N.
+		awk -v seed="$seed" '{ h = 0; s = seed $0; for (i = 1; i <= length(s); i++) h = (h * 31 + index("0123456789abcdefghijklmnopqrstuvwxyz-", substr(s, i, 1))) % 2147483647; print h "\t" $0 }' "$work/ids" | sort -n | head -n "$sample" | cut -f2 > "$work/pick"
+	else
+		cp "$work/ids" "$work/pick"
+	fi
+	export OCRZ MODEL OUT work
+	xargs -r -P "$jobs" -n 1 bash -c '
+		id="$1"
+		"$OCRZ" read-line --model "$MODEL" "$OUT/lines/$id.pgm" 2>/dev/null | paste -sd " " > "$work/$id.hyp"
+		s="$("$OCRZ" score --json "$OUT/lines/$id.txt" "$work/$id.hyp")" || exit 0
+		printf "%s\t%s\n" "$id" "$(printf "%s" "$s" | sed -E "s/.*\"characters\":\\{\"edits\":([0-9]+),\"reference_length\":([0-9]+).*/\\2\t\\1/")" > "$work/$id.cer"
+	' _ < "$work/pick"
+	{ printf 'id\tchars\tedits\tcer\n'; find "$work" -name '*.cer' -exec cat {} + | awk -F'\t' -v OFS='\t' '{ print $1, $2, $3, ($2 > 0 ? sprintf("%.4f", $3 / $2) : "1.0000") }' | LC_ALL=C sort; } > "$OUT/cer.tsv"
+}
+[[ $reuse == 1 ]] || score
+awk -F'\t' 'NR > 1 { n++; c = $4 + 0; b = c == 0 ? "0" : c <= 0.02 ? "(0,2%]" : c <= 0.05 ? "(2,5%]" : c <= 0.10 ? "(5,10%]" : c <= 0.20 ? "(10,20%]" : c <= 0.50 ? "(20,50%]" : ">50%"; k[b]++; e += $3; r += $2 }
+	END { split("0 (0,2%] (2,5%] (5,10%] (10,20%] (20,50%] >50%", order, " "); printf "%d lines scored, pooled CER %.2f%%\n", n, r ? 100 * e / r : 0; for (i = 1; i <= 7; i++) printf "  %-9s %6d %5.1f%%\n", order[i], k[order[i]], n ? 100 * k[order[i]] / n : 0 }' "$OUT/cer.tsv" >&2
+
+if [[ -n "$select" ]]; then
+	mkdir -p "$OUT/train"
+	find "$OUT/train" -mindepth 1 -maxdepth 1 \( -name '*.pgm' -o -name '*.txt' \) -delete # links only; OUT/lines keeps the files
+	excluded="$OUT/excluded.txt"
+	[[ -f "$excluded" ]] || excluded=/dev/null
+	# Documents (id prefix before -p) whose scored lines read worse than
+	# MAX_DOC_CER pooled have wrong truth throughout (font encodings without a
+	# usable Unicode mapping, misplaced boxes): none of their lines is taken.
+	awk -F"\t" -v ex="$excluded" -v max="$select" -v maxdoc="$max_doc_cer" -v bad_docs="$work/bad-docs" '
+		FILENAME == ex { skip[$1] = 1; next }
+		FNR > 1 { split($1, a, "-p"); d = a[1]; e[d] += $3; r[d] += $2; id[FNR] = $1; doc[FNR] = d; cer[FNR] = $4 + 0; n = FNR }
+		END {
+			for (d in e) if (r[d] > 0 && e[d] / r[d] > maxdoc + 0) { bad[d] = 1; print d > bad_docs }
+			for (i = 2; i <= n; i++) if (cer[i] <= max + 0 && !(id[i] in skip) && !(doc[i] in bad)) print id[i]
+		}' "$excluded" "$OUT/cer.tsv" | while IFS= read -r id; do
+		ln "$OUT/lines/$id.txt" "$OUT/train/$id.txt" && ln "$OUT/lines/$id.pgm" "$OUT/train/$id.pgm"
+	done
+	echo "selected $(find "$OUT/train" -name '*.pgm' | wc -l) lines at CER <= $select into $OUT/train ($(wc -l < "$excluded") excluded by the overlap gate; $(cat "$work/bad-docs" 2>/dev/null | wc -l) documents above $max_doc_cer pooled CER)" >&2
+fi

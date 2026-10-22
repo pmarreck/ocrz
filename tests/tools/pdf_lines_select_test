@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# tools/pdf-lines-overlap and tools/pdf-lines-cer on a hand-made pdf-lines
+# directory: the overlap gate excludes a line that quotes an evaluation text,
+# the CER table scores each line against a stub reader, and --select links
+# only clean, non-excluded lines into OUT/train.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/pdf-lines-select-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+
+OUT="$work/out dir"
+mkdir -p "$OUT/lines" "$work/refs"
+texts=("A plain line of private text that is fine." "the cat sat on the mat and then slept soundly" "This line will be misread by the reader.")
+printf 'id\tsha256\tpage\tline\tclass\twidth\theight\tchars\tfonts\ttext\n' > "$OUT/manifest.tsv"
+for i in 0 1 2; do
+	id="0123456789abcdef-p0001-l00$((i + 1))"
+	printf '%s' "${texts[$i]}" > "$OUT/lines/$id.txt"
+	printf 'P5\n1 1\n255\n\377' > "$OUT/lines/$id.pgm"
+	printf '%s\t%s\t1\t%d\tborn-digital\t1\t1\t%d\tF\t%s\n' "$id" "$(printf '%064d' 0)" "$((i + 1))" "${#texts[$i]}" "${texts[$i]}" >> "$OUT/manifest.tsv"
+done
+printf 'An evaluation page:\nthe cat sat on the mat and then slept soundly.\n' > "$work/refs/page.txt"
+
+"$ROOT/tools/pdf-lines-overlap" --ref "$work/refs" "$OUT" > "$work/stdout" 2> "$work/stderr"
+expect "overlap exit status" "$?" "0"
+expect "overlap is quiet on stdout" "$(cat "$work/stdout")" ""
+expect "overlap summary" "$(tail -1 "$work/stderr")" "excluded 1 of 3 lines sharing an 8-gram with the references"
+expect "excluded ids" "$(cat "$OUT/excluded.txt")" "0123456789abcdef-p0001-l002"
+
+# Stub reader: reads line 3 wrong, the others right; scoring uses the real CLI.
+cat > "$work/ocrz" <<EOF
+#!/usr/bin/env bash
+if [[ "\$1" == read-line ]]; then
+	img="\${@: -1}"
+	case "\$img" in *l003.pgm) echo "Thjs lime wjll be nisread bv tbe reabcr." ;; *) cat "\${img%.pgm}.txt"; echo ;; esac
+else
+	exec "$ROOT/zig-out/bin/ocrz" "\$@"
+fi
+EOF
+chmod +x "$work/ocrz"
+touch "$work/model.ocrz"
+OCRZ_BIN="$work/ocrz" "$ROOT/tools/pdf-lines-cer" --jobs 2 --select 0.05 "$OUT" "$work/model.ocrz" > "$work/stdout" 2> "$work/stderr"
+expect "cer exit status" "$?" "0"
+expect "cer table" "$(cut -f1,4 "$OUT/cer.tsv")" "id	cer
+0123456789abcdef-p0001-l001	0.0000
+0123456789abcdef-p0001-l002	0.0000
+0123456789abcdef-p0001-l003	0.2000"
+expect "distribution printed" "$(head -1 "$work/stderr")" "3 lines scored, pooled CER 6.30%"
+expect "selection summary" "$(tail -1 "$work/stderr")" "selected 1 lines at CER <= 0.05 into $OUT/train (1 excluded by the overlap gate; 0 documents above 0.25 pooled CER)"
+expect "train holds the clean, non-excluded line" "$(cd "$OUT/train" && ls)" "0123456789abcdef-p0001-l001.pgm
+0123456789abcdef-p0001-l001.txt"
+expect "train files are links to the line files" "$(stat -c %h "$OUT/train/0123456789abcdef-p0001-l001.pgm")" "2"
+cp "$OUT/cer.tsv" "$work/cer.before"
+printf '#!/usr/bin/env bash\necho "reader called" >&2; exit 1\n' > "$work/no-reader"
+chmod +x "$work/no-reader"
+OCRZ_BIN="$work/no-reader" "$ROOT/tools/pdf-lines-cer" --reuse --select 0.05 "$OUT" "$work/missing.ocrz" > /dev/null 2> "$work/stderr"
+expect "--reuse selects from the existing table without reading" "$? $(cmp -s "$work/cer.before" "$OUT/cer.tsv" && echo same) $(grep -c 'reader called' "$work/stderr") $(tail -1 "$work/stderr" | cut -d' ' -f1-2)" "0 same 0 selected 1"
+# The document pools 8 edits over 127 characters (6.3%): above 5%, all of it goes.
+OCRZ_BIN="$work/ocrz" "$ROOT/tools/pdf-lines-cer" --select 0.05 --max-doc-cer 0.05 "$OUT" "$work/model.ocrz" > /dev/null 2> "$work/stderr"
+expect "a bad document is dropped whole" "$(tail -1 "$work/stderr") $(find "$OUT/train" -type f | wc -l)" "selected 0 lines at CER <= 0.05 into $OUT/train (1 excluded by the overlap gate; 1 documents above 0.05 pooled CER) 0"
+mv "$OUT/excluded.txt" "$work/"
+OCRZ_BIN="$work/ocrz" "$ROOT/tools/pdf-lines-cer" --select 0.05 "$OUT" "$work/model.ocrz" > /dev/null 2> "$work/stderr"
+expect "without an exclusion list" "$(tail -1 "$work/stderr")" "selected 2 lines at CER <= 0.05 into $OUT/train (0 excluded by the overlap gate; 0 documents above 0.25 pooled CER)"
+OCRZ_BIN="$work/ocrz" "$ROOT/tools/pdf-lines-cer" --sample 2 "$OUT" "$work/model.ocrz" > /dev/null 2>&1
+expect "deterministic sample size" "$(($(wc -l < "$OUT/cer.tsv") - 1))" "2"
+"$ROOT/tools/pdf-lines-cer" "$OUT" "$work/missing.ocrz" > /dev/null 2> "$work/stderr"
+expect "missing model refused" "$? $(cat "$work/stderr")" "2 pdf-lines-cer: no model $work/missing.ocrz"
+[[ $failures -eq 0 ]]
