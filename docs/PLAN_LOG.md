@@ -46,3 +46,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [PLAN] License: all rights reserved (BDFN) (done 2026-10-21 09:20 EDT)
 - [x] [PLAN] Architecture 3 (third temporal layer) vs 1 from scratch: better on synthetic, not on real lines; architecture 1 stays (done 2026-10-21 07:50 EDT)
 - [x] [PLAN] Apple Vision baseline: test 4.19% (correction on), validation 3.36% (after an ordering fix); ocrz + LM 4.68% test (done 2026-10-21 11:33 EDT)
+- [x] [PLAN] Quotes: ocrz score --fold-quotes and both scores from score-pages; reader output keeps printed quotes (optional folding output layer deferred) (done 2026-10-21 13:58 EDT, 51fe766)

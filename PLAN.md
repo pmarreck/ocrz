@@ -1,7 +1,6 @@
 # PLAN
 
 
-- [x] Quotes: ocrz score --fold-quotes and both scores from score-pages; reader output keeps printed quotes (optional folding output layer deferred) (done 2026-10-21 13:58 EDT, 51fe766)
 - [x] Word layer gap analyzed: no search errors, all scoring errors; wider beams and re-weighting recover <0.05 pt held-out (done 2026-10-21 14:25 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Fonts: inventory of both machines (6,604 faces, none forbid training), selection 7,029 faces / 2,145 families with weight instances, --font-list + MODEL.fonts.tsv; matched fine-tune: NOD -0.24 pt (p < 1e-4), BnL val within noise (done 2026-10-21 17:00 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Run 7 (from scratch, expanded fonts + 117 books): BnL val 2.00% vs run6b 2.15% (-0.15, p = 0.004); NOD 3.08% vs 3.22% (p = 0.13), worse than ft-expanded 2.95% (done 2026-10-21 18:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
@@ -23,6 +22,9 @@
 - [ ] Synthetic text: Gutenberg ASCII "--" becomes an em dash (and similar typesetting conventions) when rendered as print, for lines and pages
 - [ ] Synthetic pages next: illegible marking for destructive damage (tears, staples), reader marks, print processes, structure (drop caps, TOC leaders, mixed scripts)
 - [ ] LM weight per line (BDFN design: dialable layers): BnL prefers weight ~0.08, NOD 0.22 (both significant); scale the weight by how well the LM knows the line (per-character log probability of the best path, or detected language), judged on both sets (context: docs/plan_context/real-scan-accuracy.md)
+- [x] Rule out NOD overlap with the LM books: no shared book; 6 pages quote the King James Bible, at most 0.01 points of inflation (done 2026-10-21 21:40 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Speed: ocrz is only ~13% faster than Tesseract-best per NOD page (1.85 s vs 2.09 s, one thread); profile read-page (layout vs recognizer vs LM load) and time Tesseract fast models (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] BDFN's own documents as training material (born-digital PDFs as image plus truth pairs, EPUB text for the LM, text-bearing photos via a prefilter): awaiting the decision on scope and whether models trained on them may ship
 - [ ] Word layer next: end-of-line junk (28 lines), recognizer+LM both wrong (143 lines, 438 edits) need new evidence (word-shape layer), not weights
 - [ ] Decode scaling: lattice decode is 1.5 ms/line on one thread but about 14 ms/line per thread at 32 threads (load average ~11); find the contention (allocator? arena per call?) before parallel decoding in read-page
 - [x] Handoff format by experiment: tie on validation (3.73% both); lattice chosen as the more general container (test gap unconfirmed) (done 2026-10-21 14:05 EDT, aa9a640)

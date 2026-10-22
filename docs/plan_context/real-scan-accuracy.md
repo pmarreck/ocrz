@@ -792,3 +792,36 @@ default stays at 0.22. Next: a weight that varies per line with how well the
 LM knows the text (its per-character log probability of the best path, or
 the detected language). `ocrz read-line/read-page` now take `--lm-weight` and
 `--lm-bonus` for such experiments.
+
+## NOD overlap with the language model's books, and speed (2026-10-21)
+
+The language model and lexicon were built from 117 Gutenberg books, so a NOD
+book among them would flatter every NOD result read with `--lm`. Every word
+8-gram (lowercased, letters only) of the 322 NOD reference pages was looked
+up in all 117 books (training and held-out halves alike). A positive control,
+31 lines copied from one of the books, matched 338 of its 338 8-grams.
+
+No NOD book is in the corpus. 12 pages share any 8-gram with any book; 6
+share four or more, all with the King James Bible (pg10), through quoted
+scripture: a073 42 of its 357 8-grams, a052 19, a059 17, e036 16, a021 4,
+e037 4. The other 6 share one each.
+
+On those 6 pages run 7 reads 1.85% CER by best path and 1.46% with the LM
+(-21% of errors), against -17% over all of NOD (3.08% to 2.57%). The LM saves
+48 edits there; if all of them were memorization, NOD's 489,761 reference
+characters would be flattered by at most 0.01 points. The NOD results stand.
+
+Speed, same 30 NOD pages (every 11th), one after another, one thread each
+(Tesseract with OMP_THREAD_LIMIT=1), load average about 5 on 32 threads,
+one process per page including start-up and model loading:
+
+| Engine | wall s | CPU s (user + sys) | s per page |
+|---|---|---|---|
+| Tesseract 5.5.3 best, eng, default page segmentation | 62.8 | 62.2 | 2.09 |
+| ocrz run 7 + LM | 55.5 | 55.0 | 1.85 |
+| ocrz run 7, best path | 51.3 | 50.8 | 1.71 |
+
+ocrz is about 13% faster than Tesseract-best on whole pages, not the
+multiple that line-level timings suggested. Neither engine used more than one
+core here. Tesseract's fast models and ocrz's per-page profile are not yet
+measured.
