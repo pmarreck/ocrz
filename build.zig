@@ -93,7 +93,9 @@ pub fn build(b: *std.Build) void {
 		.{ .name = "render", .module = render_mod },
 		.{ .name = "degrade", .module = degrade_mod },
 	});
+	const small_caps_lines_mod = synth.module("src/synth/small_caps_lines.zig", &.{.{ .name = "render", .module = render_mod }});
 	const sample_mod = synth.module("src/synth/sample.zig", &.{
+		.{ .name = "small_caps_lines", .module = small_caps_lines_mod },
 		.{ .name = "render", .module = render_mod },
 		.{ .name = "policy", .module = policy_mod },
 		.{ .name = "text", .module = text_mod },
@@ -149,6 +151,7 @@ pub fn build(b: *std.Build) void {
 			.{ .name = "render", .module = render_mod },
 			.{ .name = "text", .module = text_mod },
 			.{ .name = "corpus_split", .module = split_mod },
+			.{ .name = "small_caps_lines", .module = small_caps_lines_mod },
 		}),
 	});
 	tools_step.dependOn(&b.addInstallArtifact(synth_small_caps, .{}).step);
@@ -322,7 +325,7 @@ pub fn build(b: *std.Build) void {
 	// Quick loop for the page composer alone (also covered by `test`).
 	const test_page = b.step("test-page", "Run the synthetic page composer tests");
 	for ([_]*std.Build.Module{ page_mod, page_damage_mod, synth_pages.root_module, page_eval.root_module }) |m| test_page.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m })).step);
-	for ([_]*std.Build.Module{ render_mod, degrade_mod, marks_mod, policy_mod, page_mod, page_damage_mod, synth_pages.root_module, synth_small_caps.root_module, page_eval.root_module, text_mod, sample_mod, split_mod, train.root_module, lm_eval.root_module, wordfix_mod, lattice_mod, lm_file_mod, paired_mod, font_info_mod, font_inventory.root_module, letters_mod, lm_build.root_module, overlap_mod, pdf_truth_mod, pdf_lines.root_module, error_classes_mod }) |m| {
+	for ([_]*std.Build.Module{ render_mod, small_caps_lines_mod, degrade_mod, marks_mod, policy_mod, page_mod, page_damage_mod, synth_pages.root_module, synth_small_caps.root_module, page_eval.root_module, text_mod, sample_mod, split_mod, train.root_module, lm_eval.root_module, wordfix_mod, lattice_mod, lm_file_mod, paired_mod, font_info_mod, font_inventory.root_module, letters_mod, lm_build.root_module, overlap_mod, pdf_truth_mod, pdf_lines.root_module, error_classes_mod }) |m| {
 		test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m })).step);
 	}
 }

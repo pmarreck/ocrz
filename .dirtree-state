@@ -47,6 +47,7 @@ annotate=[
 	src/synth/policy.zig = Training synth: seeded degradation policy (ordered effects, ink-margin caps) and height normalization
 	src/synth/render.zig = Training synth: stb_truetype line rendering (kerning, subpixel, missing-glyph errors)
 	src/synth/sample.zig = Training example generator: font/text/size choice, render, verso, degrade, normalize, CTC-feasibility
+	src/synth/small_caps_lines.zig = Small-caps line plans (name, heading, emphasis, plain) and baseline composition of full and x-height capital runs; shared by ocrz-synth-small-caps and the trainer
 	src/synth/stb.h = Header translated for Zig bindings to stb_truetype
 	src/synth/stb_truetype_impl.c = stb_truetype implementation unit
 	src/synth/text.zig = Training text: Gutenberg strip, whitespace normalize, word-aligned span sampling, generated numbers/dates/money/citations/symbols

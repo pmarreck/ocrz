@@ -8,6 +8,7 @@ const ocrz = @import("ocrz");
 const render = @import("render");
 const policy = @import("policy");
 const text = @import("text");
+const small_caps_lines = @import("small_caps_lines");
 
 pub const Source = struct {
 	fonts: []const render.Font,
@@ -60,6 +61,11 @@ pub const Options = struct {
 	/// inverted, half inverted on one side of a seam at a random angle and
 	/// position (a reversed box edge crossing the line).
 	polarity: f32 = 0,
+	/// Share of lines set with small capitals (capitals scaled to the x-height):
+	/// names, headings and emphasized words, as src/synth/small_caps_lines.zig
+	/// plans them. The label spells the drawn capitals; reading restores case
+	/// from ink height (src/small_caps.zig).
+	small_caps: f32 = 0,
 	/// Share of samples taken from `Source.real` (when it holds any lines).
 	real_fraction: f32 = 0,
 };
@@ -238,6 +244,9 @@ fn renderVerso(allocator: Allocator, font: *const render.Font, line_text: []cons
 	return fitted;
 }
 
+/// Small-caps line kinds by weight: names 3, headings 2, emphasis 1.
+const small_caps_kinds = [_]small_caps_lines.Kind{ .name, .name, .name, .heading, .heading, .emphasis };
+
 /// Draw candidates until one renders with every glyph, fits the width limit
 /// and has enough CTC frames for its label; give up after a bounded number of tries.
 pub fn make(allocator: Allocator, random: Random, source: Source, options: Options) Error!Sample {
@@ -249,8 +258,22 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 	for (0..attempts) |_| {
 		const font_index = random.uintLessThan(usize, source.fonts.len);
 		const font = &source.fonts[font_index];
-		const line_text = try chooseText(allocator, random, source, options);
+		var line_text = try chooseText(allocator, random, source, options);
 		var keep_text = false;
+		var runs_arena = std.heap.ArenaAllocator.init(allocator);
+		defer runs_arena.deinit();
+		var runs: ?[]small_caps_lines.Run = null;
+		if (options.small_caps > 0 and random.float(f32) < options.small_caps) {
+			if (try small_caps_lines.plan(runs_arena.allocator(), random, small_caps_kinds[random.uintLessThan(usize, small_caps_kinds.len)], line_text)) |planned| {
+				var drawn: std.ArrayList(u8) = .empty;
+				defer drawn.deinit(allocator);
+				for (planned.runs) |r| try drawn.appendSlice(allocator, r.text);
+				const owned = try drawn.toOwnedSlice(allocator);
+				allocator.free(line_text);
+				line_text = owned;
+				runs = planned.runs;
+			}
+		}
 		defer if (!keep_text) allocator.free(line_text);
 
 		const labels = ocrz.charset.encode(allocator, line_text) catch |err| switch (err) {
@@ -263,7 +286,8 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 
 		const pixel_height = options.min_pixel_height + (options.max_pixel_height - options.min_pixel_height) * random.float(f32);
 		const style: render.LineStyle = .{ .pixel_height = pixel_height, .padding = @intFromFloat(@ceil(pixel_height * (0.15 + 0.35 * random.float(f32)))) };
-		const line = render.renderLine(allocator, font, line_text, style) catch |err| switch (err) {
+		const rendered = if (runs) |r| small_caps_lines.compose(allocator, font, r, pixel_height, style.padding) else render.renderLine(allocator, font, line_text, style);
+		const line = rendered catch |err| switch (err) {
 			error.OutOfMemory => return error.OutOfMemory,
 			else => continue,
 		};
@@ -566,4 +590,20 @@ test "a real line parses from PGM bytes and text; unusable ones are skipped" {
 	try testing.expect(try parseRealLine(a, "not a pgm", "ab") == null);
 	try testing.expect(try parseRealLine(a, pgm, "") == null);
 	try testing.expect(try parseRealLine(a, pgm, "\u{10FFFF}") == null);
+}
+
+test "small-caps lines draw capitals where the book has lowercase, spelling the same span" {
+	var fonts: [1]render.Font = undefined;
+	const source = try testSource(&fonts);
+	const lower_book = try std.ascii.allocLowerString(testing.allocator, book);
+	defer testing.allocator.free(lower_book);
+	for (0..20) |seed| {
+		var prng = Random.DefaultPrng.init(seed);
+		const s = try make(testing.allocator, prng.random(), source, .{ .book_fraction = 1, .upper_fraction = 0, .smart_quotes = 0, .hyphenated_end = 0, .small_caps = 1 });
+		defer s.deinit(testing.allocator);
+		const lower = try std.ascii.allocLowerString(testing.allocator, s.text);
+		defer testing.allocator.free(lower);
+		try testing.expect(std.mem.indexOf(u8, lower_book, lower) != null);
+		try testing.expect(std.mem.indexOf(u8, book, s.text) == null);
+	}
 }
