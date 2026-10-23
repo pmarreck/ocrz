@@ -116,6 +116,7 @@ annotate=[
 	tools/synth_marks.zig = Dev tool: render procedural marks from a spec list to PAM for review
 	tools/synth_pages.zig = ocrz-synth-pages: write N synthetic pages (PGM + truth JSON + gt text) from Gutenberg books and held-out fonts
 	tools/synth_sample.zig = Dev tool: render one degraded synthetic line to PGM
+	tools/synth_small_caps.zig = Developer tool: rendered lines with small capitals at known places (truth in <sc> tag form) for measuring small-caps detection
 	tools/text_corpus.manifest = Pinned Gutenberg ids + hashes for training text
 	tools/train.zig = Dev tool: data-parallel CTC trainer (threads, Adam, cosine LR, held-out CER eval, atomic checkpoints)
 	tools/wordfix.zig = Experimental whole-word layer: low-confidence words replaced by known words scored by CTC forced alignment, LM and lexicon

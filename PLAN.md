@@ -21,7 +21,6 @@
 - [ ] Line confidence threshold: NOD prefers 0.7 (-0.09) but synthetic pages do not; needs a real-page tuning set apart from NOD (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Third arm (BnL only at real_fraction 0.35): fewer synthetic lines did not hurt (BnL -0.06 vs control); the PDF lines cost +0.235 BnL (p = 0.0001) (done 2026-10-22 15:00 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] PDF lines next: degrade the crops with the synthetic damage pipeline; per-directory shares for --real; then a fine-tune vs ftx-bnl35
-- [x] Layout: XY-cut gutters need ink on both sides over more than one line (or 3+ line heights wide): NOD 2.52% -> 2.18% (p = 0.0001), synthetic clean-text P 0.59 -> 0.87, R 0.89 -> 0.97 (done 2026-10-22 13:55 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Layout: a supported gap with a side 1-6 line heights wide is a table, read row by row: NOD 1.715% -> 1.677% (p = 0.047) (done 2026-10-22 14:20 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Layout: text wrapped beside a picture mid-paragraph (j013) reads the photo across its lines; a look-ahead window below row gaps in headingSplit fixed j013 (89 -> 17 edits) but cost damaged synthetic precision 0.78 -> 0.70 (window 4 lines: worse everywhere); needs a picture-side test, reverted
 - [ ] Layout: three-column tables (h036 "1. Anna; | married | Dunham.") still read column-wise; a ragged-line-end rule (median line end 2+ line heights short of the gap) fixed them but merged synthetic text columns (clean merges 0 -> 2,465), reverted
@@ -30,8 +29,9 @@
 - [ ] Bold and italic detection and <b>/<i> tags, trained from the bold and italic faces in the font set; small-caps emphasis in running text ("The CASK") tagged too
 - [ ] Drop capitals: find the large initial beside a paragraph start (a component spanning several line heights), read it, join it to the first line, and tag it in tag mode
 - [ ] Styled spans in --json and ALTO/hOCR output (ALTO STYLE="smallcaps bold italics")
-- [ ] Small-caps detection checked off NOD: rendered small-caps lines with known spans (precision and recall), since the rule was tuned and scored on NOD
-- [ ] NOD now 1.42%: letters 0.37, insertion 0.27, punctuation 0.25, moved 0.23 pt; figures read as text (j043, d014, j021); remaining small caps (all-small-caps headings, f012, c029); h011 (errata sheet on black)
+- [x] Small-caps detection checked off NOD (ocrz-synth-small-caps): precision 0.997, recall 0.419 -> 0.511 after mixed-case words and emphasis; NOD 1.420% -> 1.388% (p = 0.0001) (done 2026-10-22 21:30 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Train on small capitals: rendered small-caps words are misread 41.6% vs 2.5% for ordinary words; add scaled-capital runs to training lines and retrain (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] NOD now 1.39%: letters 0.37, insertion 0.27, punctuation 0.25, moved 0.23 pt; figures read as text (j043, d014, j021); remaining small caps (all-small-caps headings, f012, c029); h011 (errata sheet on black)
 - [ ] Layout: merges rose on damaged synthetic pages (28 -> 135) with the gutter fix; find which
 - [ ] Speed: time Tesseract fast models against ocrz (best models: 2.29 s vs 0.93 s per page, one thread) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Speed: read-page reads lines on worker threads (--threads, default one per core; text identical for any count): 1.13 -> 0.47 s/page at 16 threads (done 2026-10-22 17:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)

@@ -156,6 +156,21 @@ pub fn baselineOffset(font: *const Font, pixel_height: f32) u32 {
 	return @intFromFloat(@ceil(@as(f32, @floatFromInt(ascent)) * scale));
 }
 
+/// Size factor for a small capital: the font's x-height over its capital
+/// height (from the outline boxes of 'x' and 'H'), so a capital rendered at
+/// pixel_height times this stands as tall as the lowercase at pixel_height.
+/// Scaled capitals are how digital books without a small-caps face set them.
+pub fn smallCapScale(font: *const Font) f32 {
+	var x0: c_int = 0;
+	var y0: c_int = 0;
+	var x1: c_int = 0;
+	var x_top: c_int = 0;
+	var h_top: c_int = 0;
+	if (c.stbtt_GetCodepointBox(&font.info, 'x', &x0, &y0, &x1, &x_top) == 0) return 0.7;
+	if (c.stbtt_GetCodepointBox(&font.info, 'H', &x0, &y0, &x1, &h_top) == 0 or h_top <= 0) return 0.7;
+	return @as(f32, @floatFromInt(x_top)) / @as(f32, @floatFromInt(h_top));
+}
+
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;
@@ -246,4 +261,30 @@ test "textAdvance predicts renderLine's canvas width; baselineOffset is where in
 	};
 	try testing.expectEqual(style.padding + baselineOffset(&font, style.pixel_height) - 1, lowest);
 	try testing.expect(spaceAdvance(&font, 30) > 3 and spaceAdvance(&font, 30) < 15);
+}
+
+test "smallCapScale sizes a small capital to the font's x-height" {
+	const font = try testFont();
+	const ratio = smallCapScale(&font);
+	// Book faces put x-height between about half and three quarters of the capital height.
+	try std.testing.expect(ratio > 0.45 and ratio < 0.8);
+	// A capital rendered at pixel_height * ratio stands as tall as an x at pixel_height.
+	const x = try renderLine(std.testing.allocator, &font, "x", .{ .pixel_height = 60, .padding = 0 });
+	defer x.deinit(std.testing.allocator);
+	const h = try renderLine(std.testing.allocator, &font, "H", .{ .pixel_height = 60 * ratio, .padding = 0 });
+	defer h.deinit(std.testing.allocator);
+	try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(inkRows(x))), @as(f32, @floatFromInt(inkRows(h))), 2);
+}
+
+fn inkRows(img: Gray) u32 {
+	var rows: u32 = 0;
+	for (0..img.height) |y| {
+		for (img.pixels[y * img.width ..][0..img.width]) |p| {
+			if (p < 128) {
+				rows += 1;
+				break;
+			}
+		}
+	}
+	return rows;
 }

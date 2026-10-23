@@ -1200,3 +1200,37 @@ with hocr_font_info=1 on the one page tried.
 The rule was tuned and scored on NOD pages, so its accuracy elsewhere is
 unmeasured; rendered small-capital lines with known runs are the planned
 check (PLAN.md).
+
+## Small capitals off NOD: rendered lines with known runs (2026-10-22)
+
+tools/synth_small_caps.zig (ocrz-synth-small-caps) renders lines in
+held-out fonts from held-out books with small capitals at known places:
+capitals scaled to the font's x-height (render.smallCapScale), set as names
+(1-3 words, "Charles Booth"), headings (the whole line, short words without
+a full capital), emphasis (one word in running text) or plain lines (no
+small capitals, sometimes a word in full capitals). Truth is in tag form.
+Lines are read with `read-line --small-caps tag` and the public LM; words are
+aligned case-insensitively and each aligned word is scored on whether it was
+marked (600 lines, seed 11, 161 held-out fonts, 15 held-out books).
+
+| Rule | Precision | Recall (name / heading / emphasis / all) | False marks |
+|---|---|---|---|
+| As tuned on NOD | 0.996 | 0.438 / 0.448 / 0.000 / 0.419 | 1 of 2,909 words |
+| + mixed-case words, + emphasis | 0.997 | 0.534 / 0.524 / 0.229 / 0.511 | 1 of 2,909 words |
+
+Two changes came from the misses. First, the word layer often reads small
+capitals as a mix of capitals and lowercase ("ConQUESTs", "WisON"), and the
+rule skipped any word with a lowercase letter. It now takes words with at
+least as many capitals as lowercase letters after the first. Second,
+emphasis ("The CASK, in") is judged against the capitals that start the
+line's capitalized words. Tag mode marks it; lower mode writes it in
+capitals, as NOD's answer key does.
+
+On NOD (lower mode) the two changes give 1.420% -> 1.388% (paired -0.032
+points, 95% CI -0.048 to -0.018, p = 0.0001). 23 pages are better and 1 is
+worse: b027 by 4 edits, where "GROUP" became "group".
+
+The larger gap is reading, not marking. Ordinary words in these lines are
+misread (no case-insensitive match) 2.5% of the time (75 of 2,984);
+small-capital words 41.6% (435 of 1,046). The recognizer was never trained
+on small capitals; the renderer can now make them for training.

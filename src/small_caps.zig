@@ -31,7 +31,11 @@ const min_top_pixels = 2;
 /// at 1/6, 0.979 at 1/12, 0.969 untrimmed).
 const trim_div: u32 = 8;
 
-const Decision = enum { keep, tail, all };
+/// keep: not small capitals. tail: a full capital, then small capitals
+/// ("Charles"). all: small capitals beside tail words (a heading's "of the").
+/// emphasis: small capitals in running text ("The CASK, in"), judged against
+/// the line's capitalized words; answer keys keep these as capitals.
+const Decision = enum { keep, tail, all, emphasis };
 
 /// How small capitals reach the output.
 pub const Mode = enum(u32) {
@@ -57,6 +61,10 @@ fn isLower(c: u21) bool {
 
 fn toLower(c: u21) u21 {
 	return if (isUpper(c)) c + 0x20 else c;
+}
+
+fn toUpper(c: u21) u21 {
+	return if (isLower(c) and c != 0xDF and c != 0xFF) c - 0x20 else c;
 }
 
 /// Ink is darker than the midpoint between the crop's darkest and lightest
@@ -127,11 +135,31 @@ fn capitalHeights(allocator: Allocator, letters: []const Letter, from: usize, in
 	std.mem.sort(u32, into.items, {}, std.sort.asc(u32));
 }
 
-fn hasLower(letters: []const Letter) bool {
-	for (letters) |l| {
-		if (isLower(l.codepoint)) return true;
+/// A word read mostly in capitals: at least as many capitals as lowercase
+/// letters after its first letter, and at least one. Small capitals look
+/// like lowercase letters, so the word layer can mix the two ("ConQUESTs").
+fn mostlyCapitals(letters: []const Letter) bool {
+	if (letters.len < 2) return false;
+	var upper: usize = 0;
+	var lower: usize = 0;
+	for (letters[1..]) |l| {
+		if (isUpper(l.codepoint)) upper += 1;
+		if (isLower(l.codepoint)) lower += 1;
 	}
-	return false;
+	return upper > 0 and upper >= lower;
+}
+
+/// A capitalized word of running text ("The", "Mr."): a capital, then letters
+/// that are mostly lowercase.
+fn capitalized(letters: []const Letter) bool {
+	if (letters.len < 2 or !isUpper(letters[0].codepoint)) return false;
+	var upper: usize = 0;
+	var lower: usize = 0;
+	for (letters[1..]) |l| {
+		if (isUpper(l.codepoint)) upper += 1;
+		if (isLower(l.codepoint)) lower += 1;
+	}
+	return lower > upper;
 }
 
 /// Decides each word of the reading: `tail` when a full capital leads capitals
@@ -157,7 +185,7 @@ fn decide(allocator: Allocator, letters: []const Letter, words: []const Span) Al
 	defer full.deinit(allocator);
 	for (words, decisions) |w, *d| {
 		const word = letters[w.start..w.end];
-		if (word.len < 2 or !word[0].aligned or !isUpper(word[0].codepoint) or word[0].height == 0 or hasLower(word)) continue;
+		if (word.len < 2 or !word[0].aligned or !isUpper(word[0].codepoint) or word[0].height == 0 or !mostlyCapitals(word)) continue;
 		try capitalHeights(allocator, word, 1, &caps);
 		if (caps.items.len == 0) continue;
 		const rest = caps.items[(caps.items.len - 1) / 2];
@@ -166,16 +194,25 @@ fn decide(allocator: Allocator, letters: []const Letter, words: []const Span) Al
 			try full.append(allocator, word[0].height);
 		}
 	}
+	// Without tail words, the capitals that start the line's capitalized
+	// words give the full height, and short capital words are emphasis.
+	const found: Decision = if (full.items.len > 0) .all else .emphasis;
+	if (full.items.len == 0) {
+		for (words) |w| {
+			const word = letters[w.start..w.end];
+			if (capitalized(word) and word[0].aligned and word[0].height > 0) try full.append(allocator, word[0].height);
+		}
+	}
 	if (full.items.len == 0) return decisions;
 	std.mem.sort(u32, full.items, {}, std.sort.asc(u32));
 	const full_height = full.items[full.items.len / 2];
 	for (words, decisions) |w, *d| {
 		const word = letters[w.start..w.end];
-		if (d.* != .keep or hasLower(word)) continue;
+		if (d.* != .keep or !mostlyCapitals(word)) continue;
 		try capitalHeights(allocator, word, 0, &caps);
 		if (caps.items.len < 2) continue;
 		const typical = caps.items[caps.items.len / 2];
-		if (typical > 0 and shorter(typical, full_height)) d.* = .all;
+		if (typical > 0 and shorter(typical, full_height)) d.* = found;
 	}
 	return decisions;
 }
@@ -267,16 +304,25 @@ pub fn render(allocator: Allocator, line: Gray, glyphs: []const Glyph, text: []c
 	@memset(word_of, null);
 	for (words.items, decisions, 0..) |w, d, k| {
 		if (d == .keep) continue;
+		// lower keeps emphasis in capitals, as the answer keys do.
+		if (d == .emphasis and mode == .lower) {
+			for (letters.items[w.start..w.end]) |*l| {
+				if (l.aligned and isLower(l.codepoint)) l.codepoint = toUpper(l.codepoint);
+			}
+			continue;
+		}
 		var seen_capital = false;
 		var first: ?usize = null;
 		var last: usize = w.start;
 		for (letters.items[w.start..w.end], w.start..) |*l, i| {
-			if (isUpper(l.codepoint) or isLower(l.codepoint)) {
+			const letter = isUpper(l.codepoint) or isLower(l.codepoint);
+			if (letter) {
 				if (first == null) first = i;
 				last = i;
 			}
-			if (!isUpper(l.codepoint)) continue;
-			if (l.aligned and (d == .all or seen_capital)) l.codepoint = toLower(l.codepoint);
+			if (!letter) continue;
+			if (l.aligned and (d != .tail or seen_capital)) l.codepoint = toLower(l.codepoint);
+			if (d == .tail and !seen_capital and isLower(l.codepoint)) l.codepoint = toUpper(l.codepoint);
 			seen_capital = true;
 		}
 		if (first) |a| @memset(word_of[a .. last + 1], k);
@@ -427,10 +473,25 @@ test "tag mode marks small-capital runs, case inside as a small-caps font render
 	try expectRendered(.tag, "CHARLES BOOTH,", "Tssssss Tssss ", "CHARLES BOOTH,", "<sc>Charles Booth</sc>,");
 	try expectRendered(.tag, "THE PALACE OF THE KING", "Tss Tsssss ss sss Tsss", "THE PALACE OF THE KING", "<sc>The Palace of the King</sc>");
 	try expectRendered(.tag, "John I. HORTON", "Tsss T. Tsssss", "John I. HORTON", "John I. <sc>Horton</sc>");
-	try expectRendered(.tag, "The CASK, in", "Tss ssss, ss", "The CASK, in", "The CASK, in");
 }
 
 test "tag mode escapes markup characters in the text" {
 	try expectRendered(.tag, "A<B & C>", "T T T TT", "A<B & C>", "A&lt;B &amp; C&gt;");
 	try expectRendered(.tag, "R&D BOOTH", "TTT Tssss", "R&D BOOTH", "R&amp;D <sc>Booth</sc>");
+}
+
+test "words the reading mixes from capitals and small-capital lowercase still count" {
+	// Small capitals look like lowercase letters, so the word layer can mix
+	// the two; a word mostly in capitals is judged by its capitals' heights.
+	try expectRestored("CONQUESTS WISON", "Tssssssss Tssss", "ConQUESTs WisON", "Conquests Wison");
+	try expectRendered(.tag, "CONQUESTS WISON", "Tssssssss Tssss", "ConQUESTs WisON", "<sc>Conquests Wison</sc>");
+	// A word mostly in lowercase is an ordinary word.
+	try expectRestored("Then SPOKE", "Tsss Tssss", "Then SPOKE", "Then Spoke");
+}
+
+test "small-capital emphasis is tagged against the line's initial capitals, and kept in capitals otherwise" {
+	try expectRendered(.tag, "The CASK, in", "Tss ssss, ss", "The CASK, in", "The <sc>cask</sc>, in");
+	try expectRendered(.lower, "The CASK, in", "Tss ssss, ss", "The CAsK, in", "The CASK, in");
+	// Full-height capitals in running text are not small capitals.
+	try expectRendered(.tag, "The CASK, in", "Tss TTTT, ss", "The CASK, in", "The CASK, in");
 }
