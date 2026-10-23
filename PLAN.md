@@ -2,8 +2,9 @@
 
 
 - [ ] Fonts next: separate fonts from books (run 7 with the 45 books, or run 6b recipe + 117 books); second seed for run-to-run variance; fine-tune run7 2,000 steps to compare with ft-expanded; tune category weights
-	- [ ] Next training run carries small capitals: scaled-capital runs (names, headings, emphasis) in the training lines; rendered small-caps words are misread 41.6% vs 2.5% for ordinary words (context: docs/plan_context/real-scan-accuracy.md)
-	- [ ] Next training run carries bold and italic: per-character style labels from the bold and italic faces, a style output beside the character output (an architecture change, so a from-scratch run or a fresh head); then <b>/<i> in tag mode
+	- [x] Small capitals in training lines (--set small_caps=0.1): fine-tune ftsc-10 cuts rendered small-caps misreads 40% -> 17%, detection recall 0.49 -> 0.83; NOD and BnL unchanged vs a matched control (done 2026-10-23 09:30 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+	- [ ] Decide the default model: ftsc-10 (small caps) vs ft-expanded; check ordinary-word misreads (72 -> 84 of 2,984) on a larger rendered set first
+	- [ ] Bold and italic: a style head on the frozen recognizer features (two per-frame outputs, bold and italic; word style by majority of its frames); labels from font tables (font_info.style) on family-mixed rendered lines; then <b>/<i> in tag mode
 - [ ] Synthetic pages (BDFN): page composer with exact layout truth, then page-level damage, print processes and structure (context: docs/plan_context/synthetic-pages.md)
 - [ ] Handwriting generators (BDFN): ScribbleSync and other AI generators as labeled handwriting for reader marks now and handwriting recognition later; survey how each is driven, output, variety, terms (context: docs/plan_context/synthetic-pages.md)
 - [ ] Reader marks, procedural (BDFN): stroke and ink models per instrument in src/synth/marks.zig; BDFN judges side by side against the vetted reference images and the code is refined from his notes; generated images stay out of training
@@ -17,7 +18,6 @@
 - [ ] Synthetic text: Gutenberg ASCII "--" becomes an em dash (and similar typesetting conventions) when rendered as print, for lines and pages
 - [ ] Synthetic pages next: illegible marking for destructive damage (tears, staples), reader marks, print processes, structure (drop caps, TOC leaders, mixed scripts)
 - [ ] LM weight per line (BDFN design: dialable layers): BnL prefers weight ~0.08, NOD 0.22 (both significant); scale the weight by how well the LM knows the line (per-character log probability of the best path, or detected language), judged on both sets (context: docs/plan_context/real-scan-accuracy.md)
-- [x] Fine-tune ft-expanded on BnL + 50k private PDF lines vs matched control: PDF lines hurt BnL (+0.17, p = 0.0001), NOD flat; control (more steps) BnL -0.13 (done 2026-10-22 14:00 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Layout: refined line height is the height-weighted median of runs up to 4 first estimates (hatching made a086 read 9 px): NOD 2.18% -> 1.71% (p = 0.0001), 0.19 pt behind Tesseract (done 2026-10-22 14:10 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] read-page drops lines read as a lone vertical stroke (I l | 1 !): NOD 1.677% -> 1.650% (p = 0.0002) (done 2026-10-22 14:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Line confidence threshold: NOD prefers 0.7 (-0.09) but synthetic pages do not; needs a real-page tuning set apart from NOD (context: docs/plan_context/real-scan-accuracy.md)

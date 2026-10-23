@@ -80,7 +80,7 @@ pub fn build(b: *std.Build) void {
 	const font_dir = b.graph.environ_map.get("OCRZ_TEST_FONT_DIR") orelse "missing-OCRZ_TEST_FONT_DIR";
 	const test_font = b.pathJoin(&.{ font_dir, "LiberationSerif-Regular.ttf" });
 
-	const synth: Synth = .{ .b = b, .target = target, .optimize = optimize, .core = core_mod, .test_font = test_font };
+	const synth: Synth = .{ .b = b, .target = target, .optimize = optimize, .core = core_mod, .test_font = test_font, .test_font_dir = font_dir };
 	const render_mod = synth.module("src/synth/render.zig", &.{.{ .name = "c", .module = stb_c.createModule() }});
 	render_mod.link_libc = true;
 	render_mod.addIncludePath(stb.path(""));
@@ -337,6 +337,8 @@ const Synth = struct {
 	optimize: std.builtin.OptimizeMode,
 	core: *std.Build.Module,
 	test_font: []const u8,
+	/// Directory of the Liberation fixtures (Regular, Bold, Italic, BoldItalic faces).
+	test_font_dir: []const u8,
 
 	fn module(self: Synth, path: []const u8, extra: []const std.Build.Module.Import) *std.Build.Module {
 		const m = self.b.createModule(.{
@@ -347,6 +349,9 @@ const Synth = struct {
 		m.addImport("ocrz", self.core);
 		for (extra) |imp| m.addImport(imp.name, imp.module);
 		m.addAnonymousImport("test_font_serif", .{ .root_source_file = .{ .cwd_relative = self.test_font } });
+		inline for (.{ .{ "test_font_serif_bold", "LiberationSerif-Bold.ttf" }, .{ "test_font_serif_italic", "LiberationSerif-Italic.ttf" }, .{ "test_font_serif_bold_italic", "LiberationSerif-BoldItalic.ttf" } }) |fixture| {
+			m.addAnonymousImport(fixture[0], .{ .root_source_file = .{ .cwd_relative = self.b.pathJoin(&.{ self.test_font_dir, fixture[1] }) } });
+		}
 		return m;
 	}
 };

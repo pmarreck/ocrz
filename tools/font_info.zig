@@ -325,6 +325,44 @@ pub fn os2(face: *const Face) ?Os2 {
 	return .{ .family_class = t[30], .panose_family = t[32], .fs_type = std.mem.readInt(u16, t[8..10], .big) };
 }
 
+/// A face's weight and slant as the font file declares them.
+pub const Style = struct {
+	/// OS/2 usWeightClass (400 regular, 700 bold); 700 or 400 from head.macStyle without OS/2.
+	weight: u16,
+	/// Weight 600 (semibold) and up, or a bold flag in OS/2 fsSelection or head.macStyle.
+	bold: bool,
+	/// Italic or oblique flag in OS/2 fsSelection, or italic in head.macStyle.
+	italic: bool,
+};
+
+/// Bold and italic of a face from its tables (OS/2 usWeightClass and
+/// fsSelection, head.macStyle), not from its name: training labels for style.
+pub fn style(face: *const Face) Style {
+	var mac: u16 = 0;
+	if (face.table("head")) |h| if (h.len >= 46) {
+		mac = std.mem.readInt(u16, h[44..46], .big);
+	};
+	const mac_bold = mac & 1 != 0;
+	const mac_italic = mac & 2 != 0;
+	var weight: u16 = if (mac_bold) 700 else 400;
+	var selection: u16 = 0;
+	if (face.table("OS/2")) |t| {
+		if (t.len >= 6) {
+			const w = std.mem.readInt(u16, t[4..6], .big);
+			if (w > 0) weight = w;
+		}
+		if (t.len >= 64) selection = std.mem.readInt(u16, t[62..64], .big);
+	}
+	const italic_bit = 1 << 0;
+	const bold_bit = 1 << 5;
+	const oblique_bit = 1 << 9;
+	return .{
+		.weight = weight,
+		.bold = weight >= 600 or selection & bold_bit != 0 or mac_bold,
+		.italic = selection & (italic_bit | oblique_bit) != 0 or mac_italic,
+	};
+}
+
 pub const Axis = struct { tag: Tag, min: f32, default: f32, max: f32 };
 pub const Instance = struct { name_id: u16, coords: []f32 };
 pub const Variations = struct { axes: []Axis, instances: []Instance };
@@ -501,9 +539,9 @@ test "name table of the fixture font: family, style, copyright and license field
 	const family = (try name(gpa, &face, .family)).?;
 	defer gpa.free(family);
 	try testing.expectEqualStrings("Liberation Serif", family);
-	const style = (try name(gpa, &face, .subfamily)).?;
-	defer gpa.free(style);
-	try testing.expectEqualStrings("Regular", style);
+	const subfamily = (try name(gpa, &face, .subfamily)).?;
+	defer gpa.free(subfamily);
+	try testing.expectEqualStrings("Regular", subfamily);
 	const copyright = (try name(gpa, &face, .copyright)).?;
 	defer gpa.free(copyright);
 	try testing.expect(containsFold(copyright, "copyright"));
@@ -646,4 +684,21 @@ test "font list: entries, comments, paths with spaces and tabs; bad lines reject
 	try testing.expectError(error.BadSha256, parseFontList(gpa, "abc\t0\ttext\tF\t/x.ttf\n"));
 	try testing.expectError(error.BadListLine, parseFontList(gpa, sha ++ "\tx\ttext\tF\t/x.ttf\n"));
 	try testing.expectEqualStrings(&sha256Hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+}
+
+test "style of the fixture faces: weight class, bold and italic from OS/2 and head" {
+	const Expected = struct { bytes: []const u8, weight: u16, bold: bool, italic: bool };
+	const cases = [_]Expected{
+		.{ .bytes = serif, .weight = 400, .bold = false, .italic = false },
+		.{ .bytes = @embedFile("test_font_serif_bold"), .weight = 700, .bold = true, .italic = false },
+		.{ .bytes = @embedFile("test_font_serif_italic"), .weight = 400, .bold = false, .italic = true },
+		.{ .bytes = @embedFile("test_font_serif_bold_italic"), .weight = 700, .bold = true, .italic = true },
+	};
+	for (cases) |c| {
+		const face = try Face.init(c.bytes, 0);
+		const s = style(&face);
+		try testing.expectEqual(c.weight, s.weight);
+		try testing.expectEqual(c.bold, s.bold);
+		try testing.expectEqual(c.italic, s.italic);
+	}
 }

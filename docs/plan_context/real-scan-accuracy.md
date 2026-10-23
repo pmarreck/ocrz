@@ -1234,3 +1234,39 @@ The larger gap is reading, not marking. Ordinary words in these lines are
 misread (no case-insensitive match) 2.5% of the time (75 of 2,984);
 small-capital words 41.6% (435 of 1,046). The recognizer was never trained
 on small capitals; the renderer can now make them for training.
+
+## Training on small capitals: a matched fine-tune pair (2026-10-23)
+
+Two 2,000-step fine-tunes of ft-expanded (steps 18,500 to 20,500, seed 31,
+the same fonts, books, real lines and options as ft-expanded) that differ
+only in `--set small_caps`: 0.1 (one line in ten set with names, headings or
+an emphasized word in small capitals, src/synth/small_caps_lines.zig) or 0
+(the control, so the extra steps get no credit). Both were read with the
+public LM; NOD with `--small-caps lower`, the 600 rendered small-caps lines
+(161 held-out fonts, 15 held-out books) with `--small-caps tag`.
+
+| | small-caps recall | precision | small-caps words misread | ordinary words misread | NOD | BnL validation |
+|---|---|---|---|---|---|---|
+| ft-expanded | 0.511 | 0.997 | 435 / 1,046 (41.6%) | 75 / 2,984 (2.5%) | 1.388% | 2.176% |
+| control (small_caps 0) | 0.487 | 0.997 | 422 (40.3%) | 72 (2.4%) | 1.404% | 2.044% |
+| ftsc-10 (small_caps 0.1) | 0.826 | 0.994 | 180 (17.2%) | 84 (2.8%) | 1.412% | 2.005% |
+
+By line kind, ftsc-10 finds 0.844 of name words (control 0.502), 0.859 of
+heading words (0.508) and 0.295 of emphasized words (0.171); false marks
+rise from 1 to 4 in 2,910 unmarked words.
+
+Paired (ocrz-paired, 10,000 resamples, seed 1):
+
+| | NOD | BnL validation |
+|---|---|---|
+| control - ft-expanded | +0.016 (CI -0.039 to +0.098, p = 0.83) | -0.132 (CI -0.200 to -0.071, p = 0.0001) |
+| ftsc-10 - control | +0.008 (CI -0.076 to +0.072, p = 0.89) | -0.038 (CI -0.109 to +0.026, p = 0.31) |
+
+Training on small capitals cuts small-caps misreads from 40% to 17% and
+raises detection recall from 0.49 to 0.83 on lines the model never saw,
+without a measurable change on either real-scan set. The extra 2,000 steps
+alone improve BnL validation by 0.13 points and leave NOD unchanged. The
+rise in ordinary-word misreads (72 to 84 of 2,984) is unpaired and small;
+it needs a larger rendered set before it counts. NOD page swings are the
+usual unstable pages (h011 -156 edits, j043 +75). Cost: none at inference
+(same architecture and size); about 12 minutes of GPU time per fine-tune.
