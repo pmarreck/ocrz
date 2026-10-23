@@ -2,6 +2,8 @@
 
 
 - [ ] Fonts next: separate fonts from books (run 7 with the 45 books, or run 6b recipe + 117 books); second seed for run-to-run variance; fine-tune run7 2,000 steps to compare with ft-expanded; tune category weights
+	- [ ] Next training run carries small capitals: scaled-capital runs (names, headings, emphasis) in the training lines; rendered small-caps words are misread 41.6% vs 2.5% for ordinary words (context: docs/plan_context/real-scan-accuracy.md)
+	- [ ] Next training run carries bold and italic: per-character style labels from the bold and italic faces, a style output beside the character output (an architecture change, so a from-scratch run or a fresh head); then <b>/<i> in tag mode
 - [ ] Synthetic pages (BDFN): page composer with exact layout truth, then page-level damage, print processes and structure (context: docs/plan_context/synthetic-pages.md)
 - [ ] Handwriting generators (BDFN): ScribbleSync and other AI generators as labeled handwriting for reader marks now and handwriting recognition later; survey how each is driven, output, variety, terms (context: docs/plan_context/synthetic-pages.md)
 - [ ] Reader marks, procedural (BDFN): stroke and ink models per instrument in src/synth/marks.zig; BDFN judges side by side against the vetted reference images and the code is refined from his notes; generated images stay out of training
@@ -30,7 +32,6 @@
 - [ ] Drop capitals: find the large initial beside a paragraph start (a component spanning several line heights), read it, join it to the first line, and tag it in tag mode
 - [ ] Styled spans in --json and ALTO/hOCR output (ALTO STYLE="smallcaps bold italics")
 - [x] Small-caps detection checked off NOD (ocrz-synth-small-caps): precision 0.997, recall 0.419 -> 0.511 after mixed-case words and emphasis; NOD 1.420% -> 1.388% (p = 0.0001) (done 2026-10-22 21:30 EDT) (context: docs/plan_context/real-scan-accuracy.md)
-- [ ] Train on small capitals: rendered small-caps words are misread 41.6% vs 2.5% for ordinary words; add scaled-capital runs to training lines and retrain (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] NOD now 1.39%: letters 0.37, insertion 0.27, punctuation 0.25, moved 0.23 pt; figures read as text (j043, d014, j021); remaining small caps (all-small-caps headings, f012, c029); h011 (errata sheet on black)
 - [ ] Layout: merges rose on damaged synthetic pages (28 -> 135) with the gutter fix; find which
 - [ ] Speed: time Tesseract fast models against ocrz (best models: 2.29 s vs 0.93 s per page, one thread) (context: docs/plan_context/real-scan-accuracy.md)
