@@ -1,9 +1,10 @@
 //! Small capitals. Books set names and headings in small caps (a full
-//! capital, then capitals cut to about x-height), and answer keys transcribe
-//! them as lowercase: "Charles Booth" for C + HARLES B + OOTH. The recognizer
-//! reads the letter shapes, which are capitals, so this restores the case
-//! from the ink: letter heights measured in the line image at the positions
-//! the best CTC path puts each character.
+//! capital, then capitals cut to about x-height). The recognizer reads the
+//! letter shapes, which are capitals; this finds the small ones from the ink
+//! (letter heights measured in the line image at the positions the best CTC
+//! path puts each character) and writes them as the caller's Mode asks: as
+//! read, lowercased as some answer keys transcribe them ("Charles Booth" for
+//! C + HARLES B + OOTH), or marked with <sc> tags.
 const std = @import("std");
 const Gray = @import("image.zig").Gray;
 const Allocator = std.mem.Allocator;
@@ -31,6 +32,20 @@ const min_top_pixels = 2;
 const trim_div: u32 = 8;
 
 const Decision = enum { keep, tail, all };
+
+/// How small capitals reach the output.
+pub const Mode = enum(u32) {
+	/// As read: the recognizer reads their shapes as capitals ("CHARLES BOOTH").
+	keep = 0,
+	/// Lowercased after a word's full capital, as answer keys such as NOD
+	/// transcribe them ("Charles Booth").
+	lower = 1,
+	/// As `lower`, each run wrapped in <sc>..</sc> so a caller can restyle it
+	/// (inside, capitals are full and lowercase letters small, as CSS
+	/// font-variant: small-caps renders them); &, < and > are escaped as
+	/// &amp; &lt; &gt; so the markup parses.
+	tag = 2,
+};
 
 fn isUpper(c: u21) bool {
 	return (c >= 'A' and c <= 'Z') or (c >= 0xC0 and c <= 0xDE and c != 0xD7);
@@ -198,15 +213,16 @@ fn alignToPath(allocator: Allocator, text: []const u21, glyphs: []const Glyph) A
 	return pairs;
 }
 
-/// The reading `text` with small capitals lowercased (caller owns).
-/// `glyphs` is the line's best path (spaces included) with columns in `line`.
+/// The reading `text` with small capitals rendered as `mode` says (caller
+/// owns). `glyphs` is the line's best path (spaces included) with columns in
+/// `line`.
 /// Each character of `text` takes the ink height of the path glyph it aligns
 /// with (alignToPath), so the decision follows the reading's words and case
 /// even where the path split or joined words, or read a small capital as a
 /// lowercase letter. Characters the path did not read keep their case.
-pub fn restoreCase(allocator: Allocator, line: Gray, glyphs: []const Glyph, text: []const u8) Allocator.Error![]u8 {
+pub fn render(allocator: Allocator, line: Gray, glyphs: []const Glyph, text: []const u8, mode: Mode) Allocator.Error![]u8 {
+	if (mode == .keep) return allocator.dupe(u8, text);
 	const view = std.unicode.Utf8View.init(text) catch return allocator.dupe(u8, text);
-	if (glyphs.len == 0 or line.pixels.len == 0) return allocator.dupe(u8, text);
 	const level = inkLevel(line);
 	const baseline = baselineRow(line, level);
 
@@ -216,7 +232,8 @@ pub fn restoreCase(allocator: Allocator, line: Gray, glyphs: []const Glyph, text
 	defer chars.deinit(allocator);
 	var cps = view.iterator();
 	while (cps.nextCodepoint()) |c| try chars.append(allocator, c);
-	const pairs = try alignToPath(allocator, chars.items, glyphs);
+	const pairs = if (glyphs.len == 0 or line.pixels.len == 0) try allocator.alloc(?usize, chars.items.len) else try alignToPath(allocator, chars.items, glyphs);
+	if (glyphs.len == 0 or line.pixels.len == 0) @memset(pairs, null);
 	defer allocator.free(pairs);
 	for (chars.items, pairs) |c, pair| {
 		var l: Letter = .{ .codepoint = c };
@@ -243,24 +260,68 @@ pub fn restoreCase(allocator: Allocator, line: Gray, glyphs: []const Glyph, text
 	}
 	const decisions = try decide(allocator, letters.items, words.items);
 	defer allocator.free(decisions);
-	for (words.items, decisions) |w, d| {
+	// The word each small-capital letter belongs to, from a word's first
+	// letter to its last (punctuation around it is not small capitals).
+	const word_of = try allocator.alloc(?usize, letters.items.len);
+	defer allocator.free(word_of);
+	@memset(word_of, null);
+	for (words.items, decisions, 0..) |w, d, k| {
 		if (d == .keep) continue;
 		var seen_capital = false;
-		for (letters.items[w.start..w.end]) |*l| {
+		var first: ?usize = null;
+		var last: usize = w.start;
+		for (letters.items[w.start..w.end], w.start..) |*l, i| {
+			if (isUpper(l.codepoint) or isLower(l.codepoint)) {
+				if (first == null) first = i;
+				last = i;
+			}
 			if (!isUpper(l.codepoint)) continue;
 			if (l.aligned and (d == .all or seen_capital)) l.codepoint = toLower(l.codepoint);
 			seen_capital = true;
 		}
+		if (first) |a| @memset(word_of[a .. last + 1], k);
 	}
 
 	var out: std.ArrayList(u8) = .empty;
 	errdefer out.deinit(allocator);
-	for (letters.items) |l| {
+	var open = false;
+	for (letters.items, 0..) |l, i| {
+		if (mode == .tag) {
+			if (word_of[i] != null and !open) {
+				try out.appendSlice(allocator, "<sc>");
+				open = true;
+			} else if (word_of[i] == null and open and !runContinues(word_of, i)) {
+				try out.appendSlice(allocator, "</sc>");
+				open = false;
+			}
+			const escaped: ?[]const u8 = switch (l.codepoint) {
+				'&' => "&amp;",
+				'<' => "&lt;",
+				'>' => "&gt;",
+				else => null,
+			};
+			if (escaped) |e| {
+				try out.appendSlice(allocator, e);
+				continue;
+			}
+		}
 		var buf: [4]u8 = undefined;
 		const len = std.unicode.utf8Encode(l.codepoint, &buf) catch unreachable;
 		try out.appendSlice(allocator, buf[0..len]);
 	}
+	if (open) try out.appendSlice(allocator, "</sc>");
 	return out.toOwnedSlice(allocator);
+}
+
+/// Whether an open <sc> run stays open across the unmarked character at `i`:
+/// it does when the next marked character belongs to the very next word, so
+/// "Charles Booth" is one run.
+fn runContinues(word_of: []const ?usize, i: usize) bool {
+	const current = word_of[i - 1] orelse return false;
+	for (word_of[i..]) |w| {
+		if (w) |next| return next == current + 1;
+	}
+	return false;
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
@@ -296,10 +357,14 @@ fn testLine(allocator: Allocator, chars: []const u8, heights: []const u8) !struc
 }
 
 fn expectRestored(chars: []const u8, heights: []const u8, text: []const u8, expected: []const u8) !void {
+	try expectRendered(.lower, chars, heights, text, expected);
+}
+
+fn expectRendered(mode: Mode, chars: []const u8, heights: []const u8, text: []const u8, expected: []const u8) !void {
 	const line = try testLine(testing.allocator, chars, heights);
 	defer line.image.deinit(testing.allocator);
 	defer testing.allocator.free(line.glyphs);
-	const out = try restoreCase(testing.allocator, line.image, line.glyphs, text);
+	const out = try render(testing.allocator, line.image, line.glyphs, text, mode);
 	defer testing.allocator.free(out);
 	try testing.expectEqualStrings(expected, out);
 }
@@ -349,4 +414,23 @@ test "small capitals the path read as lowercase still count: the reading decides
 
 test "mixed-case words and single capitals are left alone" {
 	try expectRestored("John I. HORTON", "Tsss T. Tsssss", "John I. HORTON", "John I. Horton");
+}
+
+test "keep mode leaves the reading as read" {
+	try expectRendered(.keep, "CHARLES BOOTH,", "Tssssss Tssss ", "CHARLES BOOTH,", "CHARLES BOOTH,");
+	try expectRendered(.keep, "A<B & C", "T T T T", "A<B & C", "A<B & C");
+}
+
+test "tag mode marks small-capital runs, case inside as a small-caps font renders it" {
+	// Inside <sc>, capitals are full capitals and lowercase letters are small
+	// capitals (CSS font-variant: small-caps); punctuation stays outside.
+	try expectRendered(.tag, "CHARLES BOOTH,", "Tssssss Tssss ", "CHARLES BOOTH,", "<sc>Charles Booth</sc>,");
+	try expectRendered(.tag, "THE PALACE OF THE KING", "Tss Tsssss ss sss Tsss", "THE PALACE OF THE KING", "<sc>The Palace of the King</sc>");
+	try expectRendered(.tag, "John I. HORTON", "Tsss T. Tsssss", "John I. HORTON", "John I. <sc>Horton</sc>");
+	try expectRendered(.tag, "The CASK, in", "Tss ssss, ss", "The CASK, in", "The CASK, in");
+}
+
+test "tag mode escapes markup characters in the text" {
+	try expectRendered(.tag, "A<B & C>", "T T T TT", "A<B & C>", "A&lt;B &amp; C&gt;");
+	try expectRendered(.tag, "R&D BOOTH", "TTT Tssss", "R&D BOOTH", "R&amp;D <sc>Booth</sc>");
 }

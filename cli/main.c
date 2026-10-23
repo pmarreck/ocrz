@@ -57,6 +57,10 @@ static const char USAGE[] =
 	"  --lm-bonus B   Per-character insertion bonus with --lm (default 0.25)\n"
 	"  --threads N  Threads reading a page with read-page (default 0: one per\n"
 	"               CPU core, at most 16; the text is the same for any count)\n"
+	"  --small-caps MODE  Small capitals in read-line and read-page: keep\n"
+	"               (as read, in capitals; default), lower (\"Charles Booth\", as\n"
+	"               answer keys often transcribe them) or tag (\"<sc>Charles\n"
+	"               Booth</sc>\", with & < > escaped as &amp; &lt; &gt;)\n"
 	"  --json       Machine-readable output (score)\n"
 	"  --no-json    Human-readable output (default)\n"
 	"  --fold-quotes     Score typographic and straight quotation marks as\n"
@@ -214,6 +218,7 @@ typedef struct {
 	float lm_weight;
 	float insertion_bonus;
 	long threads; /* -1: the library default (one per CPU core) */
+	long small_caps; /* -1: the library default (OCRZ_SMALL_CAPS_KEEP) */
 } decode_overrides;
 
 static int command_read(const char *model_path, const char *lm_path, decode_overrides overrides, const char *image_path, int whole_page) {
@@ -250,6 +255,7 @@ static int command_read(const char *model_path, const char *lm_path, decode_over
 	if (!isnan(overrides.lm_weight)) options.lm_weight = overrides.lm_weight;
 	if (!isnan(overrides.insertion_bonus)) options.insertion_bonus = overrides.insertion_bonus;
 	if (overrides.threads >= 0) options.threads = (uint32_t)overrides.threads;
+	if (overrides.small_caps >= 0) options.small_caps = (uint32_t)overrides.small_caps;
 	status = whole_page
 		? ocrz_read_page_with(model, image.pixels, image.width, image.height, image.width, &options, &text, &text_length)
 		: ocrz_read_line_with(model, image.pixels, image.width, image.height, image.width, &options, &text, &text_length);
@@ -283,7 +289,7 @@ int main(int argc, char **argv) {
 	int json = 0, fold_quotes = 0, only_positionals = 0;
 	const char *model_path = NULL;
 	const char *lm_path = NULL;
-	decode_overrides overrides = { NAN, NAN, -1 };
+	decode_overrides overrides = { NAN, NAN, -1, -1 };
 	const char *positionals[3];
 	int positional_count = 0;
 	for (int i = 1; i < argc; i++) {
@@ -338,6 +344,16 @@ int main(int argc, char **argv) {
 			}
 			i++;
 			overrides.threads = value;
+		} else if (!only_positionals && is_flag(arg, "--small-caps", "/small-caps")) {
+			const char *mode = i + 1 < argc ? argv[i + 1] : "";
+			if (strcmp(mode, "keep") == 0) overrides.small_caps = OCRZ_SMALL_CAPS_KEEP;
+			else if (strcmp(mode, "lower") == 0) overrides.small_caps = OCRZ_SMALL_CAPS_LOWER;
+			else if (strcmp(mode, "tag") == 0) overrides.small_caps = OCRZ_SMALL_CAPS_TAG;
+			else {
+				fprintf(stderr, "ocrz: --small-caps needs keep, lower or tag\n");
+				return EXIT_USAGE;
+			}
+			i++;
 		} else if (!only_positionals && is_flag(arg, "--no-lm", "/no-lm")) {
 			lm_path = NULL;
 		} else if (is_option) {

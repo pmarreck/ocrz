@@ -64,3 +64,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [PLAN] Private track: EPUB books to deduplicated plain text in corpus/private: 709 books, 546M characters, 23 overlapping lines removed (done 2026-10-21 22:40 EDT)
 - [x] [PLAN] Private track: classify PDFs as born-digital or scanned; render born-digital pages with line boxes and text-layer truth: tools/pdf-lines, first pass 50,472 selected lines from 98 documents (done 2026-10-21 23:26 EDT) (context: docs/plan_context/pdf-lines.md)
 - [x] [PLAN] NOD error breakdown vs Tesseract by class: tools/error-breakdown; half the gap was reading order (moved 0.61 vs 0.12 pt) (done 2026-10-22 13:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] [PLAN] Layout: monospaced single-column pages split at every word gap by XY-cut: fixed by the gutter-support rule (monospace P 0.15 -> 0.62, R 0.51 -> 0.91) (done 2026-10-22 13:55 EDT)

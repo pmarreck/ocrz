@@ -1170,3 +1170,33 @@ with a taller first letter ("NON VVLTVS INSTANTIS TVRANNI") read as small
 caps. read-line is left without it. Which convention ocrz outputs is a
 policy choice for BDFN (the PLAN's small-caps label item): NOD-style case
 restoration, BnL-style capitals, or an output option.
+
+## Small capitals as an output choice (2026-10-22)
+
+The answer keys disagree on small capitals: NOD lowercases them ("Charles
+Booth") and BnL keeps them as capitals. The engine therefore separates
+detection from spelling. Detection (small_caps.zig) is unchanged; the caller
+picks how detected runs are written (`--small-caps`, `ocrz_read_options.small_caps`):
+
+| Mode | "CHARLES BOOTH," on the page | Notes |
+|---|---|---|
+| keep (default) | CHARLES BOOTH, | the reading as the recognizer gives it; no glyph measurement runs |
+| lower | Charles Booth, | NOD's convention |
+| tag | `<sc>Charles Booth</sc>,` | inside the tag, capitals are full capitals and lowercase letters small capitals, as CSS font-variant: small-caps draws them; `&`, `<`, `>` are escaped everywhere |
+
+Tag mode keeps lowercase inside the run, so a reader can still tell a full
+capital from a small one; uppercasing inside the tags gives the BnL form and
+stripping them gives the NOD form. Punctuation around a word stays outside
+its run, and consecutive small-capital words share one run.
+
+Checks on the 322 NOD pages (one thread, public LM): keep is byte-identical
+to the readings before small caps existed (1.650%); lower is byte-identical
+to the 1.420% readings; tag with the tags stripped and entities unescaped is
+byte-identical to lower on every page (146 lines carry a run). NOD scores
+now use `--small-caps lower`, the convention of that answer key. Tesseract
+5.5.3 with the best (LSTM) models wrote no font or style attributes in hOCR
+with hocr_font_info=1 on the one page tried.
+
+The rule was tuned and scored on NOD pages, so its accuracy elsewhere is
+unmeasured; rendered small-capital lines with known runs are the planned
+check (PLAN.md).

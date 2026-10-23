@@ -89,14 +89,25 @@ pub fn lineLogitsWith(allocator: Allocator, scratch: *model.InferScratch(f32), a
 /// network, best-path CTC decode, and return UTF-8 text (caller owns).
 /// Lines too narrow to yield a CTC frame read as empty.
 pub fn readLine(allocator: Allocator, architecture: []const model.Layer, params: []const f32, line: Gray) ReadError![]u8 {
-	return readLineWith(allocator, architecture, params, line, null);
+	return readLineWith(allocator, architecture, params, line, null, .keep);
 }
 
 /// readLine, decoded by the word layer when one is given (decodeLogits).
-pub fn readLineWith(allocator: Allocator, architecture: []const model.Layer, params: []const f32, line: Gray, word_layer: ?WordLayer) ReadError![]u8 {
+pub fn readLineWith(allocator: Allocator, architecture: []const model.Layer, params: []const f32, line: Gray, word_layer: ?WordLayer, small_caps_mode: small_caps.Mode) ReadError![]u8 {
 	const lg = try lineLogits(allocator, architecture, params, line);
 	defer allocator.free(lg.scores);
-	return decodeLogits(allocator, lg, word_layer);
+	const decoded = try decodeLogits(allocator, lg, word_layer);
+	return renderSmallCaps(allocator, lg, line, decoded, small_caps_mode);
+}
+
+/// Takes `decoded` (owned) and returns it with small capitals rendered as
+/// `mode` says (small_caps.zig), measured at the best path's glyph columns.
+fn renderSmallCaps(allocator: Allocator, lg: Logits, line: Gray, decoded: []u8, mode: small_caps.Mode) ReadError![]u8 {
+	if (mode == .keep) return decoded;
+	defer allocator.free(decoded);
+	const glyphs = try pathGlyphs(allocator, lg, line.width, line.height);
+	defer allocator.free(glyphs);
+	return small_caps.render(allocator, line, glyphs, decoded, mode);
 }
 
 const lm_file = @import("lm_file.zig");
@@ -247,8 +258,9 @@ pub const PageOptions = struct {
 	min_confidence: f64 = 0.6,
 	/// Decode each line with this word layer (decodeLogits); null reads best path.
 	word_layer: ?WordLayer = null,
-	/// Lowercase small capitals, measured in the line image (small_caps.zig).
-	small_caps: bool = true,
+	/// How small capitals reach the text, measured in the line image
+	/// (small_caps.zig).
+	small_caps: small_caps.Mode = .keep,
 	/// Worker threads for the page and its lines; 0 is one per CPU core, at
 	/// most parallel.max_auto_threads. Builds
 	/// without threads (WASM) read with one.
@@ -303,11 +315,7 @@ fn readOneLine(allocator: Allocator, scratch: *model.InferScratch(f32), architec
 		allocator.free(decoded);
 		return .{};
 	}
-	if (!options.small_caps) return .{ .text = decoded, .confidence = confidence };
-	defer allocator.free(decoded);
-	const glyphs = try pathGlyphs(allocator, lg, line.width, line.height);
-	defer allocator.free(glyphs);
-	return .{ .text = try small_caps.restoreCase(allocator, line, glyphs, decoded), .confidence = confidence };
+	return .{ .text = try renderSmallCaps(allocator, lg, line, decoded, options.small_caps), .confidence = confidence };
 }
 
 /// Lines of one page shared out to workers: each takes the next unread index
@@ -797,7 +805,7 @@ test "reading a line or a page with a word layer returns valid UTF-8, and nothin
 	const layer: WordLayer = .{ .lm = &lm_model };
 	const img = try stripes(testing.allocator, 300, 32);
 	defer img.deinit(testing.allocator);
-	const text = try readLineWith(testing.allocator, &default_architecture, params, img, layer);
+	const text = try readLineWith(testing.allocator, &default_architecture, params, img, layer, .keep);
 	defer testing.allocator.free(text);
 	try testing.expect(std.unicode.utf8ValidateSlice(text));
 	const no_frames = try decodeLogits(testing.allocator, .{ .scores = &.{}, .frames = 0, .classes = charset.class_count }, layer);

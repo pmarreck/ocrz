@@ -130,7 +130,22 @@ typedef struct {
 	float lattice_beam;       /* default 5 nats kept below each frame's best; finite, >= 0 */
 	uint32_t threads;         /* default 0: one per CPU core, at most 16; read_page only, with or
 	                             without an lm; the text is the same for any count */
+	uint32_t small_caps;      /* default 0 (OCRZ_SMALL_CAPS_KEEP); one of OCRZ_SMALL_CAPS_* */
 } ocrz_read_options;
+
+/*
+ * How small capitals (names and headings cut to about x-height after a full
+ * capital) reach the text, judged from each letter's ink height:
+ * KEEP  as read, in capitals: "CHARLES BOOTH"
+ * LOWER lowercased after each word's full capital: "Charles Booth"
+ * TAG   as LOWER inside <sc>...</sc>: "<sc>Charles Booth</sc>"; inside, capitals
+ *       are full capitals and lowercase letters small capitals (as CSS
+ *       font-variant: small-caps draws them), and the whole text has &, < and >
+ *       escaped as &amp; &lt; &gt; so the markup parses.
+ */
+#define OCRZ_SMALL_CAPS_KEEP 0
+#define OCRZ_SMALL_CAPS_LOWER 1
+#define OCRZ_SMALL_CAPS_TAG 2
 
 /* Write the defaults above into *options (no-op for NULL). */
 void ocrz_read_options_default(ocrz_read_options *options);

@@ -8,7 +8,6 @@
 - [ ] Seeded generation via the sibling random project (BDFN): its Zig core gives bit-identical streams across OSes and CPUs, so training data regenerates identically on every machine; swap it in behind the injected std.Random where float math is also checked for cross-machine equality
 - [ ] Smartphone photos of sheets among real objects (desk items, pens, wood, tile), perspective and lighting (BDFN) (context: docs/plan_context/synthetic-pages.md)
 - [ ] Layout baseline on 200 held-out synthetic pages (text weights): clean P 0.59 R 0.89 at IoU 0.5 (proportional P 0.88 R 0.97, monospace P 0.15 R 0.51); default damage P 0.50 R 0.78; read-page CER 4.6% clean, 28.0% damaged
-- [x] Layout: monospaced single-column pages split at every word gap by XY-cut: fixed by the gutter-support rule (monospace P 0.15 -> 0.62, R 0.51 -> 0.91) (done 2026-10-22 13:55 EDT)
 - [ ] Layout: thin weights (Thin, Hairline, Fira Two/Four) give zero lines on some pages; decide whether they belong in page training data
 - [ ] Deskew: level multi-column pages with unaligned baselines estimate up to 0.8 degrees of skew; mean error 0.33 degrees on damaged pages
 - [ ] Damaged-page CER is dominated by line order and omissions, not misreads (one page inspected); measure order separately from character errors
@@ -27,7 +26,12 @@
 - [ ] Layout: text wrapped beside a picture mid-paragraph (j013) reads the photo across its lines; a look-ahead window below row gaps in headingSplit fixed j013 (89 -> 17 edits) but cost damaged synthetic precision 0.78 -> 0.70 (window 4 lines: worse everywhere); needs a picture-side test, reverted
 - [ ] Layout: three-column tables (h036 "1. Anna; | married | Dunham.") still read column-wise; a ragged-line-end rule (median line end 2+ line heights short of the gap) fixed them but merged synthetic text columns (clean merges 0 -> 2,465), reverted
 - [x] Small capitals restored from ink height (src/small_caps.zig): NOD 1.650% -> 1.420% (p = 0.0001), Tesseract-best 1.520% (paired -0.10, p = 0.39); no measurable time cost (done 2026-10-22 17:25 EDT) (context: docs/plan_context/real-scan-accuracy.md)
-- [ ] NOD now 1.42%: letters 0.37, insertion 0.27, punctuation 0.25, moved 0.23 pt; figures read as text (j043, d014, j021); remaining small caps (all-small-caps headings, f012, c029); BnL keeps small caps as capitals, so read-line is left without the rule (policy question); h011 (errata sheet on black)
+- [x] Small capitals as an output choice: --small-caps keep (default), lower (NOD convention) or tag (<sc>Charles Booth</sc>, entities escaped); NOD lower and keep byte-identical to the previous readings (done 2026-10-22 21:15 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Bold and italic detection and <b>/<i> tags, trained from the bold and italic faces in the font set; small-caps emphasis in running text ("The CASK") tagged too
+- [ ] Drop capitals: find the large initial beside a paragraph start (a component spanning several line heights), read it, join it to the first line, and tag it in tag mode
+- [ ] Styled spans in --json and ALTO/hOCR output (ALTO STYLE="smallcaps bold italics")
+- [ ] Small-caps detection checked off NOD: rendered small-caps lines with known spans (precision and recall), since the rule was tuned and scored on NOD
+- [ ] NOD now 1.42%: letters 0.37, insertion 0.27, punctuation 0.25, moved 0.23 pt; figures read as text (j043, d014, j021); remaining small caps (all-small-caps headings, f012, c029); h011 (errata sheet on black)
 - [ ] Layout: merges rose on damaged synthetic pages (28 -> 135) with the gutter fix; find which
 - [ ] Speed: time Tesseract fast models against ocrz (best models: 2.29 s vs 0.93 s per page, one thread) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Speed: read-page reads lines on worker threads (--threads, default one per core; text identical for any count): 1.13 -> 0.47 s/page at 16 threads (done 2026-10-22 17:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)

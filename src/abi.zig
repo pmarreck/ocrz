@@ -201,6 +201,8 @@ pub const ReadOptions = extern struct {
 	lattice_beam: f32,
 	/// Worker threads for a page (0: one per CPU core); see PageOptions.threads.
 	threads: u32,
+	/// A core.small_caps.Mode value (0 keep, 1 lower, 2 tag).
+	small_caps: u32,
 };
 
 /// Largest accepted beam width (cost grows linearly with it).
@@ -219,6 +221,7 @@ pub fn readOptionsDefault(out: ?*ReadOptions) void {
 		.min_word_length = @intCast(d.beam.min_word_length),
 		.lattice_beam = d.lattice_beam,
 		.threads = 0,
+		.small_caps = @intFromEnum(core.small_caps.Mode.keep),
 	};
 }
 
@@ -267,15 +270,16 @@ fn readWith(comptime page: bool, allocator: std.mem.Allocator, model: ?*const Mo
 	const text_out = text orelse return .invalid_argument;
 	const len_out = text_length orelse return .invalid_argument;
 	const word_layer = wordLayerOf(options) catch return .invalid_argument;
+	const small_caps = std.enums.fromInt(core.small_caps.Mode, if (options) |o| o.small_caps else 0) orelse return .invalid_argument;
 	if (width == 0 or height == 0 or stride < width) return .invalid_image;
 	if (@as(u64, width) * height > core.image.max_pixels) return .invalid_image;
 	const line = core.image.Gray.init(allocator, width, height) catch return .out_of_memory;
 	defer line.deinit(allocator);
 	for (0..height) |y| @memcpy(line.pixels[y * width ..][0..width], src[y * stride ..][0..width]);
 	const read = if (page)
-		core.recognize.readPageWith(allocator, m.architecture, m.params, line, .{ .word_layer = word_layer, .threads = if (options) |o| o.threads else 0 })
+		core.recognize.readPageWith(allocator, m.architecture, m.params, line, .{ .word_layer = word_layer, .threads = if (options) |o| o.threads else 0, .small_caps = small_caps })
 	else
-		core.recognize.readLineWith(allocator, m.architecture, m.params, line, word_layer);
+		core.recognize.readLineWith(allocator, m.architecture, m.params, line, word_layer, small_caps);
 	const result = read catch |err| return switch (err) {
 		error.OutOfMemory => .out_of_memory,
 		error.InvalidModel => .invalid_model,

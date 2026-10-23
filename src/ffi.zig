@@ -297,6 +297,7 @@ test "read options default to the measured decoder settings without an LM" {
 	try testing.expectEqual(@as(u32, 3), o.min_word_length);
 	try testing.expectEqual(@as(f32, 5), o.lattice_beam);
 	try testing.expectEqual(@as(u32, 0), o.threads);
+	try testing.expectEqual(@as(u32, 0), o.small_caps);
 	ocrz_read_options_default(null);
 }
 
@@ -345,7 +346,7 @@ test "reading with options: no LM equals plain reading, an LM equals the core wo
 		const want = if (page)
 			try core.recognize.readPageWith(testing.allocator, m.handle.architecture, m.handle.params, .{ .width = w, .height = h, .pixels = &pixels }, .{ .word_layer = layer })
 		else
-			try core.recognize.readLineWith(testing.allocator, m.handle.architecture, m.handle.params, gray, layer);
+			try core.recognize.readLineWith(testing.allocator, m.handle.architecture, m.handle.params, gray, layer, .keep);
 		defer testing.allocator.free(want);
 		try testing.expect(want.len > 0);
 		try testing.expectEqualStrings(want, if (text) |t| t[0..len] else "");
@@ -428,6 +429,10 @@ test "reading rejects decoding options outside their ranges" {
 	options.beam_width = 0;
 	try testing.expectEqual(Status.ok, ocrz_read_line_with(m.handle, &pixels, 60, 20, 60, &options, &text, &len));
 	ocrz_text_free(text, len);
+	// A small-caps mode outside OCRZ_SMALL_CAPS_* is refused, LM or not.
+	options.small_caps = 3;
+	try testing.expectEqual(Status.invalid_argument, ocrz_read_line_with(m.handle, &pixels, 60, 20, 60, &options, &text, &len));
+	try testing.expectEqual(Status.invalid_argument, ocrz_read_page_with(m.handle, &pixels, 60, 20, 60, &options, &text, &len));
 }
 
 test "quote-folded scores through the C ABI" {
