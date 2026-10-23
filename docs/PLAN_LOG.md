@@ -70,3 +70,6 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 ## Retired 2026-10-23
 
 - [x] [PLAN] Fine-tune ft-expanded on BnL + 50k private PDF lines vs matched control: PDF lines hurt BnL (+0.17, p = 0.0001), NOD flat; control (more steps) BnL -0.13 (done 2026-10-22 14:00 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] [PLAN] Layout: refined line height is the height-weighted median of runs up to 4 first estimates (hatching made a086 read 9 px): NOD 2.18% -> 1.71% (p = 0.0001), 0.19 pt behind Tesseract (done 2026-10-22 14:10 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] [PLAN] read-page drops lines read as a lone vertical stroke (I l | 1 !): NOD 1.677% -> 1.650% (p = 0.0002) (done 2026-10-22 14:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] [PLAN] Layout: a supported gap with a side 1-6 line heights wide is a table, read row by row: NOD 1.715% -> 1.677% (p = 0.047) (done 2026-10-22 14:20 EDT) (context: docs/plan_context/real-scan-accuracy.md)

@@ -1,8 +1,27 @@
 # PLAN
 
 
+- [ ] Experiment program (BDFN, 2026-10-23): keep the GPU and cores busy; screen each idea as a matched 2,000-step fine-tune, combine the winners, then a full retrain with two seeds (context: docs/plan_context/experiments.md)
+	- [ ] Larger held-out sets: more BnL validation lines and NOD pages, rendered sets; record the smallest detectable difference per set
+		- [x] UNLV-ISRI 3B (1,385 pages, zone crops; ft-expanded 8.05% vs Tesseract best 2.36%) and 8 NOD noise variants as eval-only sets (done 2026-10-23 12:15 EDT)
+		- [ ] IMPACT/BHL (2,165 antiqua book pages, CC-BY 3.0) and Tapuscorpus (154 French typewritten pages, CC-BY 4.0)
+	- [x] Layout: erase dot screens and salt-and-pepper specks; fixed-pitch double spaces no longer split lines or make false columns (UNLV 8.05% -> 6.48%, NOD 1.388% -> 1.298%, NOD salt-and-pepper 100% -> 25.6%) (done 2026-10-23 13:35 EDT)
+	- [ ] Tables read row by row, as UNLV truth and Tesseract read them (doe3 table pages 33.5% vs Tesseract 8.7%)
+	- [ ] Typewritten text recognition: doe3 pages without tables 4.11% vs Tesseract 1.82%
+	- [ ] Heavy blur: NOD color blur 45.2% vs Tesseract 22.9%
+	- [ ] Final phase: anneal on data closest to real scans (real_fraction 0.3, heavier damage) vs the matched control
+	- [ ] Mix frequency: category shares at real frequency to a power (0.3, 0.5, 0.7) vs current weights
+	- [ ] Curriculum: easy-to-hard damage ramp in a full run vs shuffled
+	- [ ] Scaling sweep: width and depth at 0.5x/1x/2x/4x parameters; error vs lines/s; Tesseract's speed as the bar, 8-10 MB as the size ceiling
+		- [x] Architecture ids 11-16: 0.5x, 0.75x, 1.5x, 2x widths and 4 temporal convolutions at 1x and 1.5x (done 2026-10-23 11:45 EDT)
+	- [ ] Input height 48 and 64 vs 32
+	- [ ] int8 weights: size and speed vs accuracy
+	- [ ] Distillation: large teacher into the shipped size
+	- [ ] Style outputs beyond bold/italic: serif/sans, fixed/proportional, double-story a/g
+	- [ ] Font identification: a map of font name to probability for names above a threshold, empty when none clears it
 - [ ] Fonts next: separate fonts from books (run 7 with the 45 books, or run 6b recipe + 117 books); second seed for run-to-run variance; fine-tune run7 2,000 steps to compare with ft-expanded; tune category weights
 	- [x] Small capitals in training lines (--set small_caps=0.1): fine-tune ftsc-10 cuts rendered small-caps misreads 40% -> 17%, detection recall 0.49 -> 0.83; NOD and BnL unchanged vs a matched control (done 2026-10-23 09:30 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+	- [ ] Real small-caps fonts in place of shrunk capitals: pick SC faces by glyph measurement (lowercase capital-shaped and shorter than capitals; drop Chinese "SC" and swash faces), split by family, build a held-out real-SC test set, rescore ft-expanded/control/ftsc-10 on it, then retrain; drop EB Garamond SC from plain-text lines (it trains small-cap glyphs as lowercase)
 	- [ ] Decide the default model: ftsc-10 (small caps) vs ft-expanded; check ordinary-word misreads (72 -> 84 of 2,984) on a larger rendered set first
 	- [ ] Bold and italic: a style head on the frozen recognizer features (two per-frame outputs, bold and italic; word style by majority of its frames); labels from font tables (font_info.style) on family-mixed rendered lines; then <b>/<i> in tag mode
 - [ ] Synthetic pages (BDFN): page composer with exact layout truth, then page-level damage, print processes and structure (context: docs/plan_context/synthetic-pages.md)
@@ -18,12 +37,9 @@
 - [ ] Synthetic text: Gutenberg ASCII "--" becomes an em dash (and similar typesetting conventions) when rendered as print, for lines and pages
 - [ ] Synthetic pages next: illegible marking for destructive damage (tears, staples), reader marks, print processes, structure (drop caps, TOC leaders, mixed scripts)
 - [ ] LM weight per line (BDFN design: dialable layers): BnL prefers weight ~0.08, NOD 0.22 (both significant); scale the weight by how well the LM knows the line (per-character log probability of the best path, or detected language), judged on both sets (context: docs/plan_context/real-scan-accuracy.md)
-- [x] Layout: refined line height is the height-weighted median of runs up to 4 first estimates (hatching made a086 read 9 px): NOD 2.18% -> 1.71% (p = 0.0001), 0.19 pt behind Tesseract (done 2026-10-22 14:10 EDT) (context: docs/plan_context/real-scan-accuracy.md)
-- [x] read-page drops lines read as a lone vertical stroke (I l | 1 !): NOD 1.677% -> 1.650% (p = 0.0002) (done 2026-10-22 14:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Line confidence threshold: NOD prefers 0.7 (-0.09) but synthetic pages do not; needs a real-page tuning set apart from NOD (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Third arm (BnL only at real_fraction 0.35): fewer synthetic lines did not hurt (BnL -0.06 vs control); the PDF lines cost +0.235 BnL (p = 0.0001) (done 2026-10-22 15:00 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] PDF lines next: degrade the crops with the synthetic damage pipeline; per-directory shares for --real; then a fine-tune vs ftx-bnl35
-- [x] Layout: a supported gap with a side 1-6 line heights wide is a table, read row by row: NOD 1.715% -> 1.677% (p = 0.047) (done 2026-10-22 14:20 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Layout: text wrapped beside a picture mid-paragraph (j013) reads the photo across its lines; a look-ahead window below row gaps in headingSplit fixed j013 (89 -> 17 edits) but cost damaged synthetic precision 0.78 -> 0.70 (window 4 lines: worse everywhere); needs a picture-side test, reverted
 - [ ] Layout: three-column tables (h036 "1. Anna; | married | Dunham.") still read column-wise; a ragged-line-end rule (median line end 2+ line heights short of the gap) fixed them but merged synthetic text columns (clean merges 0 -> 2,465), reverted
 - [x] Small capitals restored from ink height (src/small_caps.zig): NOD 1.650% -> 1.420% (p = 0.0001), Tesseract-best 1.520% (paired -0.10, p = 0.39); no measurable time cost (done 2026-10-22 17:25 EDT) (context: docs/plan_context/real-scan-accuracy.md)

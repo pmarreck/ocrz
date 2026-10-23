@@ -119,4 +119,6 @@ them.
 | BDFN's private scans (corpus/private, never committed) | Private | Valid-word comparison against Tesseract |
 | Tesseract 5.5.3 with tessdata_best eng, deu, fra | Apache-2.0 | Reference engine |
 | Noisy OCR Dataset (NOD), Old Books: clean color and bilevel pages with ground truth (zenodo.org/records/5068735) | CC-BY-4.0 (attribution if results or data are published) | Out-of-source page-level test set |
+| NOD Old Books noise variants 03, 04, 06, 07, 08 (color) and 09, 10, 11 (bilevel): the same 322 pages with blur, weak ink, watermarks, scribbles, ink stains and salt-and-pepper noise (zenodo.org/records/5068735) | CC-BY-4.0 | Robustness test set |
+| UNLV-ISRI OCR test data, 3B sets bus, doe3, mag, news (1,385 English pages: business letters, typewritten DOE reports, magazines, newspapers; sourceforge.net/projects/isri-ocr-evaluation-tools-alt) | Apache 2.0 (Google Code archive project metadata) | Page test set, read zone by zone as Tesseract's UNLV tests do |
 | Apple Vision (macOS 26 Vision framework, run on BDFN's Mac) | Apple software license; used only to produce comparison readings | Reference engine |

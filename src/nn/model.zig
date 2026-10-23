@@ -49,6 +49,40 @@ pub fn wideContextArchitecture(comptime classes: usize) [22]Layer {
 	return base[0..19].* ++ [_]Layer{ .{ .conv = .{ .in_channels = 256, .out_channels = 256, .kernel_h = 1, .kernel_w = 5 } }, .relu } ++ base[19..20].*;
 }
 
+/// Widths and depth of the default layout, for scaling sweeps (model size vs accuracy vs speed).
+pub const Scale = struct {
+	/// Output channels of the five 3x3 convolutions.
+	convs: [5]usize,
+	/// Channels of each 1x5 temporal convolution after the fold.
+	temporal: usize,
+	temporal_layers: usize,
+};
+
+/// The default architecture's layout (same pools, so the same 4x frame rate)
+/// with every width and the number of temporal convolutions set by `scale`.
+pub fn scaledArchitecture(comptime classes: usize, comptime scale: Scale) [16 + 2 * scale.temporal_layers]Layer {
+	const c = scale.convs;
+	const folded = c[4] * 2;
+	var arch: [16 + 2 * scale.temporal_layers]Layer = undefined;
+	const head = [_]Layer{
+		.{ .conv = .{ .in_channels = 1, .out_channels = c[0], .kernel_h = 3, .kernel_w = 3 } }, .relu, .{ .pool = .{ .h = 2, .w = 2 } },
+		.{ .conv = .{ .in_channels = c[0], .out_channels = c[1], .kernel_h = 3, .kernel_w = 3 } }, .relu, .{ .pool = .{ .h = 2, .w = 2 } },
+		.{ .conv = .{ .in_channels = c[1], .out_channels = c[2], .kernel_h = 3, .kernel_w = 3 } }, .relu,
+		.{ .conv = .{ .in_channels = c[2], .out_channels = c[3], .kernel_h = 3, .kernel_w = 3 } }, .relu, .{ .pool = .{ .h = 2, .w = 1 } },
+		.{ .conv = .{ .in_channels = c[3], .out_channels = c[4], .kernel_h = 3, .kernel_w = 3 } }, .relu, .{ .pool = .{ .h = 2, .w = 1 } },
+		.fold,
+	};
+	@memcpy(arch[0..head.len], &head);
+	var in = folded;
+	for (0..scale.temporal_layers) |i| {
+		arch[head.len + 2 * i] = .{ .conv = .{ .in_channels = in, .out_channels = scale.temporal, .kernel_h = 1, .kernel_w = 5 } };
+		arch[head.len + 2 * i + 1] = .relu;
+		in = scale.temporal;
+	}
+	arch[arch.len - 1] = .{ .conv = .{ .in_channels = in, .out_channels = classes, .kernel_h = 1, .kernel_w = 1 } };
+	return arch;
+}
+
 pub const Shape = struct { channels: usize, height: usize, width: usize };
 
 fn layerOutput(layer: Layer, s: Shape) error{InvalidShape}!Shape {
@@ -439,6 +473,24 @@ test "architecture v2 doubles the CTC frame rate with identical parameter shapes
 	const out = try outputShape(&v2, .{ .channels = 1, .height = 32, .width = 400 });
 	try testing.expectEqual(Shape{ .channels = 100, .height = 1, .width = 200 }, out);
 	try testing.expectEqual(parameterCount(&v1), parameterCount(&v2));
+}
+
+test "a scaled architecture at the default widths and depth is the default architecture" {
+	const scaled = scaledArchitecture(100, .{ .convs = .{ 32, 64, 96, 96, 128 }, .temporal = 256, .temporal_layers = 2 });
+	try testing.expectEqualSlices(Layer, &defaultArchitecture(100), &scaled);
+}
+
+test "scaled architectures keep the frame rate; doubling every width about quadruples parameters" {
+	const base = scaledArchitecture(100, .{ .convs = .{ 32, 64, 96, 96, 128 }, .temporal = 256, .temporal_layers = 2 });
+	const wide = scaledArchitecture(100, .{ .convs = .{ 64, 128, 192, 192, 256 }, .temporal = 512, .temporal_layers = 2 });
+	const deep = scaledArchitecture(100, .{ .convs = .{ 32, 64, 96, 96, 128 }, .temporal = 256, .temporal_layers = 4 });
+	for ([_][]const Layer{ &base, &wide, &deep }) |arch| {
+		const out = try outputShape(arch, .{ .channels = 1, .height = 32, .width = 400 });
+		try testing.expectEqual(Shape{ .channels = 100, .height = 1, .width = 100 }, out);
+	}
+	const ratio = @as(f64, @floatFromInt(parameterCount(&wide))) / @as(f64, @floatFromInt(parameterCount(&base)));
+	try testing.expect(ratio > 3.5 and ratio < 4.1);
+	try testing.expectEqual(parameterCount(&base) + 2 * (256 * 256 * 5 + 256), parameterCount(&deep));
 }
 
 test "infer returns exactly the logits forward and logits return" {

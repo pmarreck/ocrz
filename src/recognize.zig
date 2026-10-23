@@ -36,11 +36,36 @@ pub const dense_architecture_id: u16 = 2;
 pub const wide_context_architecture = model.wideContextArchitecture(charset.class_count);
 pub const wide_context_architecture_id: u16 = 3;
 
+/// Scaling sweep (ids 11-16): the default layout at 0.5x, 0.75x, 1.5x and 2x
+/// widths, and with four temporal convolutions at 1x and 1.5x widths.
+const sweep = struct {
+	fn arch(comptime m: f32, comptime temporal_layers: usize) [16 + 2 * temporal_layers]model.Layer {
+		const w = struct {
+			fn of(comptime base: usize) usize {
+				return @intFromFloat(@as(f32, @floatFromInt(base)) * m);
+			}
+		}.of;
+		return model.scaledArchitecture(charset.class_count, .{ .convs = .{ w(32), w(64), w(96), w(96), w(128) }, .temporal = w(256), .temporal_layers = temporal_layers });
+	}
+	const w050 = arch(0.5, 2);
+	const w075 = arch(0.75, 2);
+	const w150 = arch(1.5, 2);
+	const w200 = arch(2, 2);
+	const deep4 = arch(1, 4);
+	const w150_deep4 = arch(1.5, 4);
+};
+
 pub fn architectureFor(id: u16) ?[]const model.Layer {
 	return switch (id) {
 		default_architecture_id => &default_architecture,
 		dense_architecture_id => &dense_architecture,
 		wide_context_architecture_id => &wide_context_architecture,
+		11 => &sweep.w050,
+		12 => &sweep.w075,
+		13 => &sweep.w150,
+		14 => &sweep.w200,
+		15 => &sweep.deep4,
+		16 => &sweep.w150_deep4,
 		else => null,
 	};
 }
@@ -492,6 +517,19 @@ test "stroke noise as a classifier over sets of line readings" {
 	const kept = [_][]const u8{ "", "I am", "II", "Il", "a", "1.", "CHAPTER I", "10", "i", "L", "—", "I.", "|I" };
 	for (noise) |t| try testing.expect(isStrokeNoise(t));
 	for (kept) |t| try testing.expect(!isStrokeNoise(t));
+}
+
+test "scaling-sweep architecture ids 11-16 read 32-pixel lines at the default frame rate, smallest to largest" {
+	var last: usize = 0;
+	for ([_]u16{ 11, 12, default_architecture_id, 15, 13, 16, 14 }) |id| {
+		const arch = architectureFor(id) orelse return error.TestUnexpectedResult;
+		const out = try model.outputShape(arch, .{ .channels = 1, .height = line_height, .width = 400 });
+		try testing.expectEqual(model.Shape{ .channels = charset.class_count, .height = 1, .width = 100 }, out);
+		const count = model.parameterCount(arch);
+		try testing.expect(count > last);
+		last = count;
+	}
+	try testing.expect(last < 10_000_000);
 }
 
 test "ink stretches the darkest pixel to 1 and the lightest to 0" {

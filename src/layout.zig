@@ -232,13 +232,16 @@ fn findRoot(parent: []u32, label: u32) u32 {
 	return root;
 }
 
-/// Erases ink components (8-connected, two-pass union-find labeling) far
-/// larger than a text line: picture frames, engravings whose hatching
-/// connects, large solid shapes, which otherwise hide the gutters between
-/// pictures and text.
-fn removeLargeComponents(allocator: Allocator, ink: []bool, width: u32, height: u32, line_height: u32) Allocator.Error!void {
+/// 8-connected ink components by two-pass union-find labeling: one root
+/// label per ink pixel (0 = paper), labels below `count`. Caller frees labels.
+const Components = struct {
+	labels: []u32,
+	count: usize,
+};
+
+fn labelComponents(allocator: Allocator, ink: []const bool, width: u32, height: u32) Allocator.Error!Components {
 	const labels = try allocator.alloc(u32, ink.len);
-	defer allocator.free(labels);
+	errdefer allocator.free(labels);
 	var parent: std.ArrayList(u32) = .empty;
 	defer parent.deinit(allocator);
 	try parent.append(allocator, 0); // label 0 is background
@@ -273,26 +276,101 @@ fn removeLargeComponents(allocator: Allocator, ink: []bool, width: u32, height: 
 		}
 		labels[i] = label;
 	};
-	const count = parent.items.len;
-	const Bounds = struct { x0: u32, y0: u32, x1: u32, y1: u32 };
-	const bounds = try allocator.alloc(Bounds, count);
-	defer allocator.free(bounds);
-	@memset(bounds, .{ .x0 = std.math.maxInt(u32), .y0 = std.math.maxInt(u32), .x1 = 0, .y1 = 0 });
-	for (labels, 0..) |*l, i| {
-		if (l.* == 0) continue;
-		l.* = findRoot(parent.items, l.*);
-		const b = &bounds[l.*];
+	for (labels) |*l| {
+		if (l.* != 0) l.* = findRoot(parent.items, l.*);
+	}
+	return .{ .labels = labels, .count = parent.items.len };
+}
+
+const Bounds = struct { x0: u32, y0: u32, x1: u32, y1: u32, area: u32 };
+
+/// Bounding box and pixel count of every component label.
+fn componentBounds(allocator: Allocator, c: Components, width: u32) Allocator.Error![]Bounds {
+	const bounds = try allocator.alloc(Bounds, c.count);
+	@memset(bounds, .{ .x0 = std.math.maxInt(u32), .y0 = std.math.maxInt(u32), .x1 = 0, .y1 = 0, .area = 0 });
+	for (c.labels, 0..) |l, i| {
+		if (l == 0) continue;
+		const b = &bounds[l];
 		const x: u32 = @intCast(i % width);
 		const y: u32 = @intCast(i / width);
 		b.x0 = @min(b.x0, x);
 		b.y0 = @min(b.y0, y);
 		b.x1 = @max(b.x1, x + 1);
 		b.y1 = @max(b.y1, y + 1);
+		b.area += 1;
 	}
-	for (ink, labels) |*i, l| {
+	return bounds;
+}
+
+/// Erases ink components far larger than a text line: picture frames,
+/// engravings whose hatching connects, large solid shapes, which otherwise
+/// hide the gutters between pictures and text.
+fn removeLargeComponents(allocator: Allocator, ink: []bool, width: u32, height: u32, line_height: u32) Allocator.Error!void {
+	const c = try labelComponents(allocator, ink, width, height);
+	defer allocator.free(c.labels);
+	const bounds = try componentBounds(allocator, c, width);
+	defer allocator.free(bounds);
+	for (ink, c.labels) |*i, l| {
 		if (l == 0) continue;
 		const b = bounds[l];
 		if (b.y1 - b.y0 > max_component_line_multiple * line_height or b.x1 - b.x0 > max_component_width_line_multiple * line_height) i.* = false;
+	}
+}
+
+/// A speck: a component at most this many pixels across and `speck_area` in area.
+const speck_side = 3;
+const speck_area = 6;
+/// Specks are counted in `screen_bin`-pixel bins; a speck with `screen_specks`
+/// or more specks within `screen_radius` bins of its own (a 36-pixel window,
+/// half of it at a screen edge) is part of a screen.
+const screen_bin = 4;
+const screen_radius = 4;
+const screen_specks = 10;
+
+/// Erases dot screens (tints behind letterheads, halftone backgrounds) and
+/// salt-and-pepper noise: specks too dense to be the dots and periods of text.
+/// Size-free: it runs before the line height is known, since a screen's rows
+/// would distort that estimate. Speck counts per bin go into a summed-area
+/// table, so each window count is four lookups.
+fn removeScreens(allocator: Allocator, ink: []bool, width: u32, height: u32) Allocator.Error!void {
+	const c = try labelComponents(allocator, ink, width, height);
+	defer allocator.free(c.labels);
+	const bounds = try componentBounds(allocator, c, width);
+	defer allocator.free(bounds);
+	const speck = struct {
+		fn is(b: Bounds) bool {
+			return b.area > 0 and b.area <= speck_area and b.x1 - b.x0 <= speck_side and b.y1 - b.y0 <= speck_side;
+		}
+	}.is;
+	const bw: usize = (width + screen_bin - 1) / screen_bin;
+	const bh: usize = (height + screen_bin - 1) / screen_bin;
+	// Summed-area table with a zero first row and column: sat[(y+1)*(bw+1)+(x+1)].
+	const sat = try allocator.alloc(u32, (bw + 1) * (bh + 1));
+	defer allocator.free(sat);
+	@memset(sat, 0);
+	var any = false;
+	for (bounds[1..]) |b| {
+		if (!speck(b)) continue;
+		any = true;
+		sat[(b.y0 / screen_bin + 1) * (bw + 1) + b.x0 / screen_bin + 1] += 1;
+	}
+	if (!any) return;
+	for (1..bh + 1) |y| for (1..bw + 1) |x| {
+		const i = y * (bw + 1) + x;
+		sat[i] += sat[i - 1] + sat[i - (bw + 1)] - sat[i - (bw + 1) - 1];
+	};
+	for (ink, c.labels) |*i, l| {
+		if (l == 0) continue;
+		const b = bounds[l];
+		if (!speck(b)) continue;
+		const cx: usize = b.x0 / screen_bin;
+		const cy: usize = b.y0 / screen_bin;
+		const x0 = cx -| screen_radius;
+		const y0 = cy -| screen_radius;
+		const x1 = @min(cx + screen_radius + 1, bw);
+		const y1 = @min(cy + screen_radius + 1, bh);
+		const n = sat[y1 * (bw + 1) + x1] + sat[y0 * (bw + 1) + x0] - sat[y0 * (bw + 1) + x1] - sat[y1 * (bw + 1) + x0];
+		if (n >= screen_specks) i.* = false;
 	}
 }
 
@@ -375,7 +453,7 @@ const Analyzer = struct {
 	/// Widest interior run of empty columns (vertical) or rows (horizontal).
 	/// Vertical runs narrower than `min_vertical` are ignored, and so are runs
 	/// narrower than `wide_gutter_lines` without text on both sides over more
-	/// than one line (`gutterSupported`).
+	/// than one line (`gutterQualifies`).
 	fn widestGap(self: *const Analyzer, r: Region, vertical: bool, min_vertical: u32) ?Gap {
 		var best: ?Gap = null;
 		var run_start: ?u32 = null;
@@ -408,12 +486,19 @@ const Analyzer = struct {
 	/// also empty space inside a picture). A supported gap with a side
 	/// of a word's width but narrower than `min_column_lines` is a table's (a numbered list set as
 	/// names and marriages): its rows are read across. A region one line tall
-	/// may be cut anywhere: left stays before right, so reading order is kept
-	/// (and pictures fall apart into dense pieces).
+	/// is cut only at gaps of `line_gap_lines` line heights: left stays before
+	/// right, so reading order is kept (and pictures fall apart into dense
+	/// pieces), but fixed-pitch double spaces must not split a line apart.
 	fn gutterQualifies(self: *const Analyzer, r: Region, start: u32, end: u32) bool {
-		if ((r.y1 - r.y0) * 2 <= self.line_height * 3) return true;
-		if (!self.gutterSupported(r, start, end)) return end - start >= wide_gutter_lines * self.line_height;
-		return !self.tableSide(start - r.x0) and !self.tableSide(r.x1 - end);
+		if ((r.y1 - r.y0) * 2 <= self.line_height * 3) return end - start >= line_gap_lines * self.line_height;
+		const wide = end - start >= wide_gutter_lines * self.line_height;
+		const flanked = self.flankedRows(r, start, end) * 2;
+		if (flanked <= self.line_height * 3) return wide;
+		const table = self.tableSide(start - r.x0) or self.tableSide(r.x1 - end);
+		// A side under a line height is a rule or bar beside the gap, not words.
+		const bar = start - r.x0 < self.line_height or r.x1 - end < self.line_height;
+		if (flanked <= self.line_height * 5 and !bar) return wide and !table;
+		return !table;
 	}
 
 	/// Text-column sides narrower than this many line heights make a table.
@@ -425,9 +510,14 @@ const Analyzer = struct {
 		return width >= self.line_height and width < self.line_height * min_column_lines;
 	}
 
-	/// Whether text flanks the gap on both sides over more than 1.5 line
-	/// heights of rows.
-	fn gutterSupported(self: *const Analyzer, r: Region, start: u32, end: u32) bool {
+	/// A single line splits only at a gap this many line heights wide.
+	const line_gap_lines = 2;
+
+	/// Rows on which text flanks the gap on both sides. Over one line the gap
+	/// is a word space unless wide; over two lines too, since fixed-pitch word
+	/// spaces line up on two lines often (UNLV typewritten letters) and on
+	/// three far less.
+	fn flankedRows(self: *const Analyzer, r: Region, start: u32, end: u32) u32 {
 		var rows: u32 = 0;
 		for (r.y0..r.y1) |y| {
 			const left = for (r.x0..start) |x| {
@@ -439,7 +529,7 @@ const Analyzer = struct {
 			} else false;
 			rows += @intFromBool(right);
 		}
-		return rows * 2 > self.line_height * 3;
+		return rows;
 	}
 
 	/// Recursive XY-cut: split at the widest whitespace gap (columns before
@@ -647,6 +737,7 @@ pub fn findLinesThreaded(allocator: Allocator, page: Gray, threads: usize) Alloc
 	if (std.mem.max(u8, page.pixels) - std.mem.min(u8, page.pixels) < min_contrast) return allocator.alloc(Box, 0);
 	const ink = try inkMaskThreaded(allocator, page, threads);
 	defer allocator.free(ink);
+	try removeScreens(allocator, ink, page.width, page.height);
 	try removeRules(allocator, ink, page.width, page.height);
 	const column_sums = try allocator.alloc(u32, ink.len + page.width);
 	defer allocator.free(column_sums);
@@ -748,6 +839,39 @@ test "a wide word space above a paragraph's short last line is not a gutter" {
 	try expectNear(.{ .x = 20, .y = 52, .width = 100, .height = 20 }, lines[1], 6);
 }
 
+test "fixed-pitch word spaces that line up on two lines are not a column gutter" {
+	// Typewritten letter (UNLV bus page 8500_001): a double space after a
+	// sentence on one line falls over a double space on the next, a gap wider
+	// than a line height with text on both sides over two lines. Cut there,
+	// each line pair was read as two columns and its halves reordered.
+	const page = try blankPage(testing.allocator, 700, 260);
+	defer page.deinit(testing.allocator);
+	const pitch: u32 = 12;
+	for (0..6) |i| {
+		const y: u32 = @intCast(20 + 32 * i);
+		// Words of 5-9 characters, single spaces; lines 0 and 1 also have a
+		// double space starting at character 25.
+		var col: u32 = @intCast(i % 3);
+		while (col < 50) {
+			const len: u32 = 5 + @as(u32, @intCast((col * 7 + i * 3) % 5));
+			const end = @min(col + len, 50);
+			drawLine(page, .{ .x = 20 + col * pitch, .y = y, .width = (end - col) * pitch - 2, .height = 20 });
+			col = end + 1;
+			if (i < 2 and col < 25 and col + 10 > 25) {
+				drawLine(page, .{ .x = 20 + col * pitch, .y = y, .width = (25 - col) * pitch - 2, .height = 20 });
+				col = 27;
+			}
+		}
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 6), lines.len);
+	for (lines, 0..) |l, i| {
+		try testing.expectEqual(@as(u32, @intCast(20 + 32 * i)), l.y);
+		try testing.expect(l.width > 500);
+	}
+}
+
 test "a list set as a two-column table is read row by row" {
 	// Numbered names, a wide space, then their marriages (NOD page h027):
 	// the space has text on both sides on every row, but the name column is
@@ -821,6 +945,32 @@ test "halftone pictures and solid blocks are not read as text lines" {
 	for (150..300) |y| for (460..640) |x| {
 		page.pixels[y * page.width + x] = 15;
 	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(text.len, lines.len);
+	for (text, lines) |t, l| try expectNear(t, l, 6);
+}
+
+test "a dot-screen tint behind a heading is paper: the heading and the text below are the only lines" {
+	// Letterhead printed on a tint (UNLV bus page 8505_001): a screen of 2x2
+	// dots on a 4 x 8 grid around a large heading. Read as ink, the screen
+	// made many lines of "o e a me" (17,481 edits on 1,682 characters).
+	const page = try blankPage(testing.allocator, 700, 400);
+	defer page.deinit(testing.allocator);
+	for (10..170) |y| for (10..690) |x| {
+		if (x % 4 < 2 and y % 8 < 2) page.pixels[y * page.width + x] = 20;
+	};
+	// Heading strokes stand apart further than a dot can bridge.
+	for (60..100) |y| for (60..632) |x| {
+		if ((x - 60) % 14 < 5) page.pixels[y * page.width + x] = 15;
+	};
+	const text = [_]Box{
+		.{ .x = 60, .y = 60, .width = 571, .height = 40 },
+		.{ .x = 20, .y = 220, .width = 600, .height = 22 },
+		.{ .x = 20, .y = 260, .width = 640, .height = 22 },
+		.{ .x = 20, .y = 300, .width = 610, .height = 22 },
+	};
+	for (text[1..]) |b| drawLine(page, b);
 	const lines = try findLines(testing.allocator, page);
 	defer testing.allocator.free(lines);
 	try testing.expectEqual(text.len, lines.len);
