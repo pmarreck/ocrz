@@ -72,7 +72,30 @@ pub const Options = struct {
 	letter_spaced: f32 = 0,
 	/// Share of samples taken from `Source.real` (when it holds any lines).
 	real_fraction: f32 = 0,
+	/// Share of monospaced-face lines struck as on a typewriter: each key
+	/// lands a little off its cell and inks with its own pressure
+	/// (render.Strike), so gaps between letters vary as on typed pages
+	/// (Tapuscorpus, UNLV doe3) without being word spaces.
+	typewriter_strikes: f32 = 0,
 };
+
+/// Typewriter strike spread, in units of the font's pixel height: sideways
+/// and vertical offsets are uniform within these, ink within [min_ink, 1].
+const strike_dx: f32 = 0.05;
+const strike_dy: f32 = 0.03;
+const strike_min_ink: f32 = 0.55;
+
+/// One random strike per codepoint of `drawn` (typewriter_strikes). Caller frees.
+fn typewriterStrikes(allocator: Allocator, random: Random, drawn: []const u8, pixel_height: f32) Allocator.Error![]render.Strike {
+	const count = std.unicode.utf8CountCodepoints(drawn) catch drawn.len;
+	const strikes = try allocator.alloc(render.Strike, count);
+	for (strikes) |*s| s.* = .{
+		.dx = (random.float(f32) * 2 - 1) * strike_dx * pixel_height,
+		.dy = (random.float(f32) * 2 - 1) * strike_dy * pixel_height,
+		.ink = strike_min_ink + (1 - strike_min_ink) * random.float(f32),
+	};
+	return strikes;
+}
 
 /// A light-on-dark transform: the whole line, or the side of the seam line
 /// nx*x + ny*y = offset where nx*x + ny*y < offset.
@@ -308,7 +331,13 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 		if (labels.len == 0) continue;
 
 		const pixel_height = options.min_pixel_height + (options.max_pixel_height - options.min_pixel_height) * random.float(f32);
-		const style: render.LineStyle = .{ .pixel_height = pixel_height, .padding = @intFromFloat(@ceil(pixel_height * (0.15 + 0.35 * random.float(f32)))) };
+		var style: render.LineStyle = .{ .pixel_height = pixel_height, .padding = @intFromFloat(@ceil(pixel_height * (0.15 + 0.35 * random.float(f32)))) };
+		var strikes: []render.Strike = &.{};
+		defer allocator.free(strikes);
+		if (options.typewriter_strikes > 0 and runs == null and render.isMonospaced(font) and random.float(f32) < options.typewriter_strikes) {
+			strikes = try typewriterStrikes(allocator, random, drawn_title orelse line_text, pixel_height);
+			style.strikes = strikes;
+		}
 		const rendered = if (runs) |r| small_caps_lines.compose(allocator, font, r, pixel_height, style.padding) else render.renderLine(allocator, font, drawn_title orelse line_text, style);
 		const line = rendered catch |err| switch (err) {
 			error.OutOfMemory => return error.OutOfMemory,
@@ -526,6 +555,31 @@ test "book lines get typographic quotes and hyphenated ends at the configured ra
 		if (std.mem.indexOfAny(u8, s.text, "'\"") != null) straight += 1;
 	}
 	try testing.expect(straight >= 10);
+	// Typewriter strikes jitter only monospaced faces: a proportional face
+	// samples byte for byte as without them (no random draws), while a
+	// typewriter face keeps its text and changes its ink.
+	for (0..5) |seed| {
+		var p0 = Random.DefaultPrng.init(seed);
+		const a = try make(testing.allocator, p0.random(), plain, .{ .book_fraction = 1, .hyphenated_end = 0 });
+		defer a.deinit(testing.allocator);
+		var p1 = Random.DefaultPrng.init(seed);
+		const b = try make(testing.allocator, p1.random(), plain, .{ .book_fraction = 1, .hyphenated_end = 0, .typewriter_strikes = 1 });
+		defer b.deinit(testing.allocator);
+		try testing.expectEqualStrings(a.text, b.text);
+		try testing.expectEqualSlices(f32, a.pixels, b.pixels);
+	}
+	var struck: usize = 0;
+	for (0..5) |seed| {
+		var p0 = Random.DefaultPrng.init(seed);
+		const a = try make(testing.allocator, p0.random(), typed, .{ .book_fraction = 1, .hyphenated_end = 0 });
+		defer a.deinit(testing.allocator);
+		var p1 = Random.DefaultPrng.init(seed);
+		const b = try make(testing.allocator, p1.random(), typed, .{ .book_fraction = 1, .hyphenated_end = 0, .typewriter_strikes = 1 });
+		defer b.deinit(testing.allocator);
+		try testing.expectEqualStrings(a.text, b.text);
+		struck += @intFromBool(a.width != b.width or !std.mem.eql(f32, a.pixels, b.pixels));
+	}
+	try testing.expectEqual(@as(usize, 5), struck);
 	// Letter-spaced titles: drawn "J A R D I N", labeled "JARDIN" (one to
 	// three words in capitals), so the drawing is much wider per label letter.
 	var spaced_width: f32 = 0;

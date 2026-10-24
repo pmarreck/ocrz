@@ -38,6 +38,18 @@ pub const LineStyle = struct {
 	pixel_height: f32 = 32,
 	/// White margin on every side, in pixels.
 	padding: u32 = 4,
+	/// Per-codepoint typewriter strikes, in text order (codepoints past the
+	/// end strike true): each type bar lands a little off its cell and inks
+	/// with its own pressure. The canvas size does not change.
+	strikes: []const Strike = &.{},
+};
+
+/// Where one typewriter key struck relative to its cell, in pixels (y grows
+/// down), and how much of its full ink it left (0..1].
+pub const Strike = struct {
+	dx: f32 = 0,
+	dy: f32 = 0,
+	ink: f32 = 1,
 };
 
 pub const RenderError = Allocator.Error || error{ InvalidUtf8, EmptyText, MissingGlyph };
@@ -92,9 +104,10 @@ pub fn renderLine(allocator: Allocator, font: *const Font, text: []const u8, sty
 
 	// Pass 2: rasterize each glyph at its subpixel pen position and darken the canvas.
 	const pad: f32 = @floatFromInt(style.padding);
-	for (codepoints.items, pens) |cp, pen_x| {
+	for (codepoints.items, pens, 0..) |cp, pen_x, i| {
 		if (isBlank(cp)) continue;
-		const origin_x = pad + pen_x;
+		const strike: Strike = if (i < style.strikes.len) style.strikes[i] else .{};
+		const origin_x = pad + pen_x + strike.dx;
 		const shift_x = origin_x - @floor(origin_x);
 		var x0: c_int = 0;
 		var y0: c_int = 0;
@@ -108,10 +121,11 @@ pub fn renderLine(allocator: Allocator, font: *const Font, text: []const u8, sty
 		defer allocator.free(glyph);
 		c.stbtt_MakeCodepointBitmapSubpixel(&font.info, glyph.ptr, gw, gh, gw, scale, scale, shift_x, 0, @intCast(cp));
 		const left: i64 = @as(i64, @intFromFloat(@floor(origin_x))) + x0;
-		const top: i64 = @as(i64, @intFromFloat(pad + baseline)) + y0;
+		const top: i64 = @as(i64, @intFromFloat(@round(pad + baseline + strike.dy))) + y0;
 		for (0..@intCast(gh)) |gy| for (0..@intCast(gw)) |gx| {
-			const coverage = glyph[gy * @as(usize, @intCast(gw)) + gx];
-			if (coverage == 0) continue;
+			const full = glyph[gy * @as(usize, @intCast(gw)) + gx];
+			if (full == 0) continue;
+			const coverage: u8 = if (strike.ink >= 1) full else @intFromFloat(@round(@as(f32, @floatFromInt(full)) * @max(0, strike.ink)));
 			const px = left + @as(i64, @intCast(gx));
 			const py = top + @as(i64, @intCast(gy));
 			if (px < 0 or py < 0 or px >= width or py >= height) continue;
@@ -231,6 +245,31 @@ test "longer text is wider; rendering is deterministic" {
 	defer b2.deinit(testing.allocator);
 	try testing.expect(b.width > a.width);
 	try testing.expectEqualSlices(u8, b.pixels, b2.pixels);
+}
+
+test "a typewriter strike moves its own glyph and inks it lighter, the others stay put" {
+	const font = try testFont();
+	const style: LineStyle = .{ .pixel_height = 32, .padding = 4 };
+	const plain = try renderLine(testing.allocator, &font, "Hi", style);
+	defer plain.deinit(testing.allocator);
+	var strikes = style;
+	strikes.strikes = &.{ .{}, .{ .dx = 3, .dy = 2, .ink = 0.5 } };
+	const struck = try renderLine(testing.allocator, &font, "Hi", strikes);
+	defer struck.deinit(testing.allocator);
+	try testing.expectEqual(plain.width, struck.width);
+	try testing.expectEqual(plain.height, struck.height);
+	// Left of the i's cell (the H) nothing changes; past it, the moved i is
+	// no darker than half ink.
+	const first_i: u32 = style.padding + @as(u32, @intFromFloat(@floor(try textAdvance(&font, "H", style.pixel_height))));
+	for (0..plain.height) |y| for (0..first_i) |x| {
+		try testing.expectEqual(plain.pixels[y * plain.width + x], struck.pixels[y * plain.width + x]);
+	};
+	var darkest: u8 = 255;
+	for (0..struck.height) |y| for (first_i + 3..struck.width) |x| {
+		darkest = @min(darkest, struck.pixels[y * struck.width + x]);
+	};
+	try testing.expect(darkest >= 120 and darkest < 200);
+	try testing.expect(!std.mem.eql(u8, plain.pixels, struck.pixels));
 }
 
 test "spaces render no ink; accented Latin renders" {

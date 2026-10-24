@@ -32,6 +32,12 @@ done
 expect "polarity applied (each line darker than without it)" "$darker" "1"
 expect "same seed draws the same text" "$(cat "$work/train/00000.txt")" "$(cat "$work/plain/00000.txt")"
 
+# --set NAME=VALUE sets any sample option, as ocrz-train's does.
+"$EXPORT" --fonts "$FONTS" --corpus "$work/corpus" --out "$work/set" --count 4 --split train --set polarity=1 2> /dev/null
+expect "--set polarity=1 draws what --polarity 1 does" "$(cat "$work/set"/*.pgm | cksum)" "$(cat "$work/train"/*.pgm | cksum)"
+"$EXPORT" --fonts "$FONTS" --corpus "$work/corpus" --out "$work/badset" --count 1 --set no_such_option=1 > /dev/null 2> "$work/badset.err"
+expect "an unknown --set option is a usage error" "$?" "2"
+
 "$EXPORT" --fonts "$FONTS" --corpus "$work/corpus" --out "$work/held" --count 2 2> /dev/null
 expect "default split still held-out, no font names" "$(find "$work/held" -name '*.font' | wc -l)" "0"
 

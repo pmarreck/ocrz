@@ -14,7 +14,7 @@
 	- [ ] Conchologia: find the next failure on its text pages (0127 +1,134 and 0175 +1,231 since the shear)
 	- [ ] Tables whose header and row blocks show overlapping gutters read row by row again (UNLV doe3 5680_016, +73 edits since the drifting-gutter cut)
 	- [x] Decoder: punctuation inside numbers is LM-neutral (a separator costs the likeliest digit; the digit after it is scored without it): Tapuscorpus 10.912% -> 10.888%, UNLV 4.368% -> 4.302%, BHL +0.008 (context: docs/plan_context/experiments.md) (done 2026-10-24 01:30 EDT)
-	- [ ] Decoder: the LM rewrites elided French (m'a-t'entendu); BHL letters before a dot now read as digits (B. -> 1.)
+	- [ ] Decoder: the LM rewrites elided French (m'a-t'entendu) (BHL B. -> 1. not reproduced: 1,983 digit-dot words read vs 2,004 in truth, 2026-10-24)
 	- [ ] Feedback latency: build-budget slot waits dominate small iterations (beam unit tests 7m35s wall for 53 s CPU, a build 4m02s for 8 s CPU, while the GPU sweep holds a slot); measure queue vs compile vs run per step and reuse one admitted build phase
 	- [x] Decoder: the LM is neutral between straight and typographic quotes (family probability; context folded): Tapuscorpus 10.888% -> 10.582% (context: docs/plan_context/experiments.md) (done 2026-10-24 01:50 EDT)
 	- [x] Typewriter faces keep straight quotes in synthetic lines: Tapuscorpus -0.28 and -0.35 on two seed pairs (ea1c616) (context: docs/plan_context/experiments.md) (done 2026-10-24 04:25 EDT)

@@ -171,6 +171,7 @@ pub fn build(b: *std.Build) void {
 			.{ .name = "sample", .module = sample_mod },
 			.{ .name = "policy", .module = policy_mod },
 			.{ .name = "corpus_split", .module = split_mod },
+			.{ .name = "overrides", .module = b.createModule(.{ .root_source_file = b.path("tools/overrides.zig"), .target = target, .optimize = optimize }) },
 		}),
 	});
 	tools_step.dependOn(&b.addInstallArtifact(export_eval, .{}).step);
