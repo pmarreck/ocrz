@@ -1812,6 +1812,24 @@ test "what survives of a faint rule over part of the gutter still separates the 
 	for (lines[8..16]) |l| try testing.expect(l.x > 350);
 }
 
+test "paragraph breaks at one height in both columns do not split the page across" {
+	// BHL Conchologia 0175: species breaks in both columns line up, leaving
+	// a blank band across the page taller than a block gap, and the page read
+	// as the top of each column, then the bottom of each.
+	const page = try blankPage(testing.allocator, 700, 500);
+	defer page.deinit(testing.allocator);
+	for (0..14) |k| {
+		const y: u32 = @intCast(20 + 30 * k + @as(u32, if (k >= 7) 40 else 0));
+		drawLine(page, .{ .x = 20, .y = y, .width = 302, .height = 20 });
+		drawLine(page, .{ .x = 362, .y = y, .width = 302, .height = 20 });
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 28), lines.len);
+	for (lines[0..14]) |l| try testing.expect(l.x < 30);
+	for (lines[14..28]) |l| try testing.expect(l.x > 350);
+}
+
 test "two columns whose gutter drifts down the page are read column by column" {
 	// BHL Conchologia 0014 (+1,450 edits over Tesseract): residual skew moves
 	// both columns 20 px right down the page, so no straight gutter crosses

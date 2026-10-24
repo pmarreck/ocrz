@@ -527,3 +527,11 @@ profiled benchmark). Without the shear (same layout rules): BHL -0.353 (p
 0.010) against the drifting-gutter layout; the shear adds -0.159 (95% CI -0.401
 to 0.062, p 0.18, 222 pages differ), UNLV -0.002, NOD unchanged. Kept for now;
 its gain is not yet shown beyond noise.
+
+## Screen: real_fraction 0.3 on the 1.5x model (fa13-rf3 vs fa13-tw)
+
+2,000-step fine-tunes of full-a13 with the typewriter-quote sampler, 30% real
+BnL training lines instead of 10%. Seed 31: Tapuscorpus -0.169 (p 0.0001), BnL
+-0.062 (p 0.064), NOD +0.095 (p 0.076). Seed 32: Tapuscorpus -0.023 (n.s.),
+BnL -0.098 (p 0.0003), NOD +0.070 (n.s.). As with 0.5 at 1.5x, the in-domain
+BnL gain comes with a NOD cost on both seeds. Not adopted.
