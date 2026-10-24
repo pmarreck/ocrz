@@ -10,7 +10,7 @@
 		- [ ] Narrow numeric tables: when the widest gap is a table gap, read the region across (first try on branch wip/narrow-tables was n.s.; context: docs/plan_context/experiments.md)
 	- [x] Columns whose gutter drifts down the page (residual skew) are read column by column: BHL 8.30% -> 7.20%, Conchologia 16.6% -> 12.9%, UNLV +0.006 (context: docs/plan_context/experiments.md) (done 2026-10-24 07:15 EDT)
 	- [x] Leaning gutters on curled pages (deskew shear), run-heads over the gutter, faint rule fragments bridged: BHL 7.20% -> 6.69% (p 0.003) (context: docs/plan_context/experiments.md) (done 2026-10-24 08:35 EDT)
-	- [ ] Measure the gutter fixes without the deskew shear (is the shear needed?), and the shear's cost (+9% read-page on one page; coarse-to-fine lean search)
+	- [ ] Deskew shear adds BHL -0.159 (p 0.18) over the other gutter fixes for about +9% read-page time: make it cheaper (coarse-to-fine lean search) or drop it; decide on a larger curled-page set (context: docs/plan_context/experiments.md)
 	- [ ] Conchologia: find the next failure on its text pages (0127 +1,134 and 0175 +1,231 since the shear)
 	- [ ] Tables whose header and row blocks show overlapping gutters read row by row again (UNLV doe3 5680_016, +73 edits since the drifting-gutter cut)
 	- [x] Decoder: punctuation inside numbers is LM-neutral (a separator costs the likeliest digit; the digit after it is scored without it): Tapuscorpus 10.912% -> 10.888%, UNLV 4.368% -> 4.302%, BHL +0.008 (context: docs/plan_context/experiments.md) (done 2026-10-24 01:30 EDT)

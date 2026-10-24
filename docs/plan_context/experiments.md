@@ -523,4 +523,7 @@ shear and run-heads alone BHL -0.039 (the run-head rule then also fired on a
 footer and cost 0627 its gutter, so it applies above the columns only), plus
 the top-only rule -0.191, plus 4-px specks -0.261. Cost: read-page on 0152
 single-threaded 1,591/1,616 ms -> 1,757/1,751 ms (+9%, two runs each, not a
-profiled benchmark). Not yet separated: how much of the gain needs the shear.
+profiled benchmark). Without the shear (same layout rules): BHL -0.353 (p
+0.010) against the drifting-gutter layout; the shear adds -0.159 (95% CI -0.401
+to 0.062, p 0.18, 222 pages differ), UNLV -0.002, NOD unchanged. Kept for now;
+its gain is not yet shown beyond noise.
