@@ -255,3 +255,18 @@ character. The remaining BHL cost (549 edits worse, 300 better, of 3.2 M
 characters) is mostly letters read as digits before a dot (`B.` -> `1.`),
 which the old dislike of digit-dot had suppressed. Net: about 1,950 fewer
 UNLV errors and 37 fewer on Tapuscorpus against about 256 more on BHL.
+
+## Decoder: straight and typographic quotes (2026-10-24)
+
+Tapuscorpus truth has 1,633 straight quotes and apostrophes (typewriters
+have no others) and 42 typographic ones. With the language model the reader
+produced 1 straight and 1,112 typographic; without it, 458 and 747. The book
+model overruled nearly every straight quote. A quote now scores the summed
+probability of its family (' ‘ ’ or " “ ”), and the context the model sees
+has straight quotes folded to the forms book text uses, so the image picks
+the form and the model still predicts what follows. A/B against 108d08f:
+Tapuscorpus 10.888% -> 10.582% (-0.305, p 0.0001), UNLV -0.010 (p 0.0001),
+BnL -0.005 and NOD +0.002 (n.s.), BHL +0.001 (p 0.005, about 32 characters).
+Readings now hold 482 straight and 698 typographic quotes, close to the
+recognizer's own split: the rest needs typewriter training lines with
+straight quotes.

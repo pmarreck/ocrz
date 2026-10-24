@@ -166,7 +166,14 @@ pub fn latticeSearchScored(allocator: Allocator, slots: Slots, classes: usize, l
 /// and the digit after it is scored as if the separator were absent: the image
 /// decides whether the mark is there, while the mark still pays like any
 /// character (a free one outbid "6 r." with "6.").
-fn lmTerm(model: anytype, context: []const u32, class: u32) f64 {
+fn lmTerm(model: anytype, raw_context: []const u32, class: u32) f64 {
+	var buffer: [context_window]u32 = undefined;
+	const context = foldQuotes(raw_context, &buffer);
+	if (quoteFamily(class)) |family| {
+		var sum: f64 = 0;
+		for (family) |symbol| sum += model.probability(context, charset.classOf(symbol).?);
+		return @log(sum);
+	}
 	const n = context.len;
 	if (n > 0 and isNumberSeparator(class) and isDigit(context[n - 1])) {
 		var best: f64 = 0;
@@ -175,6 +182,43 @@ fn lmTerm(model: anytype, context: []const u32, class: u32) f64 {
 	}
 	if (n > 1 and isDigit(class) and isNumberSeparator(context[n - 1]) and isDigit(context[n - 2])) return @log(model.probability(context[0 .. n - 1], class));
 	return @log(model.probability(context, class));
+}
+
+/// Trailing labels the language model sees; at least the order of any model
+/// file (lm_file.max_order), so folding a window changes no probability.
+const context_window = 16;
+comptime {
+	std.debug.assert(@import("lm_file.zig").max_order <= context_window);
+}
+
+const single_quotes = [_]u21{ '\'', 0x2018, 0x2019 };
+const double_quotes = [_]u21{ '"', 0x201C, 0x201D };
+
+fn quoteFamily(class: u32) ?[]const u21 {
+	const symbol = charset.symbolOf(class) orelse return null;
+	if (std.mem.indexOfScalar(u21, &single_quotes, symbol) != null) return &single_quotes;
+	if (std.mem.indexOfScalar(u21, &double_quotes, symbol) != null) return &double_quotes;
+	return null;
+}
+
+/// The last `context_window` labels with straight quotes replaced by the
+/// typographic forms book text uses (' -> ’; " -> “ after a space, an opening
+/// bracket or at the start, else ”), so a model trained on typeset text keeps
+/// predicting well after a typewriter's straight quote. Smart-quote heuristic.
+fn foldQuotes(context: []const u32, buffer: *[context_window]u32) []const u32 {
+	const start = context.len -| context_window;
+	const window = context[start..];
+	const apostrophe = charset.classOf('\'').?;
+	const quote = charset.classOf('"').?;
+	if (std.mem.indexOfScalar(u32, window, apostrophe) == null and std.mem.indexOfScalar(u32, window, quote) == null) return window;
+	for (window, 0..) |class, i| {
+		buffer[i] = if (class == apostrophe) charset.classOf(0x2019).? else if (class == quote) blk: {
+			const before: ?u21 = if (start + i > 0) charset.symbolOf(context[start + i - 1]) else null;
+			const opening = before == null or std.mem.indexOfScalar(u21, &[_]u21{ ' ', '(', '[', '{', 0xAB }, before.?) != null;
+			break :blk charset.classOf(if (opening) 0x201C else 0x201D).?;
+		} else class;
+	}
+	return buffer[0..window.len];
 }
 
 fn isDigit(class: u32) bool {
@@ -425,6 +469,56 @@ test "the language model does not decide punctuation inside a number" {
 	const labels = try latticeSearch(testing.allocator, .{ .entries = &entries, .ends = &ends }, charset.class_count, @as(?*const Picky, &picky), no_model, .{ .lm_weight = 0.22, .insertion_bonus = 0.25 });
 	defer testing.allocator.free(labels);
 	try testing.expectEqualSlices(u32, &.{ two, dot, three }, labels);
+}
+
+test "the language model does not choose between straight and typographic quotes" {
+	// Tapuscorpus typewritten "l'eau" read "l’eau": book text has curly
+	// apostrophes, and the model overruled a straight one the image favored.
+	// Slots: l, then ' (0.6) or ’ (0.4), then e.
+	const l = charset.classOf('l').?;
+	const straight = charset.classOf('\'').?;
+	const curly = charset.classOf(0x2019).?;
+	const e = charset.classOf('e').?;
+	const Bookish = struct {
+		straight: u32,
+		curly: u32,
+		pub fn probability(self: *const @This(), _: []const u32, class: u32) f64 {
+			if (class == self.curly) return 0.3;
+			if (class == self.straight) return 0.001;
+			return 0.1;
+		}
+	};
+	const bookish: Bookish = .{ .straight = straight, .curly = curly };
+	const entries = [_]Entry{ .{ .class = l, .log_prob = 0 }, .{ .class = straight, .log_prob = @log(0.6) }, .{ .class = curly, .log_prob = @log(0.4) }, .{ .class = e, .log_prob = 0 } };
+	const ends = [_]u32{ 1, 3, 4 };
+	const labels = try latticeSearch(testing.allocator, .{ .entries = &entries, .ends = &ends }, charset.class_count, @as(?*const Bookish, &bookish), no_model, .{ .lm_weight = 0.22, .insertion_bonus = 0.25 });
+	defer testing.allocator.free(labels);
+	try testing.expectEqualSlices(u32, &.{ l, straight, e }, labels);
+}
+
+test "the language model reads past a straight quote as past a typographic one" {
+	// After a straight apostrophe the book model has almost no statistics; it
+	// should predict what follows as it would after ’. Slots: l, ', then e
+	// (0.45) or é (0.55); after ’ the model finds e fifty times likelier.
+	const l = charset.classOf('l').?;
+	const straight = charset.classOf('\'').?;
+	const curly = charset.classOf(0x2019).?;
+	const e = charset.classOf('e').?;
+	const e_acute = charset.classOf(0xE9).?;
+	const AfterCurly = struct {
+		curly: u32,
+		e: u32,
+		pub fn probability(self: *const @This(), history: []const u32, class: u32) f64 {
+			if (history.len > 0 and history[history.len - 1] == self.curly) return if (class == self.e) 0.5 else 0.01;
+			return 0.1;
+		}
+	};
+	const model: AfterCurly = .{ .curly = curly, .e = e };
+	const entries = [_]Entry{ .{ .class = l, .log_prob = 0 }, .{ .class = straight, .log_prob = 0 }, .{ .class = e, .log_prob = @log(0.45) }, .{ .class = e_acute, .log_prob = @log(0.55) } };
+	const ends = [_]u32{ 1, 2, 4 };
+	const labels = try latticeSearch(testing.allocator, .{ .entries = &entries, .ends = &ends }, charset.class_count, @as(?*const AfterCurly, &model), no_model, .{ .lm_weight = 0.22, .insertion_bonus = 0.25 });
+	defer testing.allocator.free(labels);
+	try testing.expectEqualSlices(u32, &.{ l, straight, e }, labels);
 }
 
 test "punctuation inside a number costs as much as a digit" {

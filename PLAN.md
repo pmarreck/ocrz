@@ -15,7 +15,8 @@
 	- [x] Decoder: punctuation inside numbers is LM-neutral (a separator costs the likeliest digit; the digit after it is scored without it): Tapuscorpus 10.912% -> 10.888%, UNLV 4.368% -> 4.302%, BHL +0.008 (context: docs/plan_context/experiments.md) (done 2026-10-24 01:30 EDT)
 	- [ ] Decoder: the LM rewrites elided French (m'a-t'entendu); BHL letters before a dot now read as digits (B. -> 1.)
 	- [ ] Feedback latency: build-budget slot waits dominate small iterations (beam unit tests 7m35s wall for 53 s CPU, a build 4m02s for 8 s CPU, while the GPU sweep holds a slot); measure queue vs compile vs run per step and reuse one admitted build phase
-	- [ ] Straight quotes and apostrophes on typewritten lines come out typographic (" -> “); typewriters have only straight ones
+	- [x] Decoder: the LM is neutral between straight and typographic quotes (family probability; context folded): Tapuscorpus 10.888% -> 10.582% (context: docs/plan_context/experiments.md) (done 2026-10-24 01:50 EDT)
+	- [ ] Recognizer still reads typewriter straight quotes as typographic (698 of 1,180 on Tapuscorpus): train on typewriter-font lines that keep straight quotes
 	- [ ] Full-length 1.5x model run (architecture 13, 16,500 steps; ocrz_training bound 5 h approved 2026-10-24 00:00 EDT; queued after the 2x sweep run; 6,000-step sweep: 1.5x NOD 1.19%, BnL 2.26% vs ft-expanded 1.30%, 2.18%)
 	- [ ] Densely ruled tables without blank row bands read across (UNLV doe3 5373_008)
 	- [ ] Typewritten text recognition: doe3 pages without tables 4.11% vs Tesseract 1.82%
@@ -39,7 +40,6 @@
 	- [ ] ./test runs against its exact build products, never a PATH or stale zig-out installation; behavioral tests of scope flags and publication with recording adapters plus one real build/publish check, all reachable from ./test
 	- [ ] Report which foreign builds and runtimes (macOS, Windows) remain unverified; no PATH or dotfiles change without BDFN
 - [ ] Fonts next: separate fonts from books (run 7 with the 45 books, or run 6b recipe + 117 books); second seed for run-to-run variance; fine-tune run7 2,000 steps to compare with ft-expanded; tune category weights
-	- [x] Small capitals in training lines (--set small_caps=0.1): fine-tune ftsc-10 cuts rendered small-caps misreads 40% -> 17%, detection recall 0.49 -> 0.83; NOD and BnL unchanged vs a matched control (done 2026-10-23 09:30 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 	- [ ] Real small-caps fonts in place of shrunk capitals: pick SC faces by glyph measurement (lowercase capital-shaped and shorter than capitals; drop Chinese "SC" and swash faces), split by family, build a held-out real-SC test set, rescore ft-expanded/control/ftsc-10 on it, then retrain; drop EB Garamond SC from plain-text lines (it trains small-cap glyphs as lowercase)
 	- [ ] Decide the default model: ftsc-10 (small caps) vs ft-expanded; check ordinary-word misreads (72 -> 84 of 2,984) on a larger rendered set first
 	- [ ] Bold and italic: a style head on the frozen recognizer features (two per-frame outputs, bold and italic; word style by majority of its frames); labels from font tables (font_info.style) on family-mixed rendered lines; then <b>/<i> in tag mode
