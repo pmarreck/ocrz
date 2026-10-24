@@ -473,16 +473,68 @@ fn readLines(allocator: Allocator, architecture: []const model.Layer, params: []
 fn keepMoreConfident(boxes: []const layout.Box, confidence: []const f64, split: usize, keep: []bool) void {
 	@memset(keep, true);
 	for (boxes[0..split], 0..) |a, i| for (boxes[split..], split..) |b, j| {
-		const x0 = @max(a.x, b.x);
-		const y0 = @max(a.y, b.y);
-		const x1 = @min(a.x + a.width, b.x + b.width);
-		const y1 = @min(a.y + a.height, b.y + b.height);
-		if (x1 <= x0 or y1 <= y0) continue;
-		const shared = @as(u64, x1 - x0) * (y1 - y0);
-		const smaller = @min(@as(u64, a.width) * a.height, @as(u64, b.width) * b.height);
-		if (shared * 2 <= smaller) continue;
+		if (!sameLine(a, b)) continue;
 		if (confidence[i] >= confidence[j]) keep[j] = false else keep[i] = false;
 	};
+}
+
+/// Overlap test shared by the polarity passes: boxes sharing more than half
+/// the smaller one's area are one line read twice.
+fn sameLine(a: layout.Box, b: layout.Box) bool {
+	const x0 = @max(a.x, b.x);
+	const y0 = @max(a.y, b.y);
+	const x1 = @min(a.x + a.width, b.x + b.width);
+	const y1 = @min(a.y + a.height, b.y + b.height);
+	if (x1 <= x0 or y1 <= y0) return false;
+	const shared = @as(u64, x1 - x0) * (y1 - y0);
+	const smaller = @min(@as(u64, a.width) * a.height, @as(u64, b.width) * b.height);
+	return shared * 2 > smaller;
+}
+
+/// Whether two boxes are the same line, not merely overlapping: their
+/// intersection is at least half their union (IoU >= 0.5).
+fn sameBox(a: layout.Box, b: layout.Box) bool {
+	const x0 = @max(a.x, b.x);
+	const y0 = @max(a.y, b.y);
+	const x1 = @min(a.x + a.width, b.x + b.width);
+	const y1 = @min(a.y + a.height, b.y + b.height);
+	if (x1 <= x0 or y1 <= y0) return false;
+	const shared = @as(u64, x1 - x0) * (y1 - y0);
+	const total = @as(u64, a.width) * a.height + @as(u64, b.width) * b.height - shared;
+	return shared * 2 >= total;
+}
+
+/// Indices of the lines to write, in reading order (caller frees): of each
+/// line read in both polarities the surer reading (keepMoreConfident); a
+/// negative-pass line takes the place of the positive line that is the same
+/// box (sameBox), and any other follows the positive lines (lines inside a
+/// dark panel the positive pass read as one block). Layout order within each
+/// pass is kept.
+fn outputOrder(allocator: Allocator, boxes: []const layout.Box, confidence: []const f64, split: usize) Allocator.Error![]usize {
+	const keep = try allocator.alloc(bool, boxes.len);
+	defer allocator.free(keep);
+	keepMoreConfident(boxes, confidence, split, keep);
+	const rank = try allocator.alloc(usize, boxes.len);
+	defer allocator.free(rank);
+	for (rank, 0..) |*r, i| r.* = i;
+	for (boxes[split..], split..) |b, j| {
+		for (boxes[0..split], 0..) |a, i| {
+			if (sameBox(a, b)) {
+				rank[j] = i;
+				break;
+			}
+		}
+	}
+	var order: std.ArrayList(usize) = .empty;
+	errdefer order.deinit(allocator);
+	for (keep, 0..) |kept, i| if (kept) try order.append(allocator, i);
+	const Ranked = struct {
+		fn less(r: []const usize, x: usize, y: usize) bool {
+			return r[x] < r[y] or (r[x] == r[y] and x < y);
+		}
+	};
+	std.mem.sort(usize, order.items, @as([]const usize, rank), Ranked.less);
+	return order.toOwnedSlice(allocator);
 }
 
 pub fn readPageWith(allocator: Allocator, architecture: []const model.Layer, params: []const f32, page: Gray, options: PageOptions) ReadError![]u8 {
@@ -503,17 +555,13 @@ pub fn readPageWith(allocator: Allocator, architecture: []const model.Layer, par
 		defer negative.deinit(allocator);
 		try readLines(allocator, architecture, params, negative, options, &lines);
 	}
-	const keep = try allocator.alloc(bool, lines.boxes.items.len);
-	defer allocator.free(keep);
-	keepMoreConfident(lines.boxes.items, lines.confidence.items, split, keep);
+	const order = try outputOrder(allocator, lines.boxes.items, lines.confidence.items, split);
+	defer allocator.free(order);
 	var out: std.ArrayList(u8) = .empty;
 	errdefer out.deinit(allocator);
-	var written: usize = 0;
-	for (lines.texts.items, keep) |text, kept| {
-		if (!kept) continue;
+	for (order, 0..) |line, written| {
 		if (written > 0) try out.append(allocator, '\n');
-		try out.appendSlice(allocator, text);
-		written += 1;
+		try out.appendSlice(allocator, lines.texts.items[line]);
 	}
 	return out.toOwnedSlice(allocator);
 }
@@ -799,6 +847,44 @@ test "overlapping lines from the two polarities keep only the more confident" {
 	var keep: [boxes.len]bool = undefined;
 	keepMoreConfident(&boxes, &confidence, 4, &keep);
 	try testing.expectEqualSlices(bool, &.{ false, true, true, true, true, false, true }, &keep);
+}
+
+test "a line kept from the negative pass is read where the line it replaced was" {
+	// NOD h011 (an eight-line errata list): the first line read surer as a
+	// negative and was written last, after every positive line (+130 edits).
+	// Same boxes as above: 4 replaces 0, so it is read first; 6 overlaps
+	// nothing, so it follows the positive lines as before.
+	const B = layout.Box;
+	const boxes = [_]B{
+		.{ .x = 0, .y = 0, .width = 100, .height = 20 },   .{ .x = 0, .y = 40, .width = 100, .height = 20 },
+		.{ .x = 0, .y = 80, .width = 100, .height = 20 },  .{ .x = 300, .y = 0, .width = 50, .height = 20 },
+		.{ .x = 10, .y = 2, .width = 100, .height = 20 },  .{ .x = 5, .y = 38, .width = 90, .height = 24 },
+		.{ .x = 95, .y = 95, .width = 100, .height = 20 },
+	};
+	const confidence = [_]f64{ 0.7, 0.95, 0.8, 0.9, 0.9, 0.7, 0.99 };
+	const order = try outputOrder(testing.allocator, &boxes, &confidence, 4);
+	defer testing.allocator.free(order);
+	try testing.expectEqualSlices(usize, &.{ 4, 1, 2, 3, 6 }, order);
+	// A single pass reads in layout order.
+	const alone = try outputOrder(testing.allocator, boxes[0..4], confidence[0..4], 4);
+	defer testing.allocator.free(alone);
+	try testing.expectEqualSlices(usize, &.{ 0, 1, 2, 3 }, alone);
+}
+
+test "negative lines inside one large positive box keep their pass order" {
+	// UNLV mag 8025_067: the positive pass read a dark panel as one tall line;
+	// each white-on-black line read in the negative pass lies inside it. They
+	// replace it but are not the same line, so none takes its place (they
+	// moved to the top, +239 edits); they follow the positive lines.
+	const B = layout.Box;
+	const boxes = [_]B{
+		.{ .x = 0, .y = 0, .width = 300, .height = 200 }, .{ .x = 0, .y = 250, .width = 100, .height = 20 },
+		.{ .x = 10, .y = 10, .width = 100, .height = 20 }, .{ .x = 10, .y = 50, .width = 100, .height = 20 },
+	};
+	const confidence = [_]f64{ 0.3, 0.9, 0.9, 0.9 };
+	const order = try outputOrder(testing.allocator, &boxes, &confidence, 2);
+	defer testing.allocator.free(order);
+	try testing.expectEqualSlices(usize, &.{ 1, 2, 3 }, order);
 }
 
 test "readPage levels a tilted page before finding lines" {

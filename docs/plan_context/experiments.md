@@ -376,3 +376,15 @@ Straight quotes in Tapuscorpus readings roughly double (490 -> 955, 428 ->
 list, where one line moves from first to near-last (+132, +144 edits). Line
 order should not depend on the recognizer, so that is its own question; the
 sampler change stays.
+
+## Reading order of lines read in both polarities (2026-10-24)
+
+Pages dark enough are read twice, as printed and inverted, and of each line
+read twice the surer reading is kept. Kept negative-pass lines were written
+after every positive line, so a line whose inverted reading won moved to the
+end (NOD h011, the page behind the typewriter-quote screen's NOD cost). A
+negative-pass line now takes the place of the positive line that is the same
+box (IoU >= 0.5); one that merely lies inside a larger positive box (a dark
+panel read as one block, UNLV mag 8025_067) still follows the positive lines.
+Against f29d420 with ft-expanded: UNLV (ISRI scoring) -0.046 (p 0.029; 16
+pages, 1,566 edits better, 227 worse), NOD h011 -156 edits, BHL unchanged.
