@@ -360,3 +360,19 @@ versions), and `ocrz-quantize` converts a file: full-a13 8.8 MB -> 2.48 MB,
 reading 200 sample lines identically to the evaluated round trip. Inference
 still runs in f32 after loading, so speed is unchanged; int8 arithmetic is a
 separate step.
+
+## Typewriter faces keep straight quotes (ea1c616): two matched seed pairs
+
+Fine-tunes from ft-expanded with the new sampler against the f29d420 trainer,
+same seed and evaluation binary:
+
+| Seed | Tapuscorpus | BnL | NOD |
+|---|---|---|---|
+| 31 | -0.281 (p 0.0001) | -0.010 (n.s.) | +0.062 (p 0.0001) |
+| 32 | -0.348 (p 0.0001) | +0.010 (n.s.) | +0.042 (p 0.08) |
+
+Straight quotes in Tapuscorpus readings roughly double (490 -> 955, 428 ->
+898). The NOD cost is one page in both seeds: h011, an eight-line errata
+list, where one line moves from first to near-last (+132, +144 edits). Line
+order should not depend on the recognizer, so that is its own question; the
+sampler change stays.
