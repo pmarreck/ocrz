@@ -547,3 +547,8 @@ are read down both parts): BHL -0.011 (n.s., 20 pages differ), UNLV +0.047
 6415_046 +257: stacked sections that should read in order), NOD unchanged.
 Reverted; a blank band alone does not tell continued columns from stacked
 sections.
+Timed in place on Conchologia 0152, 0014 and 0547 (ocrz-layout, one thread):
+skew estimate 28-34 ms, rotation 3-82 ms, lean search 13-49 ms, row shift
+13 ms; the shear is 26-62 ms of a 1.6-1.8 s read-page, so most of the +9%
+measured end to end came from the changed layout (other lines recognized) and
+noise.
