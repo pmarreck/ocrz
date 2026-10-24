@@ -449,3 +449,24 @@ the fragmented-rule commit, ft-expanded, paired:
 
 0.2 kept: BHL 9.270% -> 8.350% (Conchologia 19.40% -> 16.55%), UNLV 3.212%.
 Page-set reading took 436 s against 393 s (more ink, more lines found).
+
+## Screen: monospace fonts weighted 3 (mono3)
+
+Fine-tunes with --font-weight monospace=3 against tw-s31/tw-s32 (same
+trainer): seed 31 Tapuscorpus -0.061 (n.s.), BnL -0.065, NOD -0.049; seed 32
+Tapuscorpus +0.024, BnL +0.065, NOD -0.029. Does not replicate; not adopted.
+
+## Layout: lines twice the pitch are cut (2026-10-24)
+
+Italic long s and f cross the gap between two lines (BHL Piscium Querelae
+0042), so its lowest row keeps more ink than the band's valley threshold
+(0.3 of the band's median row, pulled low by every sparse row in a column
+band) and two lines were read as one. After layout, with at least four
+lines, a box over 1.6 times the median line height is cut at its lowest row
+in its middle half when that row has at most half the ink of the densest row
+on each side and each side has a run of dense rows at least half a line
+height (a cut through tall capitals leaves short serif and bar runs; NOD
+d015's "THE CHILD OF THE" was split by the first version). Against k 0.2:
+UNLV -0.039 (p 0.0002; 1,240 edits better, 97 worse), BHL -0.046 (p 0.001;
+Piscium 17.96% -> about 15.6%), NOD +0.009 (p 0.03; 42 edits on 6 pages,
+mostly noise lines, one line split under a decorated initial).

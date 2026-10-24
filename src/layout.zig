@@ -926,6 +926,81 @@ const Analyzer = struct {
 		try self.emitText(band);
 	}
 
+	/// Lines twice the usual height whose gap long strokes cross (italic long
+	/// s and f, BHL Piscium Querelae) survive the band valleys. With at least
+	/// `pitch_min_lines` lines, a box over `pitch_split_tenths` / 10 of their
+	/// median height is cut at its lowest row within its middle half when that
+	/// row holds at most half the ink of the densest row on each side and each
+	/// side has a dense body (consecutive rows with half its peak) at least half
+	/// a line height tall; a cut through tall capitals leaves only short serif
+	/// and bar runs on each side, so a large heading stays whole.
+	fn splitTallLines(self: *Analyzer) Allocator.Error!void {
+		const lines = &self.lines;
+		if (lines.items.len < pitch_min_lines) return;
+		const heights = try self.allocator.alloc(u32, lines.items.len);
+		defer self.allocator.free(heights);
+		for (lines.items, heights) |l, *h| h.* = l.height;
+		std.mem.sort(u32, heights, {}, std.sort.asc(u32));
+		const usual = heights[heights.len / 2];
+		var k: usize = 0;
+		while (k < lines.items.len) {
+			const l = lines.items[k];
+			if (l.height * 10 <= usual * pitch_split_tenths) {
+				k += 1;
+				continue;
+			}
+			const r: Region = .{ .x0 = l.x, .y0 = l.y, .x1 = l.x + l.width, .y1 = l.y + l.height };
+			const lo = r.y0 + l.height / 4;
+			const hi = r.y1 - l.height / 4;
+			var best = lo;
+			for (lo..hi) |y| {
+				if (self.rowCount(r, @intCast(y)) < self.rowCount(r, best)) best = @intCast(y);
+			}
+			var peak_above: u32 = 0;
+			for (r.y0..best) |y| peak_above = @max(peak_above, self.rowCount(r, @intCast(y)));
+			var peak_below: u32 = 0;
+			for (best..r.y1) |y| peak_below = @max(peak_below, self.rowCount(r, @intCast(y)));
+			// Each side must have a line's dense body (x-height band), not
+			// the few serif or bar rows a cut through tall capitals leaves.
+			const body = @max(1, self.line_height / 2);
+			if (self.rowCount(r, best) * 2 > @min(peak_above, peak_below) or
+				self.denseRows(r, r.y0, best, peak_above) < body or self.denseRows(r, best, r.y1, peak_below) < body)
+			{
+				k += 1;
+				continue;
+			}
+			const upper = self.trim(.{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = best });
+			const lower = self.trim(.{ .x0 = r.x0, .y0 = best, .x1 = r.x1, .y1 = r.y1 });
+			if (upper == null or lower == null) {
+				k += 1;
+				continue;
+			}
+			const toBox = struct {
+				fn f(g: Region) Box {
+					return .{ .x = g.x0, .y = g.y0, .width = g.x1 - g.x0, .height = g.y1 - g.y0 };
+				}
+			}.f;
+			lines.items[k] = toBox(upper.?);
+			try lines.insert(self.allocator, k + 1, toBox(lower.?));
+		}
+	}
+
+	/// The longest run of consecutive rows of `r` in [y0, y1) holding at least
+	/// half of `peak` ink pixels (a line's x-height band; capitals' serif and
+	/// bar rows make only short runs).
+	fn denseRows(self: *const Analyzer, r: Region, y0: u32, y1: u32, peak: u32) u32 {
+		var longest: u32 = 0;
+		var run: u32 = 0;
+		for (y0..y1) |y| {
+			run = if (self.rowCount(r, @intCast(y)) * 2 >= peak) run + 1 else 0;
+			longest = @max(longest, run);
+		}
+		return longest;
+	}
+
+	const pitch_min_lines = 4;
+	const pitch_split_tenths = 16;
+
 	const max_valley_fraction = 0.3;
 
 	fn emitText(self: *Analyzer, region: Region) Allocator.Error!void {
@@ -1011,6 +1086,7 @@ pub fn findLinesThreaded(allocator: Allocator, page: Gray, threads: usize) Alloc
 	if (analyzer.line_height == 0) return allocator.alloc(Box, 0);
 	analyzer.word_space = try analyzer.measureWordSpace(whole);
 	try analyzer.cut(whole);
+	try analyzer.splitTallLines();
 	return analyzer.lines.toOwnedSlice(allocator);
 }
 
@@ -1380,6 +1456,57 @@ test "faint ink on light paper is still ink" {
 	defer testing.allocator.free(lines);
 	try testing.expectEqual(@as(usize, 4), lines.len);
 	for (lines, 0..) |l, k| try expectNear(.{ .x = 20, .y = @intCast(20 + 40 * k), .width = 560, .height = 20 }, l, 6);
+}
+
+test "two lines joined by long strokes are still cut at the line pitch" {
+	// BHL Piscium Querelae 0042: one band holds a whole column; every gap
+	// between lines is cut at a valley but one, where long s and f strokes
+	// cross so its lowest row keeps more ink than the band's valley threshold;
+	// that piece is twice the line pitch and was read as one line (+205 edits
+	// on the page). Six lines at a 30 px pitch, sparse strokes across every
+	// gap (one band, cut at each valley) and dense ones between lines 3 and 4.
+	const page = try blankPage(testing.allocator, 520, 240);
+	defer page.deinit(testing.allocator);
+	for (0..6) |k| drawLine(page, .{ .x = 20, .y = @intCast(20 + 30 * k), .width = 480, .height = 20 });
+	// Long letters extend the lines' own strokes into the gaps: every 8th
+	// stroke, or every 2nd between lines 3 and 4.
+	for (0..5) |k| {
+		const every: u32 = if (k == 2) 2 else 8;
+		var j: u32 = 0;
+		while (20 + 6 * j < 500) : (j += 1) {
+			if (j % every != 0) continue;
+			const x = 20 + 6 * j;
+			for (40 + 30 * k..50 + 30 * k) |y| {
+				page.pixels[y * page.width + x] = 30;
+				page.pixels[y * page.width + x + 1] = 30;
+			}
+		}
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 6), lines.len);
+	for (lines) |l| try testing.expect(l.height < 45);
+}
+
+test "a large capital heading is not cut through its stems" {
+	// NOD d015 "THE CHILD OF THE": capitals twice the body height are dense
+	// in their serif and bar rows and sparse along the stems between, which
+	// looked like a gap between two lines.
+	const page = try blankPage(testing.allocator, 520, 260);
+	defer page.deinit(testing.allocator);
+	// Ten capitals 44 px tall, 30 px wide, 10 px apart: 4 px bars at top,
+	// middle and bottom joined by two stems.
+	var x: u32 = 20;
+	while (x < 420) : (x += 40) {
+		for ([_]u32{ 20, 40, 60 }) |y0| fillBox(page, .{ .x = x, .y = y0, .width = 30, .height = 4 });
+		fillBox(page, .{ .x = x, .y = 20, .width = 4, .height = 44 });
+		fillBox(page, .{ .x = x + 26, .y = 20, .width = 4, .height = 44 });
+	}
+	for (0..5) |k| drawLine(page, .{ .x = 20, .y = @intCast(90 + 30 * k), .width = 480, .height = 20 });
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 6), lines.len);
+	try expectNear(.{ .x = 20, .y = 20, .width = 390, .height = 44 }, lines[0], 4);
 }
 
 test "a blank page has no lines; isolated specks are ignored" {
