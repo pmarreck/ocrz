@@ -565,3 +565,11 @@ across. Versions: the row limit alone cost UNLV +0.244 (p 0.0004; doe3
 (5673_020, station descriptions beside narrow figure columns, +352); with the
 ink test UNLV and NOD unchanged, BHL -0.089 (3 pages, all better: 0127
 -2,848).
+
+## Screen: letter-spaced titles at 0.03 on the 1.5x model (fa13-lsp vs fa13-tw)
+
+Seed 31: Tapuscorpus +0.046 (n.s.), BnL -0.007 (n.s.), NOD -0.066 (n.s.).
+Seed 32: Tapuscorpus -0.074 (p 0.11), BnL -0.024 (n.s.), NOD -0.108 (95% CI
+-0.253 to -0.023, p 0.0014). Tapuscorpus spacing-only lines (seed 31): spaces
+inside words 246 -> 210, dropped between words 172 -> 229. As at 1x, NOD
+improves on both seeds; a candidate for the combined run.
