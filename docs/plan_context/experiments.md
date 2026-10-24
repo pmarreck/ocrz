@@ -183,3 +183,25 @@ Conchologia text pages (283 pages) still score 55.95% (Tesseract 8.69%),
 about 440,000 excess edits; plates (158 pages) add 12,815 edits, Tesseract
 11,702. Next: trace page 0571, whose gutter (x 1190-1240, at most 35 ink
 pixels per 10-pixel band over 2,250 rows) should now qualify.
+
+## Layout: faint column rules (lay10)
+
+Conchologia's gutters carry a light, broken column rule that rule removal
+misses: the ink mask holds it as a band about 10 pixels wide (up to 111 ink
+pixels in one column over 2,319 rows), splitting a 50-pixel gutter into
+halves of 18 and 21 pixels, each under the 28-pixel minimum. widestGap now
+bridges an inked band no wider than 2/5 of a line height when empty runs of
+at least a third of a line height lie on both sides, the region holds three
+or more text bands, and the band's ink runs down at least 60% of the region
+(a punctuation mark between aligned word spaces does not, NOD page h037).
+
+| | UNLV | BHL | NOD |
+|---|---|---|---|
+| lay8 | 4.313% | 20.222% | 1.295% |
+| lay9 (bridge without the extent check) | 4.371% | 13.842% | 1.325% |
+| lay10 (bridge with the extent check) | 4.366% (+0.053, p 0.02) | 15.434% (-4.788, p 0.0001) | 1.312% (+0.017, p 0.91) |
+
+lay10 Conchologia 40.154% (Tesseract 9.773%). The UNLV cost is mostly one
+densely ruled table (doe3 5373_008, +879 edits): its bridged rules now cut
+columns that are read down instead of across. Ruled tables without blank row
+bands need their own table test.

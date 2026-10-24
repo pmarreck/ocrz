@@ -10,7 +10,9 @@
 	- [x] Layout: erase dot screens and salt-and-pepper specks; fixed-pitch double spaces no longer split lines or make false columns (UNLV 8.05% -> 6.48%, NOD 1.388% -> 1.298%, NOD salt-and-pepper 100% -> 25.6%) (done 2026-10-23 13:35 EDT)
 	- [x] Tables read line by line across cells; gutters wider than 1.7 measured word spaces (2.0 for short ones); dust-tolerant gaps; specks painted out before deskew and line crops: UNLV 6.48% -> 4.31%, BHL 19.53% -> 20.22% (Conchologia still broken), NOD 1.298% -> 1.295%, NOD salt-and-pepper 25.6% -> 3.2% (done 2026-10-23 21:15 EDT)
 	- [ ] UNLV scoring as the ISRI accuracy tool scores it: `~` in the truth is a wildcard (not counted, matches any one character); doe3 truth has 23,925 of them
-	- [ ] Two columns between a centered title and a centered footer (BHL Conchologia: 52.8% vs Tesseract 9.8%)
+	- [x] BHL Conchologia two-column pages: faint broken column rules bridged inside gutters; BHL 20.22% -> 15.43%, Conchologia 56.4% -> 40.2% (done 2026-10-23 22:50 EDT)
+	- [ ] Conchologia still 40.2% vs Tesseract 9.8%: find the next failure on its text pages
+	- [ ] Densely ruled tables without blank row bands read across (UNLV doe3 5373_008)
 	- [ ] Typewritten text recognition: doe3 pages without tables 4.11% vs Tesseract 1.82%
 	- [ ] Heavy blur: NOD color blur 45.2% vs Tesseract 22.9%
 	- [ ] Final phase: anneal on data closest to real scans (real_fraction 0.3, heavier damage) vs the matched control
@@ -61,7 +63,6 @@
 - [ ] NOD now 1.39%: letters 0.37, insertion 0.27, punctuation 0.25, moved 0.23 pt; figures read as text (j043, d014, j021); remaining small caps (all-small-caps headings, f012, c029); h011 (errata sheet on black)
 - [ ] Layout: merges rose on damaged synthetic pages (28 -> 135) with the gutter fix; find which
 - [ ] Speed: time Tesseract fast models against ocrz (best models: 2.29 s vs 0.93 s per page, one thread) (context: docs/plan_context/real-scan-accuracy.md)
-- [x] Speed: read-page reads lines on worker threads (--threads, default one per core; text identical for any count): 1.13 -> 0.47 s/page at 16 threads (done 2026-10-22 17:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Speed: page-level work threaded, sliding-window Sauvola, prefix-sum XY-cut, inference-only forward with reused buffers: 0.93 s/page on 1 thread, 0.275 s on 16; Tesseract-best 2.29 s and 1.67 s (done 2026-10-22 18:20 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Speed: throughput tail (322 NOD pages on 64 processes: 17.1 s vs Tesseract 19.8 s though CPU per page is 2.5x lower): find the slowest pages; per-worker RSS on 16 threads (418 MB)
 - [ ] Private track: gate covers only BnL lines of 8+ words (1,015 of 2,030 are shorter); consider a shorter n for short references

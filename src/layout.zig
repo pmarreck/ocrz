@@ -501,6 +501,46 @@ const Analyzer = struct {
 
 	/// A row or column counts as text when it holds at least this many ink pixels,
 	/// so isolated dust does not create lines or bridge gaps.
+	/// Whether the ink in columns [x0, x1) of `r` spans most of its height, as
+	/// a column rule does and a punctuation mark in one line does not.
+	fn runsDown(self: *const Analyzer, r: Region, x0: u32, x1: u32) bool {
+		var first: ?usize = null;
+		var last: usize = 0;
+		for (r.y0..r.y1) |y| for (x0..x1) |x| {
+			if (!self.isInk(x, y)) continue;
+			if (first == null) first = y;
+			last = y;
+			break;
+		};
+		const top = first orelse return false;
+		return (last + 1 - top) * 10 >= @as(usize, r.y1 - r.y0) * 6;
+	}
+
+	/// Bands of text rows in `r` separated by empty rows, counting no further
+	/// than `limit`.
+	fn textBands(self: *const Analyzer, r: Region, limit: u32) u32 {
+		var bands: u32 = 0;
+		var inside = false;
+		for (r.y0..r.y1) |y| {
+			const text = self.rowCount(r, @intCast(y)) >= minCount(r.x1 - r.x0);
+			if (text and !inside) {
+				bands += 1;
+				if (bands >= limit) return bands;
+			}
+			inside = text;
+		}
+		return bands;
+	}
+
+	fn isGapLine(self: *const Analyzer, r: Region, vertical: bool, i: u32) bool {
+		return if (vertical) self.columnCount(r, i) <= dustCount(r.y1 - r.y0) else self.rowCount(r, i) < minCount(r.x1 - r.x0);
+	}
+
+	/// Widest inked band inside a gap that is taken for a rule, not text.
+	fn maxRuleWidth(self: *const Analyzer) u32 {
+		return @max(2, self.line_height * 2 / 5);
+	}
+
 	/// Ink pixels a column may hold and still count as empty in a gap: a speck
 	/// of dust anywhere down a page-high gutter must not hide it.
 	fn dustCount(span: u32) u32 {
@@ -553,14 +593,31 @@ const Analyzer = struct {
 	fn widestGap(self: *const Analyzer, r: Region, vertical: bool, min_vertical: u32) ?Gap {
 		var best: ?Gap = null;
 		var run_start: ?u32 = null;
+		const bridge_rules = vertical and self.textBands(r, 3) >= 3;
 		const lo = if (vertical) r.x0 else r.y0;
 		const hi = if (vertical) r.x1 else r.y1;
 		var i = lo;
 		while (i < hi) : (i += 1) {
-			const empty = if (vertical) self.columnCount(r, i) <= dustCount(r.y1 - r.y0) else self.rowCount(r, i) < minCount(r.x1 - r.x0);
+			const empty = self.isGapLine(r, vertical, i);
 			if (empty) {
 				if (run_start == null) run_start = i;
 			} else if (run_start) |s| {
+				// A faint or broken column rule that rule removal left (BHL
+				// Conchologia): an inked band no wider than maxRuleWidth with
+				// empty runs of at least a third of a line height on both
+				// sides belongs to the gap, in a region of three or more text
+				// lines (one line of large type would bridge stroke to stroke).
+				const side = self.line_height / 3;
+				if (bridge_rules and i - s >= side) {
+					var j = i;
+					while (j < hi and j - i <= self.maxRuleWidth() and !self.isGapLine(r, true, j)) j += 1;
+					var k = j;
+					while (k < hi and k - j < side and self.isGapLine(r, true, k)) k += 1;
+					if (j - i <= self.maxRuleWidth() and k - j >= side and self.runsDown(r, i, j)) {
+						i = j;
+						continue;
+					}
+				}
 				const wider = best == null or i - s > best.?.end - best.?.start;
 				const qualifies = !vertical or (i - s >= min_vertical and self.gutterQualifies(r, s, i));
 				if (s > lo and wider and qualifies) best = .{ .start = s, .end = i };
@@ -1074,6 +1131,47 @@ test "two columns between a centered title and a centered footer are read column
 	for (lines[1..9]) |l| try expectNear(.{ .x = 20, .y = l.y, .width = 300, .height = 20 }, l, 6);
 	for (lines[9..17]) |l| try expectNear(.{ .x = 370, .y = l.y, .width = 300, .height = 20 }, l, 6);
 	try expectNear(.{ .x = 300, .y = 330, .width = 100, .height = 20 }, lines[17], 6);
+}
+
+test "a faint rule down the middle of a narrow gutter does not join the columns" {
+	// BHL Conchologia Iconica: a light, broken column rule halves a 50-pixel
+	// gutter, and neither half is a gutter's width; read across, the columns
+	// were interleaved (56% CER).
+	const page = try blankPage(testing.allocator, 760, 400);
+	defer page.deinit(testing.allocator);
+	for (0..8) |k| {
+		const y: u32 = @intCast(20 + 44 * k);
+		drawLine(page, .{ .x = 20, .y = y, .width = 320, .height = 30 });
+		drawLine(page, .{ .x = 390, .y = y, .width = 340, .height = 30 });
+	}
+	for (10..380) |y| for (364..366) |x| {
+		if (y % 8 < 4) page.pixels[y * page.width + x] = 20;
+	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 16), lines.len);
+	for (lines[0..8]) |l| try expectNear(.{ .x = 20, .y = l.y, .width = 320, .height = 30 }, l, 6);
+	for (lines[8..16]) |l| try expectNear(.{ .x = 390, .y = l.y, .width = 340, .height = 30 }, l, 6);
+}
+
+test "a punctuation mark between aligned word spaces is not a rule to bridge" {
+	// NOD page h037: "1786; married" over two lines whose word spaces line up
+	// with the gaps beside the semicolon. Bridged like a rule, the gap became
+	// a gutter and the rows were read in two halves.
+	const page = try blankPage(testing.allocator, 700, 200);
+	defer page.deinit(testing.allocator);
+	for (0..3) |k| {
+		const y: u32 = @intCast(20 + 32 * k);
+		drawLine(page, .{ .x = 20, .y = y, .width = 270, .height = 20 });
+		drawLine(page, .{ .x = 322, .y = y, .width = 300, .height = 20 });
+	}
+	for (30..44) |y| for (303..307) |x| {
+		page.pixels[y * page.width + x] = 20;
+	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 3), lines.len);
+	for (lines) |l| try testing.expect(l.width > 580);
 }
 
 test "a speck of dust in a column gutter does not join the columns" {
