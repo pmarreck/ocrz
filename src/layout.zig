@@ -815,6 +815,20 @@ const Analyzer = struct {
 		const across = try self.rowGaps(r);
 		defer self.allocator.free(across);
 		if (across.len < min_table_rows) return false;
+		// Rows a dozen lines tall on two plain text columns are text blocks
+		// whose breaks line up (BHL Conchologia species), not cells. A side
+		// with columns of its own (UNLV doe3 5117_023, a gravity survey), or
+		// mostly empty across its width (5673_020: a year and a discharge
+		// column), is a table with tall rows.
+		if (r.y1 - r.y0 > (across.len + 1) * max_table_row_lines * self.line_height) {
+			const column_gap = self.columnGap();
+			const left: Region = .{ .x0 = r.x0, .y0 = r.y0, .x1 = g.start, .y1 = r.y1 };
+			const right: Region = .{ .x0 = g.end, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
+			const plain = for ([_]Region{ left, right }) |side| {
+				if (self.hasColumns(side, column_gap) or !self.inkedAcross(side)) break false;
+			} else true;
+			if (plain) return false;
+		}
 		var level: usize = 0;
 		var total: usize = 0;
 		for ([_]Region{ .{ .x0 = r.x0, .y0 = r.y0, .x1 = g.start, .y1 = r.y1 }, .{ .x0 = g.end, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 } }) |side| {
@@ -834,7 +848,30 @@ const Analyzer = struct {
 		return level * 10 >= total * 7;
 	}
 
+	/// Whether ink reaches at least `text_column_ink_tenths` of the slices,
+	/// half a line height wide, across `side` (trimmed), as running text does
+	/// down a column; letter gaps are narrower than a slice.
+	fn inkedAcross(self: *const Analyzer, side: Region) bool {
+		const t = self.trim(side) orelse return false;
+		const slice = @max(1, self.line_height / 2);
+		var slices: u32 = 0;
+		var inked: u32 = 0;
+		var x = t.x0;
+		while (x < t.x1) : (x += slice) {
+			slices += 1;
+			const end = @min(t.x1, x + slice);
+			const any = for (x..end) |col| {
+				if (!self.isGapLine(t, true, @intCast(col))) break true;
+			} else false;
+			inked += @intFromBool(any);
+		}
+		return inked * 10 >= slices * text_column_ink_tenths;
+	}
+
+	const text_column_ink_tenths = 9;
 	const min_table_rows = 2;
+	/// Table rows average at most this many line heights.
+	const max_table_row_lines = 12;
 	const min_table_cell_lines = 2;
 
 	/// A wide heading set close above (or below) columns hides their gutter
@@ -1828,6 +1865,61 @@ test "paragraph breaks at one height in both columns do not split the page acros
 	try testing.expectEqual(@as(usize, 28), lines.len);
 	for (lines[0..14]) |l| try testing.expect(l.x < 30);
 	for (lines[14..28]) |l| try testing.expect(l.x > 350);
+}
+
+test "long text columns whose few breaks line up are not a table" {
+	// BHL Conchologia 0127: each column's only blank bands are the breaks
+	// between species, set at the same heights in both, so every one crosses
+	// the gutter and the page passed for a table with wide cells and was read
+	// across. Its row blocks are a dozen lines tall; table rows are not.
+	const page = try blankPage(testing.allocator, 700, 1000);
+	defer page.deinit(testing.allocator);
+	for (0..30) |k| {
+		const y: u32 = @intCast(20 + 30 * k + 30 * (k / 10));
+		drawLine(page, .{ .x = 20, .y = y, .width = 302, .height = 20 });
+		drawLine(page, .{ .x = 362, .y = y, .width = 302, .height = 20 });
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 60), lines.len);
+	for (lines[0..30]) |l| try testing.expect(l.x < 30 and l.width < 320);
+	for (lines[30..60]) |l| try testing.expect(l.x > 350);
+}
+
+test "a numeric table with tall row blocks is still read across" {
+	// UNLV doe3 5117_023: a gravity survey whose row blocks run thirty lines
+	// between blank bands across it; each side of its widest gutter has
+	// columns of its own, so it stays a table read line by line across.
+	const page = try blankPage(testing.allocator, 1200, 1000);
+	defer page.deinit(testing.allocator);
+	const cells_x = [_]u32{ 20, 200, 380, 590, 770, 950 };
+	for (0..30) |k| {
+		const y: u32 = @intCast(20 + 30 * k + 30 * (k / 10));
+		for (cells_x) |x| drawLine(page, .{ .x = x, .y = y, .width = 140, .height = 20 });
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 30), lines.len);
+	for (lines) |l| try testing.expect(l.width > 1000);
+}
+
+test "a table of text cells beside narrow figure columns with tall rows is still read across" {
+	// UNLV doe3 5673_020: station descriptions beside a year column and a
+	// discharge column, a dozen lines per station; the figure columns are too
+	// narrow to count as columns of their own, but their side is mostly empty
+	// between them, which a text column is not.
+	const page = try blankPage(testing.allocator, 900, 1000);
+	defer page.deinit(testing.allocator);
+	for (0..30) |k| {
+		const y: u32 = @intCast(20 + 30 * k + 30 * (k / 10));
+		drawLine(page, .{ .x = 20, .y = y, .width = 400, .height = 20 });
+		drawLine(page, .{ .x = 500, .y = y, .width = 80, .height = 20 });
+		drawLine(page, .{ .x = 760, .y = y, .width = 80, .height = 20 });
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 30), lines.len);
+	for (lines) |l| try testing.expect(l.width > 800);
 }
 
 test "two columns whose gutter drifts down the page are read column by column" {

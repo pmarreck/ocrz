@@ -552,3 +552,16 @@ skew estimate 28-34 ms, rotation 3-82 ms, lean search 13-49 ms, row shift
 13 ms; the shear is 26-62 ms of a 1.6-1.8 s read-page, so most of the +9%
 measured end to end came from the changed layout (other lines recognized) and
 noise.
+
+## Layout: text columns whose few breaks line up are not a table
+
+BHL Conchologia 0127 (3,121 edits, Tesseract 521) was read across as a table
+with wide cells: each column's only blank bands are breaks between species at
+the same heights in both columns. Row blocks averaging more than 12 line
+heights now rule a table out, but only when both sides are plain text: no
+gutter of their own and ink in at least 90% of slices half a line height
+across. Versions: the row limit alone cost UNLV +0.244 (p 0.0004; doe3
+5117_023, a gravity survey, +1,792); with the side-gutter test UNLV +0.013
+(5673_020, station descriptions beside narrow figure columns, +352); with the
+ink test UNLV and NOD unchanged, BHL -0.089 (3 pages, all better: 0127
+-2,848).
