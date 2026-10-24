@@ -13,6 +13,8 @@
 	- [x] Text columns whose few breaks line up are no longer read as a table (Conchologia 0127 -2,848 edits; UNLV and NOD unchanged) (context: docs/plan_context/experiments.md) (done 2026-10-24 09:35 EDT)
 	- [x] BHL scored with small capitals kept, as its transcriptions write them (NOD's lowercase them): BHL 6.60% -> 5.60% vs Tesseract 6.64%; Conchologia 8.15% vs 9.77% (context: docs/plan_context/experiments.md) (done 2026-10-24 09:45 EDT)
 	- [ ] BHL books still behind Tesseract (small caps kept): Piscium 15.61% vs 14.69%, Birds 3.76% vs 3.40%; Conchologia 0175 columns split by a shared blank band
+		- [ ] Index pages with dash leaders (Birds 0018): the page numbers are read as a column after the names; read leader rows across
+		- [ ] Captions set on a plate's background are dropped with the picture (Piscium 0045, 489 of 512 characters)
 	- [ ] Ligatures æ œ Æ are rarely read (BHL truth 981/848/230, read 701/280/5): sample.Options.ligatures sets ae/oe as æ/œ where print did; screen at 0.1 on two seeds and score BHL pages with each fine-tune
 	- [ ] Tables whose header and row blocks show overlapping gutters read row by row again (UNLV doe3 5680_016, +73 edits since the drifting-gutter cut)
 	- [ ] Decoder: the LM rewrites elided French (m'a-t'entendu) (BHL B. -> 1. not reproduced: 1,983 digit-dot words read vs 2,004 in truth, 2026-10-24)
