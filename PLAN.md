@@ -2,11 +2,15 @@
 
 
 - [ ] Experiment program (BDFN, 2026-10-23): keep the GPU and cores busy; screen each idea as a matched 2,000-step fine-tune, combine the winners, then a full retrain with two seeds (context: docs/plan_context/experiments.md)
+	- [ ] Training admission: queued GPU runs held until Mechatron Prime records an ocrz_training bound (requested 2026-10-23 20:10 EDT; profile and durations sent); then relabel exp.sh calls
 	- [ ] Larger held-out sets: more BnL validation lines and NOD pages, rendered sets; record the smallest detectable difference per set
 		- [x] UNLV-ISRI 3B (1,385 pages, zone crops; ft-expanded 8.05% vs Tesseract best 2.36%) and 8 NOD noise variants as eval-only sets (done 2026-10-23 12:15 EDT)
-		- [ ] IMPACT/BHL (2,165 antiqua book pages, CC-BY 3.0) and Tapuscorpus (154 French typewritten pages, CC-BY 4.0)
+		- [x] IMPACT/BHL (2,165 antiqua book pages, CC-BY 3.0): ft-expanded 19.53% vs Tesseract 6.64%, nearly all from the Conchologia volume (done 2026-10-23 16:20 EDT)
+		- [ ] Tapuscorpus (154 French typewritten pages, CC-BY 4.0)
 	- [x] Layout: erase dot screens and salt-and-pepper specks; fixed-pitch double spaces no longer split lines or make false columns (UNLV 8.05% -> 6.48%, NOD 1.388% -> 1.298%, NOD salt-and-pepper 100% -> 25.6%) (done 2026-10-23 13:35 EDT)
-	- [ ] Tables read row by row, as UNLV truth and Tesseract read them (doe3 table pages 33.5% vs Tesseract 8.7%)
+	- [x] Tables read line by line across cells; gutters wider than 1.7 measured word spaces (2.0 for short ones); dust-tolerant gaps; specks painted out before deskew and line crops: UNLV 6.48% -> 4.31%, BHL 19.53% -> 20.22% (Conchologia still broken), NOD 1.298% -> 1.295%, NOD salt-and-pepper 25.6% -> 3.2% (done 2026-10-23 21:15 EDT)
+	- [ ] UNLV scoring as the ISRI accuracy tool scores it: `~` in the truth is a wildcard (not counted, matches any one character); doe3 truth has 23,925 of them
+	- [ ] Two columns between a centered title and a centered footer (BHL Conchologia: 52.8% vs Tesseract 9.8%)
 	- [ ] Typewritten text recognition: doe3 pages without tables 4.11% vs Tesseract 1.82%
 	- [ ] Heavy blur: NOD color blur 45.2% vs Tesseract 22.9%
 	- [ ] Final phase: anneal on data closest to real scans (real_fraction 0.3, heavier damage) vs the matched control
@@ -19,6 +23,14 @@
 	- [ ] Distillation: large teacher into the shipped size
 	- [ ] Style outputs beyond bold/italic: serif/sans, fixed/proportional, double-story a/g
 	- [ ] Font identification: a map of font name to probability for names above a threshold, empty when none clears it
+- [ ] Build layout conformance (cross-platform-project-build-arch skill, 2026-10-23 13:57 revision, with its verification-and-migration and canonical-implementations references); one implementation (Zig), so no CANONICAL_IMPL
+	- [ ] Inventory first: scripts, zig-out/{bin,debug,gpu,wasm}, tools/ and test callers of zig-out/bin, scratch scripts, current command resolutions; agree scope, target matrix and profiles with BDFN before moving products
+	- [ ] Products under zig-out/<PF>/[<VARIANT>/]<profile>/ (ReleaseFast, ReleaseSafe, Debug; GPU tools as a declared variant or profile; wasm as its own target), so ./test no longer overwrites the ReleaseFast binaries in a shared zig-out/bin; compiler triples kept at the zig boundary; target and libc recorded in build metadata
+	- [ ] bin/<PF>/ relative symlinks published by ./build only after a verified build (ELF/Mach-O/PE headers inspected, not just paths); previous selection kept on failure; serialized publication; cross targets never retarget the host entrypoint; generic bin/ for portable scripts only; narrow .gitignore rules
+	- [ ] ./build: optimized by default, explicit --debug/--test, Nix default plus --backend=direct with the native command documented; --all-plats/--all-platforms over the five Mecha platforms, unavailable builders reported as incomplete
+	- [ ] ./run (optional ./build-and-run alias): build the host product if stale, then run that exact CLI
+	- [ ] ./test runs against its exact build products, never a PATH or stale zig-out installation; behavioral tests of scope flags and publication with recording adapters plus one real build/publish check, all reachable from ./test
+	- [ ] Report which foreign builds and runtimes (macOS, Windows) remain unverified; no PATH or dotfiles change without BDFN
 - [ ] Fonts next: separate fonts from books (run 7 with the 45 books, or run 6b recipe + 117 books); second seed for run-to-run variance; fine-tune run7 2,000 steps to compare with ft-expanded; tune category weights
 	- [x] Small capitals in training lines (--set small_caps=0.1): fine-tune ftsc-10 cuts rendered small-caps misreads 40% -> 17%, detection recall 0.49 -> 0.83; NOD and BnL unchanged vs a matched control (done 2026-10-23 09:30 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 	- [ ] Real small-caps fonts in place of shrunk capitals: pick SC faces by glyph measurement (lowercase capital-shaped and shorter than capitals; drop Chinese "SC" and swash faces), split by family, build a held-out real-SC test set, rescore ft-expanded/control/ftsc-10 on it, then retrain; drop EB Garamond SC from plain-text lines (it trains small-cap glyphs as lowercase)
@@ -38,11 +50,9 @@
 - [ ] Synthetic pages next: illegible marking for destructive damage (tears, staples), reader marks, print processes, structure (drop caps, TOC leaders, mixed scripts)
 - [ ] LM weight per line (BDFN design: dialable layers): BnL prefers weight ~0.08, NOD 0.22 (both significant); scale the weight by how well the LM knows the line (per-character log probability of the best path, or detected language), judged on both sets (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Line confidence threshold: NOD prefers 0.7 (-0.09) but synthetic pages do not; needs a real-page tuning set apart from NOD (context: docs/plan_context/real-scan-accuracy.md)
-- [x] Third arm (BnL only at real_fraction 0.35): fewer synthetic lines did not hurt (BnL -0.06 vs control); the PDF lines cost +0.235 BnL (p = 0.0001) (done 2026-10-22 15:00 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] PDF lines next: degrade the crops with the synthetic damage pipeline; per-directory shares for --real; then a fine-tune vs ftx-bnl35
 - [ ] Layout: text wrapped beside a picture mid-paragraph (j013) reads the photo across its lines; a look-ahead window below row gaps in headingSplit fixed j013 (89 -> 17 edits) but cost damaged synthetic precision 0.78 -> 0.70 (window 4 lines: worse everywhere); needs a picture-side test, reverted
 - [ ] Layout: three-column tables (h036 "1. Anna; | married | Dunham.") still read column-wise; a ragged-line-end rule (median line end 2+ line heights short of the gap) fixed them but merged synthetic text columns (clean merges 0 -> 2,465), reverted
-- [x] Small capitals restored from ink height (src/small_caps.zig): NOD 1.650% -> 1.420% (p = 0.0001), Tesseract-best 1.520% (paired -0.10, p = 0.39); no measurable time cost (done 2026-10-22 17:25 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] Small capitals as an output choice: --small-caps keep (default), lower (NOD convention) or tag (<sc>Charles Booth</sc>, entities escaped); NOD lower and keep byte-identical to the previous readings (done 2026-10-22 21:15 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Bold and italic detection and <b>/<i> tags, trained from the bold and italic faces in the font set; small-caps emphasis in running text ("The CASK") tagged too
 - [ ] Drop capitals: find the large initial beside a paragraph start (a component spanning several line heights), read it, join it to the first line, and tag it in tag mode

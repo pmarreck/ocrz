@@ -374,6 +374,34 @@ fn removeScreens(allocator: Allocator, ink: []bool, width: u32, height: u32) All
 	}
 }
 
+/// A copy of `page` with the specks `removeScreens` erases (dot screens,
+/// salt-and-pepper noise) painted with the brightest gray within two pixels,
+/// the paper around them, so line crops read clean. Caller frees.
+pub fn despeckle(allocator: Allocator, page: Gray) Allocator.Error!Gray {
+	const out = try Gray.init(allocator, page.width, page.height);
+	errdefer out.deinit(allocator);
+	@memcpy(out.pixels, page.pixels);
+	if (page.pixels.len == 0 or std.mem.max(u8, page.pixels) - std.mem.min(u8, page.pixels) < min_contrast) return out;
+	const ink = try inkMask(allocator, page);
+	defer allocator.free(ink);
+	const kept = try allocator.dupe(bool, ink);
+	defer allocator.free(kept);
+	try removeScreens(allocator, kept, page.width, page.height);
+	const w: usize = page.width;
+	const h: usize = page.height;
+	for (ink, kept, 0..) |was, still, i| {
+		if (!was or still) continue;
+		const x = i % w;
+		const y = i / w;
+		var paper: u8 = 0;
+		for ((y -| 2)..@min(y + 3, h)) |yy| for ((x -| 2)..@min(x + 3, w)) |xx| {
+			paper = @max(paper, page.pixels[yy * w + xx]);
+		};
+		out.pixels[i] = paper;
+	}
+	return out;
+}
+
 /// Minimum gray-level spread for a page to contain any ink at all.
 pub const min_contrast = 48;
 
@@ -403,7 +431,69 @@ const Analyzer = struct {
 	/// lookups instead of a walk down the mask a page width per pixel.
 	column_sums: []const u32 = &.{},
 	line_height: u32,
+	/// Typical blank width between words on the page (0 when too few lines
+	/// to tell); a fixed-pitch word space is about a line height.
+	word_space: u32 = 0,
 	lines: std.ArrayList(Box) = .empty,
+
+	/// Narrowest column gutter: a line height (about three proportional word
+	/// spaces), or 1.7 measured word spaces when wider (2.5 split typewritten
+	/// lines best but hid real gutters on justified book pages, BHL). Short
+	/// gutters need `short_gutter_word_space_tenths` (gutterQualifies).
+	fn columnGap(self: *const Analyzer) u32 {
+		return @max(self.line_height, self.word_space * gutter_word_space_tenths / 10);
+	}
+
+	/// Word spaces a gutter must exceed, in tenths.
+	const gutter_word_space_tenths = 17;
+	/// A gutter flanked by fewer than `long_gutter_lines` lines must exceed
+	/// this many tenths of a word space: a fixed-pitch double space is about
+	/// 1.9, and chance alignments of them span only a few lines, while a real
+	/// column gutter runs down many.
+	const short_gutter_word_space_tenths = 20;
+	const long_gutter_lines = 6;
+	/// Fewest word spaces measured before `word_space` is trusted.
+	const min_word_spaces = 20;
+
+	/// Typical word space: blank runs between ink columns inside text-line
+	/// bands of `r` are gaps between letters (most of them) and between words;
+	/// the median of the runs wider than twice the median of all is the word
+	/// space. 0 with fewer than `min_word_spaces` such runs, or when they are
+	/// wider than 1.5 line heights (gutters, not words).
+	fn measureWordSpace(self: *const Analyzer, r: Region) Allocator.Error!u32 {
+		var runs: std.ArrayList(u32) = .empty;
+		defer runs.deinit(self.allocator);
+		const w: usize = self.width;
+		var y = r.y0;
+		while (y < r.y1) {
+			while (y < r.y1 and self.rowCount(r, y) < minCount(r.x1 - r.x0)) y += 1;
+			const start = y;
+			while (y < r.y1 and self.rowCount(r, y) >= minCount(r.x1 - r.x0)) y += 1;
+			const tall = y - start;
+			if (tall * 3 < self.line_height or tall * 2 > self.line_height * 5) continue;
+			var gap_start: ?u32 = null;
+			var seen_ink = false;
+			for (r.x0..r.x1) |x| {
+				const any = self.column_sums[@as(usize, y) * w + x] != self.column_sums[@as(usize, start) * w + x];
+				if (any) {
+					if (gap_start) |g| {
+						if (seen_ink) try runs.append(self.allocator, @as(u32, @intCast(x)) - g);
+					}
+					gap_start = null;
+					seen_ink = true;
+				} else if (gap_start == null) gap_start = @intCast(x);
+			}
+		}
+		if (runs.items.len == 0) return 0;
+		std.mem.sort(u32, runs.items, {}, std.sort.asc(u32));
+		const median = runs.items[runs.items.len / 2];
+		var first: usize = 0;
+		while (first < runs.items.len and runs.items[first] <= 2 * median) first += 1;
+		const words = runs.items[first..];
+		if (words.len < min_word_spaces) return 0;
+		const space = words[words.len / 2];
+		return if (space * 2 > self.line_height * 3) 0 else space;
+	}
 
 	fn isInk(self: *const Analyzer, x: usize, y: usize) bool {
 		return self.ink[y * self.width + x];
@@ -411,6 +501,12 @@ const Analyzer = struct {
 
 	/// A row or column counts as text when it holds at least this many ink pixels,
 	/// so isolated dust does not create lines or bridge gaps.
+	/// Ink pixels a column may hold and still count as empty in a gap: a speck
+	/// of dust anywhere down a page-high gutter must not hide it.
+	fn dustCount(span: u32) u32 {
+		return @max(2, span / 100);
+	}
+
 	fn minCount(span: u32) u32 {
 		return @max(2, span / 500);
 	}
@@ -461,7 +557,7 @@ const Analyzer = struct {
 		const hi = if (vertical) r.x1 else r.y1;
 		var i = lo;
 		while (i < hi) : (i += 1) {
-			const empty = if (vertical) self.columnCount(r, i) == 0 else self.rowCount(r, i) < minCount(r.x1 - r.x0);
+			const empty = if (vertical) self.columnCount(r, i) <= dustCount(r.y1 - r.y0) else self.rowCount(r, i) < minCount(r.x1 - r.x0);
 			if (empty) {
 				if (run_start == null) run_start = i;
 			} else if (run_start) |s| {
@@ -494,6 +590,7 @@ const Analyzer = struct {
 		const wide = end - start >= wide_gutter_lines * self.line_height;
 		const flanked = self.flankedRows(r, start, end) * 2;
 		if (flanked <= self.line_height * 3) return wide;
+		if (flanked < self.line_height * long_gutter_lines * 2 and (end - start) * 10 < self.word_space * short_gutter_word_space_tenths) return false;
 		const table = self.tableSide(start - r.x0) or self.tableSide(r.x1 - end);
 		// A side under a line height is a rule or bar beside the gap, not words.
 		const bar = start - r.x0 < self.line_height or r.x1 - end < self.line_height;
@@ -537,8 +634,7 @@ const Analyzer = struct {
 	/// the region's line bands.
 	fn cut(self: *Analyzer, region: Region) Allocator.Error!void {
 		const r = self.trim(region) orelse return;
-		// A gutter of one line height is still about three word spaces.
-		const column_gap = self.line_height;
+		const column_gap = self.columnGap();
 		const block_gap = self.line_height * 3 / 2;
 		const v = self.widestGap(r, true, column_gap);
 		const h = self.widestGap(r, false, 0);
@@ -546,6 +642,7 @@ const Analyzer = struct {
 		const h_score: f32 = if (h) |g| @as(f32, @floatFromInt(g.end - g.start)) / @as(f32, @floatFromInt(block_gap)) else 0;
 		if (v_score >= 1 and v_score >= h_score) {
 			const g = v.?;
+			if (try self.isRowTable(r, g)) return self.emitLines(r);
 			try self.cut(.{ .x0 = r.x0, .y0 = r.y0, .x1 = g.start, .y1 = r.y1 });
 			try self.cut(.{ .x0 = g.end, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 });
 			return;
@@ -563,6 +660,61 @@ const Analyzer = struct {
 		}
 		try self.emitLines(r);
 	}
+
+	/// A blank band between table rows (or paragraphs) is at least this many
+	/// tenths of a line height tall; the space between lines of text is less.
+	const row_gap_tenths = 7;
+
+	/// Interior runs of rows with no text across `r` at least `row_gap_tenths`
+	/// of a line height tall. Caller frees.
+	fn rowGaps(self: *const Analyzer, r: Region) Allocator.Error![]Gap {
+		var gaps: std.ArrayList(Gap) = .empty;
+		errdefer gaps.deinit(self.allocator);
+		const min_gap = self.line_height * row_gap_tenths / 10;
+		var y = r.y0;
+		while (y < r.y1 and self.rowCount(r, y) < minCount(r.x1 - r.x0)) y += 1;
+		while (y < r.y1) {
+			while (y < r.y1 and self.rowCount(r, y) >= minCount(r.x1 - r.x0)) y += 1;
+			const start = y;
+			while (y < r.y1 and self.rowCount(r, y) < minCount(r.x1 - r.x0)) y += 1;
+			if (y < r.y1 and y - start >= min_gap) try gaps.append(self.allocator, .{ .start = start, .end = y });
+		}
+		return gaps.toOwnedSlice(self.allocator);
+	}
+
+	/// A table with wide cells (UNLV doe3): blank bands between its rows cross
+	/// the column gutter, at least `min_table_rows` of them, and most blank
+	/// bands on either side of the gutter are such full-width bands. Text
+	/// columns break paragraphs at independent heights. A table is read line
+	/// by line across all its cells, as its transcriptions and Tesseract do.
+	fn isRowTable(self: *const Analyzer, r: Region, g: Gap) Allocator.Error!bool {
+		// Cells hold words: a side narrower than that is a rule, bar or frame.
+		const min_cell = min_table_cell_lines * self.line_height;
+		if (g.start - r.x0 < min_cell or r.x1 - g.end < min_cell) return false;
+		const across = try self.rowGaps(r);
+		defer self.allocator.free(across);
+		if (across.len < min_table_rows) return false;
+		var level: usize = 0;
+		var total: usize = 0;
+		for ([_]Region{ .{ .x0 = r.x0, .y0 = r.y0, .x1 = g.start, .y1 = r.y1 }, .{ .x0 = g.end, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 } }) |side| {
+			const t = self.trim(side) orelse continue;
+			const gaps = try self.rowGaps(t);
+			defer self.allocator.free(gaps);
+			total += gaps.len;
+			for (gaps) |sg| {
+				for (across) |a| {
+					if (sg.start < a.end and a.start < sg.end) {
+						level += 1;
+						break;
+					}
+				}
+			}
+		}
+		return level * 10 >= total * 7;
+	}
+
+	const min_table_rows = 2;
+	const min_table_cell_lines = 2;
 
 	/// A wide heading set close above (or below) columns hides their gutter
 	/// from the whole-region test, and no row gap is block-sized. Returns the
@@ -752,6 +904,7 @@ pub fn findLinesThreaded(allocator: Allocator, page: Gray, threads: usize) Alloc
 	analyzer.sumColumns(column_sums);
 	analyzer.line_height = try estimateLineHeight(allocator, &analyzer, whole, refine_line_multiple * first_estimate);
 	if (analyzer.line_height == 0) return allocator.alloc(Box, 0);
+	analyzer.word_space = try analyzer.measureWordSpace(whole);
 	try analyzer.cut(whole);
 	return analyzer.lines.toOwnedSlice(allocator);
 }
@@ -839,17 +992,18 @@ test "a wide word space above a paragraph's short last line is not a gutter" {
 	try expectNear(.{ .x = 20, .y = 52, .width = 100, .height = 20 }, lines[1], 6);
 }
 
-test "fixed-pitch word spaces that line up on two lines are not a column gutter" {
-	// Typewritten letter (UNLV bus page 8500_001): a double space after a
-	// sentence on one line falls over a double space on the next, a gap wider
-	// than a line height with text on both sides over two lines. Cut there,
-	// each line pair was read as two columns and its halves reordered.
+test "fixed-pitch word spaces that line up on three lines are not a column gutter" {
+	// Typewritten letters (UNLV bus pages 8500_001, 8737_001): double spaces
+	// fall over each other on consecutive lines, a gap wider than a line
+	// height with text on both sides. Cut there, lines were read as two
+	// columns and their halves reordered. A fixed-pitch word space is about a
+	// line height, so a gutter must be wider than a few of them.
 	const page = try blankPage(testing.allocator, 700, 260);
 	defer page.deinit(testing.allocator);
 	const pitch: u32 = 12;
 	for (0..6) |i| {
 		const y: u32 = @intCast(20 + 32 * i);
-		// Words of 5-9 characters, single spaces; lines 0 and 1 also have a
+		// Words of 5-9 characters, single spaces; lines 0 to 2 also have a
 		// double space starting at character 25.
 		var col: u32 = @intCast(i % 3);
 		while (col < 50) {
@@ -857,7 +1011,7 @@ test "fixed-pitch word spaces that line up on two lines are not a column gutter"
 			const end = @min(col + len, 50);
 			drawLine(page, .{ .x = 20 + col * pitch, .y = y, .width = (end - col) * pitch - 2, .height = 20 });
 			col = end + 1;
-			if (i < 2 and col < 25 and col + 10 > 25) {
+			if (i < 3 and col < 25 and col + 10 > 25) {
 				drawLine(page, .{ .x = 20 + col * pitch, .y = y, .width = (25 - col) * pitch - 2, .height = 20 });
 				col = 27;
 			}
@@ -870,6 +1024,126 @@ test "fixed-pitch word spaces that line up on two lines are not a column gutter"
 		try testing.expectEqual(@as(u32, @intCast(20 + 32 * i)), l.y);
 		try testing.expect(l.width > 500);
 	}
+}
+
+test "a table whose rows are separated by blank bands across every column is read line by line across" {
+	// UNLV doe3 page 0206_048: three wide columns (directive, description,
+	// requirements), each row's cells starting level, rows separated by a
+	// blank band across the whole table. Truth and Tesseract read each text
+	// line across all cells; read column by column it scored 33% CER.
+	const page = try blankPage(testing.allocator, 900, 520);
+	defer page.deinit(testing.allocator);
+	const cells_x = [_]u32{ 20, 320, 620 };
+	const lines_per_cell = [3][3]u32{ .{ 3, 5, 2 }, .{ 2, 4, 4 }, .{ 2, 3, 1 } };
+	var row_y: u32 = 20;
+	var expected_lines: usize = 0;
+	for (lines_per_cell) |row| {
+		var most: u32 = 0;
+		for (cells_x, row) |x, n| {
+			for (0..n) |k| drawLine(page, .{ .x = x, .y = row_y + 30 * @as(u32, @intCast(k)), .width = 250, .height = 20 });
+			most = @max(most, n);
+		}
+		expected_lines += most;
+		row_y += 30 * most + 30;
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(expected_lines, lines.len);
+	for (lines[1..], lines[0 .. lines.len - 1]) |b, a| try testing.expect(b.y > a.y);
+	try expectNear(.{ .x = 20, .y = 20, .width = 850, .height = 20 }, lines[0], 6);
+}
+
+test "two columns between a centered title and a centered footer are read column by column" {
+	// BHL Conchologia Iconica pages: a title above and a date line below are
+	// both centered over the gutter, so neither the part below the title nor
+	// the part above the footer shows it. Read across, both columns were
+	// interleaved line by line (52.8% CER).
+	const page = try blankPage(testing.allocator, 700, 400);
+	defer page.deinit(testing.allocator);
+	drawLine(page, .{ .x = 250, .y = 20, .width = 200, .height = 24 });
+	for (0..8) |k| {
+		const y: u32 = @intCast(70 + 30 * k);
+		drawLine(page, .{ .x = 20, .y = y, .width = 300, .height = 20 });
+		drawLine(page, .{ .x = 370, .y = y, .width = 300, .height = 20 });
+	}
+	drawLine(page, .{ .x = 300, .y = 330, .width = 100, .height = 20 });
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 18), lines.len);
+	try expectNear(.{ .x = 250, .y = 20, .width = 200, .height = 24 }, lines[0], 6);
+	for (lines[1..9]) |l| try expectNear(.{ .x = 20, .y = l.y, .width = 300, .height = 20 }, l, 6);
+	for (lines[9..17]) |l| try expectNear(.{ .x = 370, .y = l.y, .width = 300, .height = 20 }, l, 6);
+	try expectNear(.{ .x = 300, .y = 330, .width = 100, .height = 20 }, lines[17], 6);
+}
+
+test "a speck of dust in a column gutter does not join the columns" {
+	// BHL Conchologia Iconica: one speck anywhere down a 2,300-pixel gutter
+	// left no empty pixel column, and both columns were read across.
+	const page = try blankPage(testing.allocator, 700, 300);
+	defer page.deinit(testing.allocator);
+	for (0..8) |k| {
+		const y: u32 = @intCast(20 + 30 * k);
+		drawLine(page, .{ .x = 20, .y = y, .width = 300, .height = 20 });
+		drawLine(page, .{ .x = 370, .y = y, .width = 300, .height = 20 });
+	}
+	for (140..142) |y| for (344..346) |x| {
+		page.pixels[y * page.width + x] = 20;
+	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 16), lines.len);
+	for (lines[0..8]) |l| try expectNear(.{ .x = 20, .y = l.y, .width = 300, .height = 20 }, l, 6);
+	for (lines[8..16]) |l| try expectNear(.{ .x = 370, .y = l.y, .width = 300, .height = 20 }, l, 6);
+}
+
+test "pieces of a page frame beside each text block do not make the page a table" {
+	// NOD page e046: what is left of a frame's side line runs beside each
+	// block of text, and the blocks are separated by blank bands. The gap
+	// between frame and text is no table gutter: the frame side holds no words.
+	const page = try blankPage(testing.allocator, 700, 400);
+	defer page.deinit(testing.allocator);
+	const blocks = [_][2]u32{ .{ 20, 1 }, .{ 80, 5 }, .{ 260, 3 } };
+	var truth: std.ArrayList(Box) = .empty;
+	defer truth.deinit(testing.allocator);
+	for (blocks) |b| {
+		for (0..b[1]) |k| {
+			const box: Box = .{ .x = 60, .y = b[0] + 30 * @as(u32, @intCast(k)), .width = 600, .height = 20 };
+			drawLine(page, box);
+			try truth.append(testing.allocator, box);
+		}
+		for (b[0]..b[0] + 30 * b[1] - 10) |y| for (12..15) |x| {
+			page.pixels[y * page.width + x] = 20;
+		};
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(truth.items.len, lines.len);
+	for (truth.items, lines) |t, l| try expectNear(t, l, 6);
+}
+
+test "two text columns whose paragraph breaks fall at different heights are read column by column" {
+	const page = try blankPage(testing.allocator, 700, 420);
+	defer page.deinit(testing.allocator);
+	// Left: paragraphs of 4, 3 and 4 lines; right: 2, 4 and 4 lines. Each
+	// paragraph break is one blank line, and no break is level with one in
+	// the other column.
+	var n: usize = 0;
+	for ([_]u32{ 20, 380 }, [_][3]u32{ .{ 4, 3, 4 }, .{ 2, 4, 4 } }) |x, paragraphs| {
+		var y: u32 = 20;
+		for (paragraphs) |count| {
+			for (0..count) |_| {
+				drawLine(page, .{ .x = x, .y = y, .width = 290, .height = 20 });
+				y += 30;
+				n += 1;
+			}
+			y += 30;
+		}
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(n, lines.len);
+	for (lines[0..11]) |l| try testing.expectEqual(@as(u32, 20), l.x);
+	for (lines[11..]) |l| try testing.expect(l.x >= 375);
 }
 
 test "a list set as a two-column table is read row by row" {
@@ -975,6 +1249,23 @@ test "a dot-screen tint behind a heading is paper: the heading and the text belo
 	defer testing.allocator.free(lines);
 	try testing.expectEqual(text.len, lines.len);
 	for (text, lines) |t, l| try expectNear(t, l, 6);
+}
+
+test "despeckle paints a dot screen as the paper around it and leaves text and lone periods as they are" {
+	const page = try blankPage(testing.allocator, 300, 200);
+	defer page.deinit(testing.allocator);
+	for (10..90) |y| for (10..290) |x| {
+		if (x % 4 < 2 and y % 8 < 2) page.pixels[y * page.width + x] = 20;
+	};
+	drawLine(page, .{ .x = 40, .y = 120, .width = 200, .height = 20 });
+	// A period after the line: a speck, but alone.
+	for (136..139) |y| for (250..253) |x| {
+		page.pixels[y * page.width + x] = 20;
+	};
+	const clean = try despeckle(testing.allocator, page);
+	defer clean.deinit(testing.allocator);
+	for (0..100) |y| for (0..300) |x| try testing.expectEqual(@as(u8, 235), clean.pixels[y * page.width + x]);
+	try testing.expectEqualSlices(u8, page.pixels[100 * page.width ..], clean.pixels[100 * page.width ..]);
 }
 
 test "a solid bar one line tall (redaction, thick rule) is not a text line" {

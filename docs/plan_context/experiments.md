@@ -107,3 +107,79 @@ What remains on doe3: tables. UNLV truth reads a table row by row, as
 Tesseract does; our layout reads each wide cell column top to bottom. doe3
 pages with a Table zone score 33.47% (Tesseract 8.74%); doe3 pages without
 one score 4.11% (Tesseract 1.82%).
+
+## Layout: tables and word spacing (2026-10-23, afternoon)
+
+Each step measured against the one before, same model (ft-expanded):
+
+| Change | UNLV | NOD | Notes |
+|---|---|---|---|
+| Tables read line by line across their cells (`isRowTable`: at least two blank bands cross the gutter, and 70% of each side's blank bands are such bands) | 6.477% -> 5.373% (-1.104, p 0.0001) | +0.033 (p 0.49) | doe3 9.60% -> 7.42% |
+| ...unless a side is narrower than two line heights (a frame or rule, NOD page e046) | 5.376% | back to +0.015 vs before tables (p 0.06) | |
+| Gutters wider than 2.5 measured word spaces (median of the blank runs wider than twice the median run, inside text lines) | 4.725% (-0.651, p 0.0001) | +0.007 (p 0.93) | bus 5.71% -> 3.75%, doe3 7.43% -> 6.57% |
+
+What remains on UNLV doe3 pages without tables (3.03% vs Tesseract 1.82%) is
+recognition, not layout: letters +3,487 edits over Tesseract, punctuation
++2,131, digits +1,884, omissions +1,811, spacing +1,372, insertions +938,
+case +772, diacritics +494 (accents added to English). Many are on computer
+printouts: rows of `!`, `*` and `~`, column-aligned figures, `8` read as `0`.
+
+## IMPACT/BHL antiqua books (FineBooks copy, CC-BY 3.0)
+
+2,165 pages from six natural-history books, 1708-1913 (English, French,
+German, Latin), 3,206,662 characters on pages with text; read as whole pages
+(Tesseract with eng+fra+deu). Layout as of 75ec2ad:
+
+| Book | ft-expanded | Tesseract best |
+|---|---|---|
+| Birds of Great Britain (English) | 4.741% | 3.400% |
+| Conchologia Iconica (English and Latin, two columns) | 52.801% | 9.773% |
+| Das Chitinskelett (German) | 3.819% | 3.557% |
+| Histoire naturelle (French) | 2.647% | 3.045% |
+| Piscium querelae (Latin, 1708) | 17.327% | 14.692% |
+| Trudy (Russian journal, French and German text) | 7.946% | 8.179% |
+| All | 19.532% | 6.644% |
+
+The Conchologia pages set two columns between a centered title and a
+centered date line, both crossing the gutter, so no split shows the gutter
+and the columns are read across as one.
+
+## Shared-machine limits
+
+Build-budget runs at most two jobs machine-wide, and every job shares one
+agentbuilds slice with a 25.8 GB memory.high. When another project's build
+pushed the slice over it, the kernel throttled every job in the slice; the
+scaling-sweep run sw-a12 fell from about 900 to 22 lines/s
+(`__mem_cgroup_handle_over_high`) and was stopped, to be rerun.
+
+## Layout: specks out of the line crops, dust in gutters, gutter width (2026-10-23, evening)
+
+| Build | UNLV | BHL | NOD | Change |
+|---|---|---|---|---|
+| lay4 (word-space gutter x2.5) | 4.725% | 24.297% | 1.320% | |
+| lay5: `despeckle` paints erased specks as paper before deskew, layout and line crops | 4.577% (-0.148, p 0.087) | 24.295% | 1.329% (+0.009, n.s.) | NOD salt-and-pepper 26.46% -> 3.20%; UNLV bus 3.75% -> 2.43% |
+| lay6a: a gap column may hold max(2, height/100) ink pixels (dust) | 4.272% | 22.778% | 1.305% (-0.024, p 0.23) | |
+| lay6b: gutter minimum 1.7 word spaces instead of 2.5 | 4.331% (+0.059, p 0.08) | 20.287% (-2.491, p 0.0001) | 1.305% (0.000) | kept |
+
+At 2.5 word spaces the gutter minimum exceeded real gutters on justified
+book pages (BHL Conchologia 53.1% -> 68.1%, Trudy 7.97% -> 8.96% when it was
+introduced); 1.7 keeps most of the typewriter gain. UNLV by set at lay6b:
+bus 2.435%, doe3 6.067%, mag 3.193%, news 1.849% (Tesseract best: 1.035%,
+3.117%, 1.915%, 1.543%).
+
+BHL at lay6b by book: Birds 4.654%, Conchologia 56.356%, Chitinskelett
+3.411%, Histoire naturelle 2.667%, Piscium 17.586%, Trudy 6.909% (Tesseract
+best: 3.400%, 9.773%, 3.557%, 3.045%, 14.692%, 8.179%). Conchologia remains
+the outlier.
+
+Final gutter rule (lay8): a gutter must exceed 1.7 measured word spaces, and
+2.0 when text flanks it over fewer than six lines (a fixed-pitch double space
+is about 1.9 word spaces, and chance alignments of them span few lines). A
+flat 2.0 cost BHL 2.0 points (22.307% vs 20.287%) for 0.03 on UNLV. Against
+lay6b: UNLV 4.313% (-0.018, p 0.014), BHL 20.222% (-0.065, p 0.066), NOD
+1.295% (-0.010, n.s.).
+
+Conchologia text pages (283 pages) still score 55.95% (Tesseract 8.69%),
+about 440,000 excess edits; plates (158 pages) add 12,815 edits, Tesseract
+11,702. Next: trace page 0571, whose gutter (x 1190-1240, at most 35 ink
+pixels per 10-pixel band over 2,250 rows) should now qualify.

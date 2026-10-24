@@ -451,7 +451,11 @@ fn keepMoreConfident(boxes: []const layout.Box, confidence: []const f64, split: 
 
 pub fn readPageWith(allocator: Allocator, architecture: []const model.Layer, params: []const f32, page: Gray, options: PageOptions) ReadError![]u8 {
 	if (params.len != model.parameterCount(architecture)) return error.InvalidModel;
-	const level = try deskew.deskewThreaded(allocator, page, options.threads);
+	// Dot screens and noise specks are paper, for the skew estimate, layout
+	// and the line crops alike.
+	const clean = try layout.despeckle(allocator, page);
+	defer clean.deinit(allocator);
+	const level = try deskew.deskewThreaded(allocator, clean, options.threads);
 	defer level.deinit(allocator);
 	var lines: PageLines = .{};
 	defer lines.deinit(allocator);
@@ -671,6 +675,39 @@ test "readPage returns one newline-separated entry per detected line" {
 	const blank = try readPage(testing.allocator, &default_architecture, params, page);
 	defer testing.allocator.free(blank);
 	try testing.expectEqualStrings("", blank);
+}
+
+test "readPage reads text on a dot screen as it reads the same text on clean paper" {
+	// A letterhead tint (UNLV bus page 8505_001): the screen's dots must not
+	// reach the recognizer inside the line crops.
+	const params = try testParams(testing.allocator);
+	defer testing.allocator.free(params);
+	const clean = try Gray.init(testing.allocator, 500, 200);
+	defer clean.deinit(testing.allocator);
+	@memset(clean.pixels, 235);
+	for ([_]u32{ 40, 100 }) |top| for (top..top + 28) |y| for (30..430) |x| {
+		if (x % 7 < 2) clean.pixels[y * clean.width + x] = 25;
+	};
+	const screened = try Gray.init(testing.allocator, 500, 200);
+	defer screened.deinit(testing.allocator);
+	@memcpy(screened.pixels, clean.pixels);
+	for (0..200) |y| for (0..500) |x| {
+		// Inside the lines the dots sit between the strokes without touching
+		// them, as dots between letters do; dots that touch letters stay ink.
+		var border = false;
+		var inside = false;
+		for ([_]u32{ 40, 100 }) |top| {
+			border = border or (y + 2 >= top and y < top + 30 and x + 2 >= 30 and x < 432);
+			inside = inside or (y >= top and y < top + 28 and x >= 31 and x < 427);
+		}
+		const dot = if (inside) x % 7 == 3 or x % 7 == 4 else !border and x % 4 < 2;
+		if (dot and y % 8 < 2) screened.pixels[y * screened.width + x] = 25;
+	};
+	const want = try readPageWith(testing.allocator, &default_architecture, params, clean, .{ .min_confidence = 0, .threads = 1 });
+	defer testing.allocator.free(want);
+	const got = try readPageWith(testing.allocator, &default_architecture, params, screened, .{ .min_confidence = 0, .threads = 1 });
+	defer testing.allocator.free(got);
+	try testing.expectEqualStrings(want, got);
 }
 
 test "readPage reads light text on a dark page as it reads the dark-on-light page" {
