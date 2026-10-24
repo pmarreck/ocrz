@@ -56,7 +56,7 @@ pub fn main(init: std.process.Init) !void {
 	var prng = std.Random.DefaultPrng.init(seed);
 	const source: sample.Source = .{ .fonts = &.{}, .books = corpus.train.items };
 	for (0..samples) |_| {
-		const line = try sample.chooseText(gpa, prng.random(), source, .{});
+		const line = try sample.chooseText(gpa, prng.random(), source, .{}, false);
 		defer gpa.free(line);
 		countCodepoints(train, line);
 	}

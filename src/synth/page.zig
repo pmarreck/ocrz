@@ -708,14 +708,7 @@ pub fn isThinWeightName(name: []const u8) bool {
 	return false;
 }
 
-/// Whether every glyph has the same advance, judged by the narrowest and
-/// widest lowercase letters.
-pub fn isMonospaced(font: *const render.Font) bool {
-	const size = 100;
-	const narrow = render.textAdvance(font, "i", size) catch unreachable;
-	const wide = render.textAdvance(font, "m", size) catch unreachable;
-	return @abs(narrow - wide) < 0.5;
-}
+pub const isMonospaced = render.isMonospaced;
 
 /// Roman numeral for 1..3999 in canonical subtractive form.
 pub fn roman(buffer: []u8, n: u32, upper: bool) []const u8 {

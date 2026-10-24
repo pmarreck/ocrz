@@ -349,7 +349,7 @@ const Synth = struct {
 		m.addImport("ocrz", self.core);
 		for (extra) |imp| m.addImport(imp.name, imp.module);
 		m.addAnonymousImport("test_font_serif", .{ .root_source_file = .{ .cwd_relative = self.test_font } });
-		inline for (.{ .{ "test_font_serif_bold", "LiberationSerif-Bold.ttf" }, .{ "test_font_serif_italic", "LiberationSerif-Italic.ttf" }, .{ "test_font_serif_bold_italic", "LiberationSerif-BoldItalic.ttf" } }) |fixture| {
+		inline for (.{ .{ "test_font_serif_bold", "LiberationSerif-Bold.ttf" }, .{ "test_font_serif_italic", "LiberationSerif-Italic.ttf" }, .{ "test_font_serif_bold_italic", "LiberationSerif-BoldItalic.ttf" }, .{ "test_font_mono", "LiberationMono-Regular.ttf" } }) |fixture| {
 			m.addAnonymousImport(fixture[0], .{ .root_source_file = .{ .cwd_relative = self.b.pathJoin(&.{ self.test_font_dir, fixture[1] }) } });
 		}
 		return m;

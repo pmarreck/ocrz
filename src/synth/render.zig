@@ -122,6 +122,15 @@ pub fn renderLine(allocator: Allocator, font: *const Font, text: []const u8, sty
 	return img;
 }
 
+/// Whether every glyph has the same advance (a typewriter-like face),
+/// judged by the narrowest and widest lowercase letters.
+pub fn isMonospaced(font: *const Font) bool {
+	const size = 100;
+	const narrow = textAdvance(font, "i", size) catch unreachable;
+	const wide = textAdvance(font, "m", size) catch unreachable;
+	return @abs(narrow - wide) < 0.5;
+}
+
 /// Pen advance of `text` in pixels (advance widths plus kern pairs), laid out
 /// exactly as renderLine's first pass, so page composers can measure words.
 pub fn textAdvance(font: *const Font, text: []const u8, pixel_height: f32) error{InvalidUtf8}!f32 {

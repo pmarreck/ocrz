@@ -124,18 +124,20 @@ pub const Error = Allocator.Error || error{ NoFonts, NoUsableLine };
 
 /// The text of one training line (caller owns): a book span (with optional
 /// hyphenated tail, typographic quotes and capitals) or a generated string.
-pub fn chooseText(allocator: Allocator, random: Random, source: Source, options: Options) Allocator.Error![]u8 {
+/// A `typewriter` face (monospaced) gets straight quotes only, as typewriters
+/// had no others.
+pub fn chooseText(allocator: Allocator, random: Random, source: Source, options: Options, typewriter: bool) Allocator.Error![]u8 {
 	if (source.books.len > 0 and random.float(f32) < options.book_fraction) {
 		const body = source.books[random.uintLessThan(usize, source.books.len)];
 		const slice = text.sampleSpan(random, body, 3, 70);
 		var span = if (random.float(f32) < options.hyphenated_end) try text.withHyphenatedTail(allocator, random, body, slice) else try allocator.dupe(u8, slice);
-		if (random.float(f32) < options.smart_quotes) {
-			const curly = text.smartQuotes(allocator, span) catch |err| {
+		if (typewriter or random.float(f32) < options.smart_quotes) {
+			const quoted = (if (typewriter) text.straightQuotes(allocator, span) else text.smartQuotes(allocator, span)) catch |err| {
 				allocator.free(span);
 				return err;
 			};
 			allocator.free(span);
-			span = curly;
+			span = quoted;
 		}
 		if (random.float(f32) < options.upper_fraction) _ = std.ascii.upperString(span, span);
 		return span;
@@ -214,7 +216,7 @@ fn compositeShifted(line: ocrz.image.Gray, neighbor: ocrz.image.Gray, offset: i6
 fn addNeighbors(allocator: Allocator, random: Random, source: Source, options: Options, font: *const render.Font, style: render.LineStyle, line: ocrz.image.Gray) Allocator.Error!void {
 	const body = line.height - @min(line.height, 2 * style.padding);
 	for ([_]bool{ true, false }) |above| {
-		const neighbor_text = try chooseText(allocator, random, source, options);
+		const neighbor_text = try chooseText(allocator, random, source, options, render.isMonospaced(font));
 		defer allocator.free(neighbor_text);
 		const neighbor = render.renderLine(allocator, font, neighbor_text, style) catch |err| switch (err) {
 			error.OutOfMemory => return error.OutOfMemory,
@@ -258,7 +260,7 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 	for (0..attempts) |_| {
 		const font_index = random.uintLessThan(usize, source.fonts.len);
 		const font = &source.fonts[font_index];
-		var line_text = try chooseText(allocator, random, source, options);
+		var line_text = try chooseText(allocator, random, source, options, render.isMonospaced(font));
 		var keep_text = false;
 		var runs_arena = std.heap.ArenaAllocator.init(allocator);
 		defer runs_arena.deinit();
@@ -295,7 +297,7 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 		defer if (!keep_line) line.deinit(allocator);
 		if (random.float(f32) < options.neighbor_lines) try addNeighbors(allocator, random, source, options, font, style, line);
 
-		const verso_text = try chooseText(allocator, random, source, options);
+		const verso_text = try chooseText(allocator, random, source, options, render.isMonospaced(font));
 		defer allocator.free(verso_text);
 		const verso = try renderVerso(allocator, font, verso_text, style, line.width, line.height);
 		defer if (verso) |v| v.deinit(allocator);
@@ -490,6 +492,19 @@ test "book lines get typographic quotes and hyphenated ends at the configured ra
 		if (std.mem.indexOf(u8, s.text, "’") != null) curly += 1;
 	}
 	try testing.expect(curly >= 10);
+	// A typewriter face has no typographic quotes: its lines keep straight
+	// ones and lose any the book text had.
+	var mono = [1]render.Font{try render.Font.init(@embedFile("test_font_mono"))};
+	const typed: Source = .{ .fonts = &mono, .books = &.{"“Don’t,” she said, 'it's late, and the lamps are out.' He didn’t answer; the clock's hands were still."} };
+	var straight: usize = 0;
+	for (0..20) |seed| {
+		var prng = Random.DefaultPrng.init(seed);
+		const s = try make(testing.allocator, prng.random(), typed, .{ .book_fraction = 1, .upper_fraction = 0, .smart_quotes = 1, .hyphenated_end = 0 });
+		defer s.deinit(testing.allocator);
+		for ([_][]const u8{ "‘", "’", "“", "”" }) |q| try testing.expect(std.mem.indexOf(u8, s.text, q) == null);
+		if (std.mem.indexOfAny(u8, s.text, "'\"") != null) straight += 1;
+	}
+	try testing.expect(straight >= 10);
 	var hyphenated: usize = 0;
 	for (0..20) |seed| {
 		var prng = Random.DefaultPrng.init(seed);

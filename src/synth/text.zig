@@ -75,6 +75,29 @@ pub fn smartQuotes(allocator: Allocator, line: []const u8) Allocator.Error![]u8 
 	return out.toOwnedSlice(allocator);
 }
 
+/// Quotes as a typewriter prints them: every typographic single (‘ ’ ‚) and
+/// double (“ ” „) quote becomes ASCII ' or ", the inverse of smartQuotes up
+/// to its choice of opening and closing forms.
+pub fn straightQuotes(allocator: Allocator, line: []const u8) Allocator.Error![]u8 {
+	var out: std.ArrayList(u8) = .empty;
+	errdefer out.deinit(allocator);
+	var i: usize = 0;
+	while (i < line.len) {
+		const replacements = [_]struct { []const u8, u8 }{ .{ "‘", '\'' }, .{ "’", '\'' }, .{ "‚", '\'' }, .{ "“", '"' }, .{ "”", '"' }, .{ "„", '"' } };
+		const matched = for (replacements) |r| {
+			if (std.mem.startsWith(u8, line[i..], r[0])) break r;
+		} else null;
+		if (matched) |r| {
+			try out.append(allocator, r[1]);
+			i += r[0].len;
+		} else {
+			try out.append(allocator, line[i]);
+			i += 1;
+		}
+	}
+	return out.toOwnedSlice(allocator);
+}
+
 /// Shortest word part kept on either side of a line-end hyphen.
 const min_hyphen_part = 2;
 
@@ -207,6 +230,17 @@ test "smart quotes: opening forms at word starts, closing forms and apostrophes 
 	const out = try smartQuotes(testing.allocator, "it's \"fine\" 'here' (\"x\") l'eau");
 	defer testing.allocator.free(out);
 	try testing.expectEqualStrings("it’s “fine” ‘here’ (“x”) l’eau", out);
+}
+
+test "straight quotes undo every typographic quote form" {
+	const out = try straightQuotes(testing.allocator, "“Don’t,” ‘it’s’ „x“ ‚y‘ plain");
+	defer testing.allocator.free(out);
+	try testing.expectEqualStrings("\"Don't,\" 'it's' \"x\" 'y' plain", out);
+	const back = try smartQuotes(testing.allocator, out);
+	defer testing.allocator.free(back);
+	const again = try straightQuotes(testing.allocator, back);
+	defer testing.allocator.free(again);
+	try testing.expectEqualStrings(out, again);
 }
 
 test "a hyphenated tail is a proper prefix of the following word" {
