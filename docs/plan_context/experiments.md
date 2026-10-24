@@ -535,3 +535,15 @@ BnL training lines instead of 10%. Seed 31: Tapuscorpus -0.169 (p 0.0001), BnL
 -0.062 (p 0.064), NOD +0.095 (p 0.076). Seed 32: Tapuscorpus -0.023 (n.s.),
 BnL -0.098 (p 0.0003), NOD +0.070 (n.s.). As with 0.5 at 1.5x, the in-domain
 BnL gain comes with a NOD cost on both seeds. Not adopted.
+
+## Tried: reading columns through a blank band across both (rejected)
+
+BHL Conchologia 0175 reads as the top of each column, then the bottom of
+each: species breaks in both columns line up into a blank band wider than a
+block gap, and the row cut wins over a narrow gutter. Applying the drifting-
+gutter rule to that row cut (columns with overlapping gutters on both sides
+are read down both parts): BHL -0.011 (n.s., 20 pages differ), UNLV +0.047
+(95% CI 0.010 to 0.096, p 0.0001; doe3 1164_010 +435, 6575_080 +337,
+6415_046 +257: stacked sections that should read in order), NOD unchanged.
+Reverted; a blank band alone does not tell continued columns from stacked
+sections.
