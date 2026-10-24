@@ -77,6 +77,10 @@ pub const Options = struct {
 	/// (render.Strike), so gaps between letters vary as on typed pages
 	/// (Tapuscorpus, UNLV doe3) without being word spaces.
 	typewriter_strikes: f32 = 0,
+	/// Share of book lines with ae and oe set as æ and œ where older print
+	/// used them (text.ligatured): Latin names and French words, so the
+	/// ligatures, rare in the corpus, are seen (BHL Fringillidæ, cœur).
+	ligatures: f32 = 0,
 };
 
 /// Typewriter strike spread, in units of the font's pixel height: sideways
@@ -167,6 +171,14 @@ pub fn chooseText(allocator: Allocator, random: Random, source: Source, options:
 			span = quoted;
 		}
 		if (random.float(f32) < options.upper_fraction) _ = std.ascii.upperString(span, span);
+		if (options.ligatures > 0 and random.float(f32) < options.ligatures) {
+			const tied = text.ligatured(allocator, span) catch |err| {
+				allocator.free(span);
+				return err;
+			};
+			allocator.free(span);
+			span = tied;
+		}
 		return span;
 	}
 	return text.generateLine(allocator, random);
@@ -555,6 +567,23 @@ test "book lines get typographic quotes and hyphenated ends at the configured ra
 		if (std.mem.indexOfAny(u8, s.text, "'\"") != null) straight += 1;
 	}
 	try testing.expect(straight >= 10);
+	// Ligatures: ae and oe set as æ and œ on that share of book lines (the
+	// labels spell the ligatures), never without the option.
+	const latin: Source = .{ .fonts = plain.fonts, .books = &.{"Caesar praised the coeur of the Aeduae, an oeuvre of Caesar; Caesar and the coeur again, oeuvre after oeuvre."} };
+	var with: usize = 0;
+	var without: usize = 0;
+	for (0..20) |seed| {
+		var p0 = Random.DefaultPrng.init(seed);
+		const a = try make(testing.allocator, p0.random(), latin, .{ .book_fraction = 1, .upper_fraction = 0, .hyphenated_end = 0 });
+		defer a.deinit(testing.allocator);
+		var p1 = Random.DefaultPrng.init(seed);
+		const b = try make(testing.allocator, p1.random(), latin, .{ .book_fraction = 1, .upper_fraction = 0, .hyphenated_end = 0, .ligatures = 1 });
+		defer b.deinit(testing.allocator);
+		without += @intFromBool(std.mem.indexOf(u8, a.text, "æ") != null or std.mem.indexOf(u8, a.text, "œ") != null);
+		with += @intFromBool(std.mem.indexOf(u8, b.text, "æ") != null or std.mem.indexOf(u8, b.text, "œ") != null);
+	}
+	try testing.expectEqual(@as(usize, 0), without);
+	try testing.expect(with >= 15);
 	// Typewriter strikes jitter only monospaced faces: a proportional face
 	// samples byte for byte as without them (no random draws), while a
 	// typewriter face keeps its text and changes its ink.

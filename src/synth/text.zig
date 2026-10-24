@@ -75,6 +75,33 @@ pub fn smartQuotes(allocator: Allocator, line: []const u8) Allocator.Error![]u8 
 	return out.toOwnedSlice(allocator);
 }
 
+/// `line` with ae and oe set as the ligatures older print used, so training
+/// lines show æ œ Æ Œ, which book text from the corpus rarely spells (BHL
+/// truth: Fringillidæ, cœur). ae becomes æ except before l (Michael,
+/// Israel); oe becomes œ at the start of a word or before u or i (œdema,
+/// cœur, œil), never in English does, shoe, poet. A capital first letter
+/// gives the capital ligature.
+pub fn ligatured(allocator: Allocator, line: []const u8) Allocator.Error![]u8 {
+	var out: std.ArrayList(u8) = .empty;
+	errdefer out.deinit(allocator);
+	var i: usize = 0;
+	while (i < line.len) : (i += 1) {
+		const c = line[i];
+		const next: u8 = if (i + 1 < line.len) line[i + 1] else 0;
+		const after: u8 = if (i + 2 < line.len) std.ascii.toLower(line[i + 2]) else 0;
+		const word_start = i == 0 or !std.ascii.isAlphabetic(line[i - 1]);
+		const lower_c = std.ascii.toLower(c);
+		if (lower_c == 'a' and std.ascii.toLower(next) == 'e' and after != 'l') {
+			try out.appendSlice(allocator, if (std.ascii.isUpper(c)) "Æ" else "æ");
+			i += 1;
+		} else if (lower_c == 'o' and std.ascii.toLower(next) == 'e' and (word_start or after == 'u' or after == 'i')) {
+			try out.appendSlice(allocator, if (std.ascii.isUpper(c)) "Œ" else "œ");
+			i += 1;
+		} else try out.append(allocator, c);
+	}
+	return out.toOwnedSlice(allocator);
+}
+
 /// Quotes as a typewriter prints them: every typographic single (‘ ’ ‚) and
 /// double (“ ” „) quote becomes ASCII ' or ", the inverse of smartQuotes up
 /// to its choice of opening and closing forms.
@@ -190,6 +217,22 @@ pub fn generateLine(allocator: Allocator, random: Random) Allocator.Error![]u8 {
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;
+
+test "ligatured sets ae and oe as æ and œ where print did, and leaves English alone" {
+	const cases = [_][2][]const u8{
+		.{ "Family FRINGILLIDAE, subfamily Emberizinae.", "Family FRINGILLIDÆ, subfamily Emberizinæ." },
+		.{ "Caesar and the Aeneid", "Cæsar and the Æneid" },
+		.{ "le coeur, une oeuvre, son oeil; oedema", "le cœur, une œuvre, son œil; œdema" },
+		.{ "OEUVRES COMPLETES", "ŒUVRES COMPLETES" },
+		// English: Michael, does, shoe, poet stay as they are.
+		.{ "Michael does not shoe the poet in Israel.", "Michael does not shoe the poet in Israel." },
+	};
+	for (cases) |c| {
+		const out = try ligatured(testing.allocator, c[0]);
+		defer testing.allocator.free(out);
+		try testing.expectEqualStrings(c[1], out);
+	}
+}
 
 test "stripGutenberg keeps only the body" {
 	const raw = "The Project Gutenberg eBook of X\r\n\r\n*** START OF THE PROJECT GUTENBERG EBOOK X ***\r\nIt was a dark night.\r\n*** END OF THE PROJECT GUTENBERG EBOOK X ***\r\nLicense text";
