@@ -410,3 +410,15 @@ takes the lowest gap with columns above it, else the first with columns
 below it (a heading over them). Against the previous commit: BHL 15.318% ->
 13.464% (-1.853, p 0.0001; Conchologia 39.76% -> 33.45%), NOD -0.013 (n.s.),
 UNLV unchanged; page-set reading time unchanged (394 s).
+
+## Layout: a column rule left in fragments still bridges (2026-10-24)
+
+Rule removal leaves Conchologia's faint gutter rule as specks in scattered
+columns (page 0326: 1204, 1207, 1209-1211 and 1214, with empty columns
+between). The bridge in widestGap ended the rule at its first empty column,
+so the clear strips beside it (22 and 23 px) were each narrower than the
+column gap and the columns were read as merged lines. The rule now ends at
+the last inked column within maxRuleWidth. Against the heading-split commit:
+BHL 13.464% -> 9.270% (-4.194, p 0.0001; Conchologia 33.45% -> 19.40%),
+UNLV +0.009 and NOD +0.002 (n.s.), reading time unchanged. BHL started the
+night at 15.31% against Tesseract best's 6.64%.

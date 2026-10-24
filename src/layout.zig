@@ -608,14 +608,20 @@ const Analyzer = struct {
 				// empty runs of at least a third of a line height on both
 				// sides belongs to the gap, in a region of three or more text
 				// lines (one line of large type would bridge stroke to stroke).
+				// Rule removal can leave the rule as fragments in scattered
+				// columns (empty columns between), so it ends at the last inked
+				// column within maxRuleWidth.
 				const side = self.line_height / 3;
 				if (bridge_rules and i - s >= side) {
-					var j = i;
-					while (j < hi and j - i <= self.maxRuleWidth() and !self.isGapLine(r, true, j)) j += 1;
-					var k = j;
-					while (k < hi and k - j < side and self.isGapLine(r, true, k)) k += 1;
-					if (j - i <= self.maxRuleWidth() and k - j >= side and self.runsDown(r, i, j)) {
-						i = j;
+					var end = i + 1;
+					var j = i + 1;
+					while (j < hi and j - i <= self.maxRuleWidth()) : (j += 1) {
+						if (!self.isGapLine(r, true, j)) end = j + 1;
+					}
+					var k = end;
+					while (k < hi and k - end < side and self.isGapLine(r, true, k)) k += 1;
+					if (k - end >= side and self.runsDown(r, i, end)) {
+						i = end;
 						continue;
 					}
 				}
@@ -1667,6 +1673,29 @@ test "a dashed column rule does not merge the columns" {
 	// A dashed rule in the 60-px gutter: 6 px dashes every 10 px.
 	for (20..280) |y| for (339..341) |x| {
 		if (y % 10 < 6) page.pixels[y * page.width + x] = 20;
+	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 8), lines.len);
+	for (left, lines[0..4]) |t, l| try expectNear(t, l, 6);
+	for (right, lines[4..8]) |t, l| try expectNear(t, l, 6);
+}
+
+test "a faint column rule left in fragments over several columns does not merge the columns" {
+	// BHL Conchologia: rule removal leaves a faint gutter rule as specks in
+	// scattered columns (1204, 1207, 1209-1211, 1214 on page 0326) with empty
+	// columns between; the bridge stopped at the first empty one, the gutter
+	// pieces on either side were narrower than a column gap, and the columns
+	// were read as merged lines.
+	const page = try blankPage(testing.allocator, 640, 300);
+	defer page.deinit(testing.allocator);
+	const left = [_]Box{ .{ .x = 20, .y = 40, .width = 290, .height = 20 }, .{ .x = 20, .y = 72, .width = 290, .height = 20 }, .{ .x = 20, .y = 104, .width = 250, .height = 20 }, .{ .x = 20, .y = 136, .width = 280, .height = 20 } };
+	const right = [_]Box{ .{ .x = 350, .y = 40, .width = 270, .height = 20 }, .{ .x = 350, .y = 72, .width = 260, .height = 20 }, .{ .x = 350, .y = 104, .width = 270, .height = 20 }, .{ .x = 350, .y = 136, .width = 240, .height = 20 } };
+	for (left) |b| drawLine(page, b);
+	for (right) |b| drawLine(page, b);
+	// Gutter 310-350: 15 px clear, rule fragments in 325-333, 16 px clear.
+	for (20..280) |y| for ([_]u32{ 325, 328, 330, 331, 333 }) |x| {
+		if ((y + x * 3) % 12 < 5) page.pixels[y * page.width + x] = 20;
 	};
 	const lines = try findLines(testing.allocator, page);
 	defer testing.allocator.free(lines);
