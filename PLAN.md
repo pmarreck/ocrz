@@ -6,7 +6,7 @@
 	- [ ] Larger held-out sets: more BnL validation lines and NOD pages, rendered sets; record the smallest detectable difference per set
 		- [x] UNLV-ISRI 3B (1,385 pages, zone crops; ft-expanded 8.05% vs Tesseract best 2.36%) and 8 NOD noise variants as eval-only sets (done 2026-10-23 12:15 EDT)
 		- [x] IMPACT/BHL (2,165 antiqua book pages, CC-BY 3.0): ft-expanded 19.53% vs Tesseract 6.64%, nearly all from the Conchologia volume (done 2026-10-23 16:20 EDT)
-		- [ ] Tapuscorpus (154 French typewritten pages, CC-BY 4.0)
+		- [x] Tapuscorpus (4,329 French typewritten lines, CC-BY 4.0): ocrz 16.50% -> 10.91% after trimming loose line crops, Tesseract 11.76% (done 2026-10-23 23:35 EDT)
 	- [x] Layout: erase dot screens and salt-and-pepper specks; fixed-pitch double spaces no longer split lines or make false columns (UNLV 8.05% -> 6.48%, NOD 1.388% -> 1.298%, NOD salt-and-pepper 100% -> 25.6%) (done 2026-10-23 13:35 EDT)
 	- [x] Tables read line by line across cells; gutters wider than 1.7 measured word spaces (2.0 for short ones); dust-tolerant gaps; specks painted out before deskew and line crops: UNLV 6.48% -> 4.31%, BHL 19.53% -> 20.22% (Conchologia still broken), NOD 1.298% -> 1.295%, NOD salt-and-pepper 25.6% -> 3.2% (done 2026-10-23 21:15 EDT)
 	- [ ] UNLV scoring as the ISRI accuracy tool scores it: `~` in the truth is a wildcard (not counted, matches any one character); doe3 truth has 23,925 of them
@@ -63,7 +63,6 @@
 - [ ] NOD now 1.39%: letters 0.37, insertion 0.27, punctuation 0.25, moved 0.23 pt; figures read as text (j043, d014, j021); remaining small caps (all-small-caps headings, f012, c029); h011 (errata sheet on black)
 - [ ] Layout: merges rose on damaged synthetic pages (28 -> 135) with the gutter fix; find which
 - [ ] Speed: time Tesseract fast models against ocrz (best models: 2.29 s vs 0.93 s per page, one thread) (context: docs/plan_context/real-scan-accuracy.md)
-- [x] Speed: page-level work threaded, sliding-window Sauvola, prefix-sum XY-cut, inference-only forward with reused buffers: 0.93 s/page on 1 thread, 0.275 s on 16; Tesseract-best 2.29 s and 1.67 s (done 2026-10-22 18:20 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Speed: throughput tail (322 NOD pages on 64 processes: 17.1 s vs Tesseract 19.8 s though CPU per page is 2.5x lower): find the slowest pages; per-worker RSS on 16 threads (418 MB)
 - [ ] Private track: gate covers only BnL lines of 8+ words (1,015 of 2,030 are shorter); consider a shorter n for short references
 - [ ] Private track: privacy issues (personal documents among PDFs, etc.) resolved in one final sweep (BDFN, 2026-10-22)

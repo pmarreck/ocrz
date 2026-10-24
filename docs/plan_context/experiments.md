@@ -205,3 +205,30 @@ lay10 Conchologia 40.154% (Tesseract 9.773%). The UNLV cost is mostly one
 densely ruled table (doe3 5373_008, +879 edits): its bridged rules now cut
 columns that are read down instead of across. Ruled tables without blank row
 bands need their own table test.
+
+## Tapuscorpus and loose line crops (2026-10-23, late)
+
+Tapuscorpus (HTR-United, CC-BY 4.0): 154 pages of French typewritten
+documents, 1896-1984, as eScriptorium ALTO; 4,329 typewritten and printed
+lines (handwritten lines skipped), read line by line from their ALTO boxes
+(ocrz read-line with the LM; Tesseract best, fra, --psm 7). Underline `_`
+and superscript `^` word markers are removed from the truth.
+
+| | CER | Time (64 processes) |
+|---|---|---|
+| ocrz ft-expanded, before | 16.498% | 15 s |
+| Tesseract 5.5.3 best | 11.758% | 44 s |
+| ocrz with blank rows trimmed from single-line input | 10.912% (-5.586, p 0.0001) | |
+
+The ALTO boxes often hold as much blank paper as text: on one line the
+letters are 12 pixels tall in a 38-pixel box, and scaled whole to the
+32-pixel model height they shrank to a third of it. `trimBlankRows` keeps the
+rows from the first to the last holding ink (darker than halfway from paper
+to the darkest pixel, allowing max(1, width/500) noise pixels per row).
+Applied to page reading too, it cost 0.04-0.09 points on UNLV, BHL and NOD
+(layout boxes keep a margin the model expects), so only `lineLogits`, the
+single-line entry point, trims; page reading is unchanged (0 pages differ).
+BnL validation lines: -0.002 (n.s.).
+
+Faint-rule width (lay11): bridging bands up to half a line height instead of
+2/5 gave BHL 15.311% (-0.123, p 0.019); UNLV and NOD unchanged.

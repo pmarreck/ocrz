@@ -84,7 +84,9 @@ pub const Logits = struct {
 pub fn lineLogits(allocator: Allocator, architecture: []const model.Layer, params: []const f32, line: Gray) ReadError!Logits {
 	var scratch: model.InferScratch(f32) = .init(allocator);
 	defer scratch.deinit();
-	return lineLogitsWith(allocator, &scratch, architecture, params, line);
+	// A line handed in alone may come from another segmenter with loose
+	// margins; page reading passes layout boxes to lineLogitsWith untrimmed.
+	return lineLogitsWith(allocator, &scratch, architecture, params, trimBlankRows(line));
 }
 
 /// lineLogits with the network's buffers in `scratch` (model.infer), kept
@@ -257,6 +259,40 @@ pub fn paperLevel(line: Gray) u8 {
 		if (cumulative * 10 > n * 9) return @intCast(level);
 	}
 	return if (light_paper) 255 else 0;
+}
+
+/// The rows of `line` from its first to its last row holding ink (a view, no
+/// copy): line boxes from other segmenters can carry as much blank paper as
+/// text, which scaled to the model height shrinks the text. Ink is darker
+/// than halfway from the paper level to the darkest pixel; a row with up to
+/// max(1, width / 500) such pixels (noise) is blank. Flat or inkless lines
+/// are returned whole.
+pub fn trimBlankRows(line: Gray) Gray {
+	if (line.pixels.len == 0) return line;
+	const paper = paperLevel(line);
+	const darkest = std.mem.min(u8, line.pixels);
+	const lightest = std.mem.max(u8, line.pixels);
+	const dark_text = paper > darkest and @as(u32, paper) - darkest >= 32;
+	const light_text = lightest > paper and @as(u32, lightest) - paper >= 32;
+	if (!dark_text and !light_text) return line;
+	const cut: u8 = if (dark_text) @intCast((@as(u32, paper) + darkest) / 2) else @intCast((@as(u32, paper) + lightest) / 2);
+	const noise = @max(1, line.width / 500);
+	const inkRow = struct {
+		fn f(row: []const u8, threshold: u8, dark: bool, allowed: u32) bool {
+			var n: u32 = 0;
+			for (row) |p| {
+				if (if (dark) p < threshold else p > threshold) n += 1;
+				if (n > allowed) return true;
+			}
+			return false;
+		}
+	}.f;
+	var top: u32 = 0;
+	while (top < line.height and !inkRow(line.pixels[top * line.width ..][0..line.width], cut, dark_text, noise)) top += 1;
+	if (top == line.height) return line;
+	var bottom: u32 = line.height;
+	while (bottom > top and !inkRow(line.pixels[(bottom - 1) * line.width ..][0..line.width], cut, dark_text, noise)) bottom -= 1;
+	return .{ .width = line.width, .height = bottom - top, .pixels = line.pixels[top * line.width .. bottom * line.width] };
 }
 
 /// Surround a line with paper-colored margins so tightly cropped lines (ascenders
@@ -578,6 +614,25 @@ test "readLine returns deterministic valid UTF-8 for any input height" {
 		try testing.expectEqualStrings(a, b);
 		try testing.expect(std.unicode.utf8ValidateSlice(a));
 	}
+}
+
+test "readLine reads a loosely cropped line as it reads the same line cropped tight" {
+	// Line boxes from other segmenters (Tapuscorpus, eScriptorium) can hold
+	// as much blank paper as text; scaled whole to the model height, the text
+	// shrank to a third of it (16.5% CER vs Tesseract's 11.8%).
+	const params = try testParams(testing.allocator);
+	defer testing.allocator.free(params);
+	const tight = try stripes(testing.allocator, 300, 32);
+	defer tight.deinit(testing.allocator);
+	const loose = try Gray.init(testing.allocator, 300, 32 + 40 + 12);
+	defer loose.deinit(testing.allocator);
+	@memset(loose.pixels, paperLevel(tight));
+	for (0..tight.height) |y| @memcpy(loose.pixels[(y + 40) * 300 ..][0..300], tight.pixels[y * 300 ..][0..300]);
+	const want = try readLine(testing.allocator, &default_architecture, params, tight);
+	defer testing.allocator.free(want);
+	const got = try readLine(testing.allocator, &default_architecture, params, loose);
+	defer testing.allocator.free(got);
+	try testing.expectEqualStrings(want, got);
 }
 
 test "readLine rejects a parameter count that does not match the architecture" {

@@ -538,7 +538,7 @@ const Analyzer = struct {
 
 	/// Widest inked band inside a gap that is taken for a rule, not text.
 	fn maxRuleWidth(self: *const Analyzer) u32 {
-		return @max(2, self.line_height * 2 / 5);
+		return @max(2, self.line_height / 2);
 	}
 
 	/// Ink pixels a column may hold and still count as empty in a gap: a speck
@@ -603,7 +603,8 @@ const Analyzer = struct {
 				if (run_start == null) run_start = i;
 			} else if (run_start) |s| {
 				// A faint or broken column rule that rule removal left (BHL
-				// Conchologia): an inked band no wider than maxRuleWidth with
+				// Conchologia): an inked band no wider than maxRuleWidth (half a line
+				// height; the blurred rule there is 12 pixels in the mask) with
 				// empty runs of at least a third of a line height on both
 				// sides belongs to the gap, in a region of three or more text
 				// lines (one line of large type would bridge stroke to stroke).
