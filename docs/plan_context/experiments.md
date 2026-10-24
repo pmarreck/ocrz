@@ -493,3 +493,11 @@ UNLV (ISRI) +0.006 (CI 0.001 to 0.013, p 0.01; 15 zones, worst doe3
 5680_016 +73: a table's label column now reads down past its rows), NOD
 unchanged. Guards tried for the table case (no gutter inside each part;
 isRowTable on either part) did not change that zone.
+
+## Typewriter straight quotes on the 1.5x model (fa13-tw vs fa13-ctl)
+
+2,000-step fine-tunes of full-a13 (16,500 -> 18,500 steps, seed 31), the
+ea1c616 sampler against the f29d420 one: Tapuscorpus 8.985% -> 8.689%
+(-0.296, 95% CI -0.354 to -0.235, p 0.0001), BnL +0.012 (n.s.), NOD -0.040
+(n.s.). The gain seen on ft-expanded replicates at 1.5x. The control fine-tune
+itself ends worse on Tapuscorpus than full-a13 (8.792%).
