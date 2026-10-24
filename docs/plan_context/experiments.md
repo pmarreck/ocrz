@@ -501,3 +501,26 @@ ea1c616 sampler against the f29d420 one: Tapuscorpus 8.985% -> 8.689%
 (-0.296, 95% CI -0.354 to -0.235, p 0.0001), BnL +0.012 (n.s.), NOD -0.040
 (n.s.). The gain seen on ft-expanded replicates at 1.5x. The control fine-tune
 itself ends worse on Tapuscorpus than full-a13 (8.792%).
+
+## Layout: gutters that lean, run-heads over the gutter, faint rule fragments
+
+BHL Conchologia pages are curled: on 0152 the left column's lines tilt 0.67
+degrees and the right column's are level (measured on the scan), so after the
+best rotation the gutter still leans and is too narrow straight down. Changes,
+measured together against the drifting-gutter layout (ft-expanded, paired):
+deskew also shears rows by whole pixels (up to 1.5 degrees, 0.05 steps) to
+widen the widest gutter by at least 4 px; a short centered line across the
+gutter above the columns is cut off before them (a running head whose word
+space falls on the gutter); rule bridging also runs in blocks taller than 8
+line heights (columns at different line pitch leave few rows blank across),
+and also bridges ink bands at most 3 px wide and specks under a line height
+of pixels (what binarization keeps of a faint rule; Conchologia 0547 lost 7
+lines to one).
+
+BHL 7.199% -> 6.688% (-0.512, 95% CI -0.875 to -0.173, p 0.003; 444 pages
+differ), UNLV (ISRI) +0.007 (n.s.), NOD +0.011 (n.s.). Intermediate runs:
+shear and run-heads alone BHL -0.039 (the run-head rule then also fired on a
+footer and cost 0627 its gutter, so it applies above the columns only), plus
+the top-only rule -0.191, plus 4-px specks -0.261. Cost: read-page on 0152
+single-threaded 1,591/1,616 ms -> 1,757/1,751 ms (+9%, two runs each, not a
+profiled benchmark). Not yet separated: how much of the gain needs the shear.

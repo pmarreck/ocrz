@@ -2,7 +2,6 @@
 
 
 - [ ] Experiment program (BDFN, 2026-10-23): keep the GPU and cores busy; screen each idea as a matched 2,000-step fine-tune, combine the winners, then a full retrain with two seeds (context: docs/plan_context/experiments.md)
-	- [x] Training admission: Mechatron Prime granted the ocrz_training label (18,000 s) for the 6,000-step sweep profile and one full 16,500-step run of architecture 13 or 16; one GPU training job at a time (done 2026-10-23 23:10 EDT)
 	- [ ] Larger held-out sets: more BnL validation lines and NOD pages, rendered sets; record the smallest detectable difference per set
 		- [x] Tapuscorpus (4,329 French typewritten lines, CC-BY 4.0): ocrz 16.50% -> 10.91% after trimming loose line crops, Tesseract 11.76% (done 2026-10-23 23:35 EDT)
 	- [x] UNLV scored as the ISRI accuracy tool does (`ocrz score --wildcard '~'`): ocrz 3.357% vs Tesseract best 1.409% (was 4.292% vs 2.362%) (context: docs/plan_context/experiments.md) (done 2026-10-24 03:00 EDT)
@@ -10,7 +9,9 @@
 	- [ ] UNLV doe3 4.47% vs Tesseract 1.53%: 53 of 785 pages carry two thirds of the excess; single-spaced numeric tables read column by column, letter-spaced headings split, LM babble on unreadable figures (5170_020, 5095_019, 2093_061)
 		- [ ] Narrow numeric tables: when the widest gap is a table gap, read the region across (first try on branch wip/narrow-tables was n.s.; context: docs/plan_context/experiments.md)
 	- [x] Columns whose gutter drifts down the page (residual skew) are read column by column: BHL 8.30% -> 7.20%, Conchologia 16.6% -> 12.9%, UNLV +0.006 (context: docs/plan_context/experiments.md) (done 2026-10-24 07:15 EDT)
-	- [ ] Conchologia 12.9% vs Tesseract 9.8%: find the next failure on its text pages
+	- [x] Leaning gutters on curled pages (deskew shear), run-heads over the gutter, faint rule fragments bridged: BHL 7.20% -> 6.69% (p 0.003) (context: docs/plan_context/experiments.md) (done 2026-10-24 08:35 EDT)
+	- [ ] Measure the gutter fixes without the deskew shear (is the shear needed?), and the shear's cost (+9% read-page on one page; coarse-to-fine lean search)
+	- [ ] Conchologia: find the next failure on its text pages (0127 +1,134 and 0175 +1,231 since the shear)
 	- [ ] Tables whose header and row blocks show overlapping gutters read row by row again (UNLV doe3 5680_016, +73 edits since the drifting-gutter cut)
 	- [x] Decoder: punctuation inside numbers is LM-neutral (a separator costs the likeliest digit; the digit after it is scored without it): Tapuscorpus 10.912% -> 10.888%, UNLV 4.368% -> 4.302%, BHL +0.008 (context: docs/plan_context/experiments.md) (done 2026-10-24 01:30 EDT)
 	- [ ] Decoder: the LM rewrites elided French (m'a-t'entendu); BHL letters before a dot now read as digits (B. -> 1.)

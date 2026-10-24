@@ -516,6 +516,14 @@ const Analyzer = struct {
 		return (last + 1 - top) * 10 >= @as(usize, r.y1 - r.y0) * 6;
 	}
 
+	/// Whether columns [x0, x1) of `r` hold less ink than a letter would: at
+	/// most a line height of pixels in all.
+	fn isSpeck(self: *const Analyzer, r: Region, x0: u32, x1: u32) bool {
+		var ink: u32 = 0;
+		for (x0..x1) |x| ink += self.columnCount(r, @intCast(x));
+		return ink <= self.line_height;
+	}
+
 	/// Bands of text rows in `r` separated by empty rows, counting no further
 	/// than `limit`.
 	fn textBands(self: *const Analyzer, r: Region, limit: u32) u32 {
@@ -593,7 +601,9 @@ const Analyzer = struct {
 	fn widestGap(self: *const Analyzer, r: Region, vertical: bool, min_vertical: u32) ?Gap {
 		var best: ?Gap = null;
 		var run_start: ?u32 = null;
-		const bridge_rules = vertical and self.textBands(r, 3) >= 3;
+		// Three text bands, or a block taller than any one line of large type
+		// (columns set at different pitches leave few rows blank across).
+		const bridge_rules = vertical and (self.textBands(r, 3) >= 3 or r.y1 - r.y0 > bridge_min_lines * self.line_height);
 		const lo = if (vertical) r.x0 else r.y0;
 		const hi = if (vertical) r.x1 else r.y1;
 		var i = lo;
@@ -610,7 +620,10 @@ const Analyzer = struct {
 				// lines (one line of large type would bridge stroke to stroke).
 				// Rule removal can leave the rule as fragments in scattered
 				// columns (empty columns between), so it ends at the last inked
-				// column within maxRuleWidth.
+				// column within maxRuleWidth. A speck of dust there, too small
+				// for a letter, is bridged the same way, and so is a band too
+				// thin for any print mark: what binarization keeps of a faint
+				// rule over only part of the block (Conchologia 0547).
 				const side = self.line_height / 3;
 				if (bridge_rules and i - s >= side) {
 					var end = i + 1;
@@ -620,7 +633,8 @@ const Analyzer = struct {
 					}
 					var k = end;
 					while (k < hi and k - end < side and self.isGapLine(r, true, k)) k += 1;
-					if (k - end >= side and self.runsDown(r, i, end)) {
+					const thin = end - i <= max_rule_fragment_width;
+					if (k - end >= side and (thin or self.runsDown(r, i, end) or self.isSpeck(r, i, end))) {
 						i = end;
 						continue;
 					}
@@ -633,6 +647,15 @@ const Analyzer = struct {
 		}
 		return best;
 	}
+
+	/// Inked bands in a gutter at most this many pixels wide are rule
+	/// fragments, not print (widestGap).
+	const max_rule_fragment_width = 3;
+
+	/// Rules are bridged in blocks taller than this many line heights even
+	/// when they show fewer than three text bands (widestGap); headlines run
+	/// up to max_line_multiple.
+	const bridge_min_lines = 2 * max_line_multiple;
 
 	/// A gap this many line heights wide is never a word space, so it is a
 	/// gutter (or empty space inside a picture) without further evidence.
@@ -706,6 +729,11 @@ const Analyzer = struct {
 		const h_score: f32 = if (h) |g| @as(f32, @floatFromInt(g.end - g.start)) / @as(f32, @floatFromInt(block_gap)) else 0;
 		if (v_score >= 1 and v_score >= h_score) {
 			const g = v.?;
+			if (h) |hg| if (self.headOverGutter(r, hg, g)) {
+				try self.cut(.{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = hg.start });
+				try self.cut(.{ .x0 = r.x0, .y0 = hg.end, .x1 = r.x1, .y1 = r.y1 });
+				return;
+			};
 			if (try self.isRowTable(r, g)) return self.emitLines(r);
 			try self.cut(.{ .x0 = r.x0, .y0 = r.y0, .x1 = g.start, .y1 = r.y1 });
 			try self.cut(.{ .x0 = g.end, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 });
@@ -738,6 +766,21 @@ const Analyzer = struct {
 		}
 		try self.emitLines(r);
 	}
+
+	/// Whether the part of `r` above the row gap `h` is one short centered
+	/// line across the column gutter `g`: a running head whose word space
+	/// happens to fall on the gutter (BHL Conchologia), which is cut off before
+	/// the columns rather than read in halves. Footers below are left alone:
+	/// cutting one off can cost the rest its gutter (Conchologia 0627).
+	fn headOverGutter(self: *const Analyzer, r: Region, h: Gap, g: Gap) bool {
+		const t = self.trim(.{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = h.start }) orelse return false;
+		const one_line = t.y1 - t.y0 <= head_max_lines * self.line_height;
+		const short = (t.x1 - t.x0) * 10 < (r.x1 - r.x0) * head_max_width_tenths;
+		return one_line and short and t.x0 < g.start and t.x1 > g.end;
+	}
+
+	const head_max_lines = 2;
+	const head_max_width_tenths = 6;
 
 	/// A blank band between table rows (or paragraphs) is at least this many
 	/// tenths of a line height tall; the space between lines of text is less.
@@ -1679,6 +1722,94 @@ test "a heading close above two columns still lets the columns separate" {
 	try expectNear(heading, lines[0], 6);
 	for (left, lines[1..4]) |t, l| try expectNear(t, l, 6);
 	for (right, lines[4..7]) |t, l| try expectNear(t, l, 6);
+}
+
+test "a running head whose word space falls on the gutter is read whole, first" {
+	// BHL Conchologia 0014 and 0152 once the gutter stands upright: the
+	// running head BULIMUS.-PLATE I. is centered over the gutter with a word
+	// space on it, close above the columns, and the vertical cut read its
+	// halves at the top of each column.
+	const page = try blankPage(testing.allocator, 700, 300);
+	defer page.deinit(testing.allocator);
+	drawLine(page, .{ .x = 230, .y = 20, .width = 98, .height = 24 });
+	drawLine(page, .{ .x = 362, .y = 20, .width = 110, .height = 24 });
+	for (0..6) |k| {
+		const y: u32 = @intCast(64 + 30 * k);
+		drawLine(page, .{ .x = 20, .y = y, .width = 302, .height = 20 });
+		drawLine(page, .{ .x = 362, .y = y, .width = 302, .height = 20 });
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 13), lines.len);
+	try expectNear(.{ .x = 230, .y = 20, .width = 242, .height = 24 }, lines[0], 6);
+	for (lines[1..7]) |l| try testing.expect(l.x < 30);
+	for (lines[7..13]) |l| try testing.expect(l.x > 350);
+}
+
+test "a speck in a narrow gutter does not join the columns" {
+	// A 4-pixel speck (wider than a rule fragment) splits a gutter in a short
+	// block into two runs narrower than a column gap, and the block was read
+	// across both columns.
+	const page = try blankPage(testing.allocator, 700, 280);
+	defer page.deinit(testing.allocator);
+	for (0..8) |k| {
+		const y: u32 = @intCast(20 + 30 * k);
+		drawLine(page, .{ .x = 20, .y = y, .width = 302, .height = 20 });
+		drawLine(page, .{ .x = 362, .y = y, .width = 302, .height = 20 });
+	}
+	fillBox(page, .{ .x = 340, .y = 100, .width = 4, .height = 4 });
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 16), lines.len);
+	for (lines[0..8]) |l| try testing.expect(l.x < 30 and l.width < 320);
+	for (lines[8..16]) |l| try testing.expect(l.x > 350);
+}
+
+test "a broken rule between columns of different line pitch still separates them" {
+	// BHL Conchologia 0547: the columns' lines are set at different pitches,
+	// so few rows are blank across both and the block counts as fewer than
+	// three text bands; rule bridging was off there, and a faint broken rule
+	// down the middle of the gutter left two runs too narrow for one.
+	const page = try blankPage(testing.allocator, 700, 400);
+	defer page.deinit(testing.allocator);
+	// Descenders reach into every gap between lines, so no row is blank
+	// across the block.
+	for (0..12) |k| {
+		drawLine(page, .{ .x = 20, .y = @intCast(20 + 30 * k), .width = 302, .height = 22 });
+		fillBox(page, .{ .x = @intCast(40 + 13 * k), .y = @intCast(42 + 30 * k), .width = 2, .height = 8 });
+	}
+	for (0..10) |k| {
+		drawLine(page, .{ .x = 362, .y = @intCast(20 + 37 * k), .width = 302, .height = 22 });
+		fillBox(page, .{ .x = @intCast(400 + 17 * k), .y = @intCast(42 + 37 * k), .width = 2, .height = 15 });
+	}
+	var y: u32 = 20;
+	while (y < 380) : (y += 12) fillBox(page, .{ .x = 341, .y = y, .width = 1, .height = 5 });
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 22), lines.len);
+	for (lines[0..12]) |l| try testing.expect(l.x < 30 and l.width < 320);
+	for (lines[12..22]) |l| try testing.expect(l.x > 350);
+}
+
+test "what survives of a faint rule over part of the gutter still separates the columns" {
+	// BHL Conchologia 0547: binarization keeps only scattered pieces of a
+	// faint column rule, over a third of a block's height, too little to run
+	// down it, too much for a speck; they split the gutter into two runs
+	// narrower than a column gap.
+	const page = try blankPage(testing.allocator, 700, 280);
+	defer page.deinit(testing.allocator);
+	for (0..8) |k| {
+		const y: u32 = @intCast(20 + 30 * k);
+		drawLine(page, .{ .x = 20, .y = y, .width = 302, .height = 20 });
+		drawLine(page, .{ .x = 362, .y = y, .width = 302, .height = 20 });
+	}
+	var y: u32 = 20;
+	while (y < 100) : (y += 10) fillBox(page, .{ .x = 341, .y = y, .width = 1, .height = 6 });
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 16), lines.len);
+	for (lines[0..8]) |l| try testing.expect(l.x < 30 and l.width < 320);
+	for (lines[8..16]) |l| try testing.expect(l.x > 350);
 }
 
 test "two columns whose gutter drifts down the page are read column by column" {

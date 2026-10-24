@@ -30,18 +30,27 @@ pub fn estimateSkew(allocator: Allocator, page: Gray) Allocator.Error!f32 {
 /// estimateSkew with the ink mask and the angle search split over `threads`
 /// threads (0: one per CPU core); the estimate is the same for any count.
 pub fn estimateSkewThreaded(allocator: Allocator, page: Gray, threads: usize) Allocator.Error!f32 {
+	const points = try inkPoints(allocator, page, threads) orelse return 0;
+	defer allocator.free(points);
+	return skewOf(allocator, points, page, threads);
+}
+
+/// Up to `max_points` ink pixels of `page`, evenly strided in raster order,
+/// centered on the page; null when there is too little contrast or ink to
+/// measure. Caller frees.
+fn inkPoints(allocator: Allocator, page: Gray, threads: usize) Allocator.Error!?[]Point {
 	var lo: u8 = 255;
 	var hi: u8 = 0;
 	for (page.pixels) |p| {
 		lo = @min(lo, p);
 		hi = @max(hi, p);
 	}
-	if (hi -| lo < layout.min_contrast) return 0;
+	if (hi -| lo < layout.min_contrast) return null;
 	const mask = try layout.inkMaskThreaded(allocator, page, threads);
 	defer allocator.free(mask);
 	var ink: usize = 0;
 	for (mask) |m| ink += @intFromBool(m);
-	if (ink < min_points) return 0;
+	if (ink < min_points) return null;
 	const stride = (ink + max_points - 1) / max_points;
 	var points: std.ArrayList(Point) = .empty;
 	defer points.deinit(allocator);
@@ -53,14 +62,18 @@ pub fn estimateSkewThreaded(allocator: Allocator, page: Gray, threads: usize) Al
 		if (seen % stride == 0) try points.append(allocator, .{ .x = @as(f32, @floatFromInt(x)) - cx, .y = @as(f32, @floatFromInt(y)) - cy });
 		seen += 1;
 	};
+	return try points.toOwnedSlice(allocator);
+}
 
+/// Skew in radians from centered ink points (estimateSkew).
+fn skewOf(allocator: Allocator, points: []const Point, page: Gray, threads: usize) Allocator.Error!f32 {
 	// Profile bins span every sheared row a point can land in.
 	const reach = @as(f32, @floatFromInt(page.width)) * @tan(radians(max_degrees)) + @as(f32, @floatFromInt(page.height));
 	const bin_count = @as(usize, @intFromFloat(reach)) + 2;
 	const offset = reach / 2;
 
-	var best = try searchAngles(allocator, points.items, bin_count, offset, -max_degrees, max_degrees, coarse_step_degrees, threads);
-	best = try searchAngles(allocator, points.items, bin_count, offset, best - coarse_step_degrees, best + coarse_step_degrees, fine_step_degrees, threads);
+	var best = try searchAngles(allocator, points, bin_count, offset, -max_degrees, max_degrees, coarse_step_degrees, threads);
+	best = try searchAngles(allocator, points, bin_count, offset, best - coarse_step_degrees, best + coarse_step_degrees, fine_step_degrees, threads);
 	return radians(best);
 }
 
@@ -202,13 +215,125 @@ pub fn deskew(allocator: Allocator, page: Gray) Allocator.Error!Gray {
 /// deskew on up to `threads` threads (0: one per CPU core); the image is
 /// the same for any count.
 pub fn deskewThreaded(allocator: Allocator, page: Gray, threads: usize) Allocator.Error!Gray {
-	const skew = try estimateSkewThreaded(allocator, page, threads);
-	if (@abs(skew) < radians(negligible_degrees)) {
+	const points = try inkPoints(allocator, page, threads) orelse {
 		const copy = try Gray.init(allocator, page.width, page.height);
 		@memcpy(copy.pixels, page.pixels);
 		return copy;
+	};
+	defer allocator.free(points);
+	const skew = try skewOf(allocator, points, page, threads);
+	const turned = @abs(skew) >= radians(negligible_degrees);
+	const level = if (turned) try rotateThreaded(allocator, page, -skew, threads) else blk: {
+		const copy = try Gray.init(allocator, page.width, page.height);
+		@memcpy(copy.pixels, page.pixels);
+		break :blk copy;
+	};
+	// The points where the rotation put them (rotate samples the source at
+	// R(-skew) of each output point, so outputs are R(skew) of sources).
+	if (turned) {
+		const c = @cos(-skew);
+		const s = @sin(-skew);
+		for (points) |*p| p.* = .{ .x = c * p.x - s * p.y, .y = s * p.x + c * p.y };
 	}
-	return rotateThreaded(allocator, page, -skew, threads);
+	const lean = try gutterLean(allocator, points, page.width, page.height);
+	if (lean != 0) shearRows(level, lean);
+	return level;
+}
+
+/// Largest gutter lean searched, in degrees either way, and its step.
+const max_lean_degrees: f32 = 1.5;
+const lean_step_degrees: f32 = 0.05;
+/// A shear must widen the gutter by at least this many pixels to be used.
+const min_lean_gain = 4;
+/// Columns of the profile holding at most this share of an average text
+/// column's ink are gutter (a heading across it leaves a little).
+const gutter_ink_share: f32 = 0.03;
+/// Each side of a gutter holds at least this share of the ink (a margin
+/// beside the text, or beside specks, is not a gutter).
+const gutter_side_share: f32 = 0.25;
+
+/// The lean (tan of the angle; x grows by it per row down) of a column
+/// gutter that stays crooked after rotation: on a curled page one column's
+/// lines can tilt while another's are level, and no rotation stands both
+/// margins upright (BHL Conchologia). Searches horizontal shears for the one
+/// that widens the widest gutter in the ink's column profile; 0 when no
+/// shear widens it by `min_lean_gain` pixels or there is no gutter.
+fn gutterLean(allocator: Allocator, points: []const Point, width: u32, height: u32) Allocator.Error!f32 {
+	const reach = @as(f32, @floatFromInt(height)) * @tan(radians(max_lean_degrees)) + @as(f32, @floatFromInt(width));
+	const bins = try allocator.alloc(u32, @as(usize, @intFromFloat(reach)) + 2);
+	defer allocator.free(bins);
+	const offset = reach / 2;
+	const steps: i32 = @intFromFloat(@round(max_lean_degrees / lean_step_degrees));
+	var best_lean: f32 = 0;
+	var best_width: u32 = 0;
+	var straight: u32 = 0;
+	// From level outward, so the smallest lean wins ties.
+	var k: i32 = 0;
+	while (k <= 2 * steps) : (k += 1) {
+		const signed = if (@rem(k, 2) == 0) @divTrunc(k, 2) else -@divTrunc(k + 1, 2);
+		const lean = @tan(radians(@as(f32, @floatFromInt(signed)) * lean_step_degrees));
+		@memset(bins, 0);
+		for (points) |p| {
+			const x = p.x - p.y * lean + offset;
+			bins[@intFromFloat(@max(0, @min(x, @as(f32, @floatFromInt(bins.len - 1)))))] += 1;
+		}
+		const gap = widestGutter(bins, points.len);
+		if (k == 0) straight = gap;
+		if (gap > best_width) {
+			best_width = gap;
+			best_lean = lean;
+		}
+	}
+	return if (best_width >= straight + min_lean_gain) best_lean else 0;
+}
+
+/// Width in bins of the widest run of near-empty profile columns with
+/// `gutter_side_share` of the ink on each side (gutterLean).
+fn widestGutter(bins: []const u32, total: usize) u32 {
+	var filled: usize = 0;
+	for (bins) |b| filled += @intFromBool(b > 0);
+	if (filled == 0) return 0;
+	const limit = gutter_ink_share * @as(f32, @floatFromInt(total)) / @as(f32, @floatFromInt(filled));
+	const side: f32 = gutter_side_share * @as(f32, @floatFromInt(total));
+	var widest: u32 = 0;
+	var before: usize = 0;
+	var i: usize = 0;
+	while (i < bins.len) {
+		if (@as(f32, @floatFromInt(bins[i])) > limit) {
+			before += bins[i];
+			i += 1;
+			continue;
+		}
+		const start = i;
+		var inside: usize = 0;
+		while (i < bins.len and @as(f32, @floatFromInt(bins[i])) <= limit) : (i += 1) inside += bins[i];
+		const after = total - before - inside;
+		if (@as(f32, @floatFromInt(before)) >= side and @as(f32, @floatFromInt(after)) >= side) widest = @max(widest, @as(u32, @intCast(i - start)));
+		before += inside;
+	}
+	return widest;
+}
+
+/// Shifts each row of `page` sideways in place so a gutter leaning by
+/// `lean` stands upright, about the page's middle row: whole-pixel moves,
+/// so no glyph is resampled; uncovered pixels take the paper level.
+fn shearRows(page: Gray, lean: f32) void {
+	const paper = paperLevel(page);
+	const cy = @as(f32, @floatFromInt(page.height)) / 2;
+	for (0..page.height) |y| {
+		const shift: i64 = @intFromFloat(@round((@as(f32, @floatFromInt(y)) - cy) * lean));
+		if (shift == 0) continue;
+		const row = page.pixels[y * page.width ..][0..page.width];
+		const n: usize = @intCast(@min(@abs(shift), page.width));
+		if (shift > 0) {
+			// out[x] = in[x + shift]
+			std.mem.copyForwards(u8, row[0 .. page.width - n], row[n..]);
+			@memset(row[page.width - n ..], paper);
+		} else {
+			std.mem.copyBackwards(u8, row[n..], row[0 .. page.width - n]);
+			@memset(row[0..n], paper);
+		}
+	}
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
@@ -308,4 +433,57 @@ test "deskew and line finding give the same result on any number of threads" {
 			try testing.expectEqualSlices(layout.Box, boxes, found);
 		}
 	}
+}
+
+/// Two columns of level lines whose margins and gutter lean by `angle`
+/// (each line starts tan(angle) px further right per row down), as on a
+/// curled page where one rotation cannot level both columns.
+fn pageWithLeaningColumns(allocator: Allocator, angle: f32) !Gray {
+	const page = try blankPage(allocator, 900, 820);
+	for (0..12) |k| {
+		const y: u32 = @intCast(60 + 60 * k);
+		const shift: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(y)) * @tan(angle)));
+		drawSkewedLine(page, @intCast(80 + shift), y, 332, 22, 0);
+		drawSkewedLine(page, @intCast(466 + shift), y, 332, 22, 0);
+	}
+	return page;
+}
+
+/// First ink column of each line of the left column (rows 60 + 60k).
+fn leftEdges(page: Gray, out: *[12]u32) void {
+	for (out, 0..) |*edge, k| {
+		const y = 60 + 60 * k + 11;
+		edge.* = for (0..page.width) |x| {
+			if (page.pixels[y * page.width + x] < 128) break @intCast(x);
+		} else 0;
+	}
+}
+
+test "a gutter that leans while the lines are level is stood upright" {
+	// BHL Conchologia 0152: the left column's lines are tilted 0.67 degrees
+	// and the right column's are level; after the best rotation both
+	// columns' margins still lean, the gutter between them is half as wide
+	// straight down as across, and layout reads the columns as one.
+	for ([_]f32{ -1.2, 0.8 }) |d| {
+		const page = try pageWithLeaningColumns(testing.allocator, degrees(d));
+		defer page.deinit(testing.allocator);
+		const level = try deskew(testing.allocator, page);
+		defer level.deinit(testing.allocator);
+		var edges: [12]u32 = undefined;
+		leftEdges(level, &edges);
+		const lo = std.mem.min(u32, &edges);
+		const hi = std.mem.max(u32, &edges);
+		if (hi - lo > 2) {
+			std.debug.print("lean {d} deg: left edges {any}\n", .{ d, edges });
+			return error.TestUnexpectedResult;
+		}
+	}
+}
+
+test "a level page without columns is left as it is" {
+	const page = try pageWithLines(testing.allocator, 0);
+	defer page.deinit(testing.allocator);
+	const level = try deskew(testing.allocator, page);
+	defer level.deinit(testing.allocator);
+	try testing.expectEqualSlices(u8, page.pixels, level.pixels);
 }
