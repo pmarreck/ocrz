@@ -1,8 +1,8 @@
 //! Developer tool (not shipped): the text-line boxes read-page would read on
-//! a page, for debugging layout. Deskews as read-page does, runs
+//! a page, for debugging layout. Despeckles and deskews as read-page does, runs
 //! `ocrz.layout.findLines`, and prints one TSV row per line in reading order:
 //! index, x, y, width, height (coordinates on the deskewed page). With
-//! --overlay OUT.ppm, also writes the deskewed page with each box outlined in
+//! --overlay OUT.ppm, also writes that cleaned page with each box outlined in
 //! red and its index order shown by alternating red and blue.
 //! Usage: ocrz-layout [--overlay OUT.ppm] [--threads N] PAGE.pgm   ("-" or @stdin: stdin;
 //! --threads 0, the default, is one per CPU core)
@@ -85,7 +85,9 @@ pub fn main(init: std.process.Init) !void {
 	defer gpa.free(bytes);
 	const img = ocrz.image.decodePnm(gpa, bytes) catch |e| fail(p, e);
 	defer img.deinit(gpa);
-	const level = try ocrz.deskew.deskewThreaded(gpa, img, threads);
+	const clean = try ocrz.layout.despeckle(gpa, img);
+	defer clean.deinit(gpa);
+	const level = try ocrz.deskew.deskewThreaded(gpa, clean, threads);
 	defer level.deinit(gpa);
 	const boxes = try ocrz.layout.findLinesThreaded(gpa, level, threads);
 	defer gpa.free(boxes);

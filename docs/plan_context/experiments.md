@@ -293,3 +293,38 @@ against a recursive oracle and against that segment rule. Rescored readings
 
 The wildcards inflated both systems' errors; the relative gap widens to 2.4x,
 and doe3 (typewritten government reports) holds most of it.
+
+## Full-length 1.5x model (full-a13, 2026-10-24)
+
+Architecture 13 (1.5x width) trained from scratch for 16,500 steps with the
+sweep's data and options (batch 800, one GPU; 00:32 to 02:57). Read with the
+f29d420 decoder against ft-expanded, paired:
+
+| Set | ft-expanded | full-a13 | Change | p |
+|---|---|---|---|---|
+| Tapuscorpus | 10.582% | 8.792% | -1.790 | 0.0001 |
+| BnL validation | 2.159% | 1.830% | -0.329 | 0.0001 |
+| UNLV (ISRI scoring) | 3.357% | 3.258% | -0.098 | 0.025 |
+| BHL | 15.320% | 15.137% | -0.183 | 0.0001 |
+| NOD | 1.314% | 1.320% | +0.006 | 0.99 |
+
+Costs: model file 8.8 MB against 4.0 MB; Tapuscorpus read in 26 s against
+about 17 s at 64 parallel jobs (roughly 1.5x slower). Tapuscorpus is now
+well ahead of Tesseract best (11.76%). A per-line speed comparison with
+Tesseract at matched threads is still owed.
+
+## Layout: narrow numeric tables (lay15, lay16; parked on wip/narrow-tables)
+
+doe3's excess over Tesseract sits on 53 of 785 pages (two thirds of 42,786
+edits). The largest group is single-spaced tables of narrow figures read
+column by column (5095_019: 878 edits against Tesseract's 7); others are
+letter-spaced headings split into fragments and language-model babble on
+unreadable figure tables (2093_061). gutterQualifies judged a table by the
+width of each whole side, so a gutter between two groups of narrow columns
+qualified. lay15 measured the column beside the gutter instead; lay16 used
+both. UNLV (ISRI scoring) -0.058 points, p 0.52, BHL -0.032 (n.s.), NOD flat:
+5095_019 and 5830_049 improve by 600-700 edits each, but 5117_023 (+1,689)
+and 1717_086 (+870) regress, because disqualifying the widest gap moves the
+cut to the next qualifying gap, which isRowTable rejects. Not adopted. The
+ocrz-layout tool had been deskewing without despeckling, so it showed a
+layout read-page never uses; fixed alongside.

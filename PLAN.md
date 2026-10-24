@@ -4,13 +4,14 @@
 - [ ] Experiment program (BDFN, 2026-10-23): keep the GPU and cores busy; screen each idea as a matched 2,000-step fine-tune, combine the winners, then a full retrain with two seeds (context: docs/plan_context/experiments.md)
 	- [x] Training admission: Mechatron Prime granted the ocrz_training label (18,000 s) for the 6,000-step sweep profile and one full 16,500-step run of architecture 13 or 16; one GPU training job at a time (done 2026-10-23 23:10 EDT)
 	- [ ] Larger held-out sets: more BnL validation lines and NOD pages, rendered sets; record the smallest detectable difference per set
-		- [x] UNLV-ISRI 3B (1,385 pages, zone crops; ft-expanded 8.05% vs Tesseract best 2.36%) and 8 NOD noise variants as eval-only sets (done 2026-10-23 12:15 EDT)
 		- [x] IMPACT/BHL (2,165 antiqua book pages, CC-BY 3.0): ft-expanded 19.53% vs Tesseract 6.64%, nearly all from the Conchologia volume (done 2026-10-23 16:20 EDT)
 		- [x] Tapuscorpus (4,329 French typewritten lines, CC-BY 4.0): ocrz 16.50% -> 10.91% after trimming loose line crops, Tesseract 11.76% (done 2026-10-23 23:35 EDT)
 	- [x] Layout: erase dot screens and salt-and-pepper specks; fixed-pitch double spaces no longer split lines or make false columns (UNLV 8.05% -> 6.48%, NOD 1.388% -> 1.298%, NOD salt-and-pepper 100% -> 25.6%) (done 2026-10-23 13:35 EDT)
 	- [x] Tables read line by line across cells; gutters wider than 1.7 measured word spaces (2.0 for short ones); dust-tolerant gaps; specks painted out before deskew and line crops: UNLV 6.48% -> 4.31%, BHL 19.53% -> 20.22% (Conchologia still broken), NOD 1.298% -> 1.295%, NOD salt-and-pepper 25.6% -> 3.2% (done 2026-10-23 21:15 EDT)
 	- [x] UNLV scored as the ISRI accuracy tool does (`ocrz score --wildcard '~'`): ocrz 3.357% vs Tesseract best 1.409% (was 4.292% vs 2.362%) (context: docs/plan_context/experiments.md) (done 2026-10-24 03:00 EDT)
-	- [ ] UNLV doe3 (typewritten reports) 4.47% vs Tesseract 1.53%: find its dominant error classes
+	- [x] Full-length 1.5x model (full-a13): Tapuscorpus -1.79, BnL -0.33, UNLV -0.10, BHL -0.18, NOD flat; 8.8 MB, about 1.5x slower (context: docs/plan_context/experiments.md) (done 2026-10-24 03:20 EDT)
+	- [ ] UNLV doe3 4.47% vs Tesseract 1.53%: 53 of 785 pages carry two thirds of the excess; single-spaced numeric tables read column by column, letter-spaced headings split, LM babble on unreadable figures (5170_020, 5095_019, 2093_061)
+		- [ ] Narrow numeric tables: when the widest gap is a table gap, read the region across (first try on branch wip/narrow-tables was n.s.; context: docs/plan_context/experiments.md)
 	- [x] BHL Conchologia two-column pages: faint broken column rules bridged inside gutters; BHL 20.22% -> 15.43%, Conchologia 56.4% -> 40.2% (done 2026-10-23 22:50 EDT)
 	- [ ] Conchologia still 40.2% vs Tesseract 9.8%: find the next failure on its text pages
 	- [x] Decoder: punctuation inside numbers is LM-neutral (a separator costs the likeliest digit; the digit after it is scored without it): Tapuscorpus 10.912% -> 10.888%, UNLV 4.368% -> 4.302%, BHL +0.008 (context: docs/plan_context/experiments.md) (done 2026-10-24 01:30 EDT)

@@ -19,6 +19,15 @@ expect "two lines in reading order" "$(tail -n +2 <<< "$out" | awk -F'\t' '{ pri
 expect "overlay is a 300x120 PPM" "$(head -c 15 "$work/over lay.ppm" | head -2 | tr '\n' ' ')" "P6 300 120 "
 expect "overlay size" "$(stat -c %s "$work/over lay.ppm")" "$((15 + 300 * 120 * 3))"
 expect "stdin" "$("$BIN/ocrz-layout" - < "$work/page one.pgm" | wc -l)" "3"
+# Specks are paper, as read-page despeckles before deskew and layout: a patch of
+# 1-px dots on a 3-px grid (x 255-288, y 96-111) must not survive into the overlay.
+LC_ALL=C awk 'BEGIN { printf "P5\n300 120\n255\n"; for (y = 0; y < 120; y++) for (x = 0; x < 300; x++) {
+	ink = ((y >= 20 && y < 40 && x >= 20 && x < 260) || (y >= 70 && y < 90 && x >= 20 && x < 200)) && (x - 20) % 6 < 2
+	dot = x >= 255 && x < 288 && y >= 96 && y < 111 && x % 3 == 0 && y % 3 == 0
+	printf "%c", ink || dot ? 30 : 235 } }' > "$work/specks.pgm"
+"$BIN/ocrz-layout" --overlay "$work/specks.ppm" "$work/specks.pgm" > /dev/null 2> "$work/err"
+dot_red="$(od -An -tu1 -j $((15 + (99 * 300 + 270) * 3)) -N1 "$work/specks.ppm" | tr -d ' ')"
+expect "specks are painted out before deskew" "$((dot_red > 128))" "1"
 "$BIN/ocrz-layout" > /dev/null 2> "$work/err"
 expect "no page is a usage error" "$?" "2"
 expect "with usage on stderr" "$(grep -c '^usage: ocrz-layout' "$work/err")" "1"
