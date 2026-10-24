@@ -824,9 +824,36 @@ const Analyzer = struct {
 			while (y < r.y1 and self.rowCount(r, y) >= minCount(r.x1 - r.x0)) y += 1;
 			if (y - start < min_band) continue;
 			const band = self.trim(.{ .x0 = r.x0, .y0 = start, .x1 = r.x1, .y1 = y }) orelse continue;
+			if (self.isDashedRule(band)) continue;
 			try self.emitBand(band);
 		}
 	}
+
+	/// A thin band is a typed or printed dashed rule (- - - or dot-matrix
+	/// dashes, UNLV doe3), not text, when the ink runs along its densest row
+	/// are long for its height: letters cross a row in strokes, dashes run
+	/// along it. Thin means under `dashed_rule_tenths` of a line height.
+	fn isDashedRule(self: *const Analyzer, band: Region) bool {
+		const height = band.y1 - band.y0;
+		if (height * 10 >= self.line_height * dashed_rule_tenths) return false;
+		var densest = band.y0;
+		for (band.y0..band.y1) |y| {
+			if (self.rowCount(band, @intCast(y)) > self.rowCount(band, densest)) densest = @intCast(y);
+		}
+		var runs: u32 = 0;
+		var ink: u32 = 0;
+		var inside = false;
+		for (band.x0..band.x1) |x| {
+			const on = self.isInk(x, densest);
+			if (on) ink += 1;
+			if (on and !inside) runs += 1;
+			inside = on;
+		}
+		// Mean run at least 1.5 band heights.
+		return runs > 0 and ink * 2 >= runs * height * 3;
+	}
+
+	const dashed_rule_tenths = 4;
 
 	/// A band from rows of tightly set lines whose ascenders and descenders
 	/// touch spans several lines. Its row profile still dips deeply between
@@ -976,6 +1003,11 @@ fn drawLine(page: Gray, box: Box) void {
 	for (box.y..box.y + box.height) |y| for (box.x..box.x + box.width) |x| {
 		if ((x - box.x) % 6 < 2) page.pixels[y * page.width + x] = 30;
 	};
+}
+
+/// Solid ink over `box` (a dash, a rule), unlike drawLine's text strokes.
+fn fillBox(page: Gray, box: Box) void {
+	for (box.y..box.y + box.height) |y| @memset(page.pixels[y * page.width + box.x ..][0..box.width], 30);
 }
 
 fn blankPage(allocator: Allocator, width: u32, height: u32) !Gray {
@@ -1260,6 +1292,28 @@ test "a list set as a two-column table is read row by row" {
 	defer testing.allocator.free(lines);
 	try testing.expectEqual(@as(usize, 4), lines.len);
 	for (lines, 0..) |l, i| try expectNear(.{ .x = 20, .y = @intCast(20 + 32 * i), .width = 160 + 260 + 20 * @as(u32, @intCast(i)), .height = 20 }, l, 6);
+}
+
+test "a dashed rule between table rows is not a text line" {
+	// UNLV doe3 2093_061: a typed rule of dashes under a table's heading came
+	// out as a line 8 px tall among 28 px text; read, it was 200 characters of
+	// language-model babble ("ghe age a me e me ni e ..."), and the truth marks
+	// it unreadable.
+	const page = try blankPage(testing.allocator, 640, 220);
+	defer page.deinit(testing.allocator);
+	drawLine(page, .{ .x = 20, .y = 20, .width = 580, .height = 20 });
+	// Dot-matrix dashes: 13 px long, 4 px apart, each a little off level.
+	var x: u32 = 20;
+	var dash: u32 = 0;
+	while (x + 13 <= 600) : ({
+		x += 17;
+		dash += 1;
+	}) fillBox(page, .{ .x = x, .y = 58 + dash % 3, .width = 13, .height = 4 + dash % 2 });
+	for (0..3) |k| drawLine(page, .{ .x = 20, .y = @intCast(90 + 30 * k), .width = 580, .height = 20 });
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 4), lines.len);
+	for (lines) |l| try testing.expect(l.height >= 14);
 }
 
 test "a blank page has no lines; isolated specks are ignored" {

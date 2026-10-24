@@ -388,3 +388,13 @@ box (IoU >= 0.5); one that merely lies inside a larger positive box (a dark
 panel read as one block, UNLV mag 8025_067) still follows the positive lines.
 Against f29d420 with ft-expanded: UNLV (ISRI scoring) -0.046 (p 0.029; 16
 pages, 1,566 edits better, 227 worse), NOD h011 -156 edits, BHL unchanged.
+
+## Layout: dashed rules are not text lines (2026-10-24)
+
+A typed or dot-matrix rule of dashes survives rule removal (its dashes are
+uneven) and became a line: UNLV doe3 2093_061 read 200 characters of
+language-model babble from one ("ghe age a me e me ni e ..."). A band under
+0.4 line heights whose densest row's ink runs average at least 1.5 band
+heights (dashes run along a row; letters cross it in strokes) is now dropped.
+Against the previous commit: UNLV 2 pages, 720 edits better, none worse;
+NOD 2 pages, 5 better; BHL 29 pages, 91 better and 15 worse (p 0.005).
