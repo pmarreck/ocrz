@@ -432,3 +432,20 @@ real lines are from the BnL collection the validation set comes from, so the
 BnL gain is partly in-domain; the NOD loss says the general model gets
 worse. Not adopted for the general model; a domain-tuned variant is an
 option if a BnL-like target matters.
+
+## Binarization: Sauvola k 0.34 -> 0.2 (2026-10-24)
+
+Conchologia 0084's text is around gray 175 on paper around 230. With Sauvola
+k 0.34 (set when Sauvola replaced Otsu, checked then on one stain fixture
+and one clean page) the threshold there fell near 157, so the faint left
+column's ink counted as paper and each line lost its first words. Against
+the fragmented-rule commit, ft-expanded, paired:
+
+| k | BHL | UNLV (ISRI) | NOD |
+|---|---|---|---|
+| 0.2 vs 0.34 | -0.920 (p 0.0004) | -0.084 (p 0.19) | -0.028 (n.s.) |
+| 0.15 vs 0.2 | -0.195 (p 0.40) | +0.008 | +0.025 |
+| 0.25 vs 0.2 | +0.473 (p 0.053) | +0.047 | -0.014 |
+
+0.2 kept: BHL 9.270% -> 8.350% (Conchologia 19.40% -> 16.55%), UNLV 3.212%.
+Page-set reading took 436 s against 393 s (more ink, more lines found).

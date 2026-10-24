@@ -47,7 +47,7 @@ pub fn otsuThreshold(image: Gray) u8 {
 /// around each pixel, with mean m and standard deviation s from integral
 /// images (O(1) per pixel). Unlike one global threshold, browned or stained
 /// paper stays paper while ink darker than its surroundings is kept.
-const sauvola_k: f64 = 0.34;
+const sauvola_k: f64 = 0.2;
 const sauvola_r: f64 = 128;
 
 /// Ink mask (true = ink) by Sauvola thresholding; the window scales with the
@@ -1361,6 +1361,25 @@ test "two columns cut by a heading across the gutter are read column by column a
 	const want_x = [_]u32{ 20, 20, 20, 20, 20, 380, 380, 380, 380, 380, 150, 20, 20, 380, 380 };
 	const want_y = [_]u32{ 20, 50, 80, 110, 140, 20, 50, 80, 110, 140, 170, 200, 230, 200, 230 };
 	for (lines, want_x, want_y) |l, x, y| try expectNear(.{ .x = x, .y = y, .width = l.width, .height = 20 }, l, 6);
+}
+
+test "faint ink on light paper is still ink" {
+	// BHL Conchologia 0084: text around gray 175 on paper around 230. With
+	// Sauvola k 0.34 the threshold there fell near 157, the left column's ink
+	// counted as paper, and each line lost its first words.
+	const page = try Gray.init(testing.allocator, 600, 200);
+	defer page.deinit(testing.allocator);
+	@memset(page.pixels, 230);
+	for (0..4) |k| {
+		const y0 = 20 + 40 * k;
+		for (y0..y0 + 20) |y| for (20..580) |x| {
+			if ((x - 20) % 6 < 2) page.pixels[y * page.width + x] = 175;
+		};
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 4), lines.len);
+	for (lines, 0..) |l, k| try expectNear(.{ .x = 20, .y = @intCast(20 + 40 * k), .width = 560, .height = 20 }, l, 6);
 }
 
 test "a blank page has no lines; isolated specks are ignored" {
