@@ -779,23 +779,37 @@ const Analyzer = struct {
 	/// first interior row gap, top to bottom, that leaves a column-width
 	/// gutter on either side, so the columns can still be cut apart.
 	fn headingSplit(self: *const Analyzer, r: Region, column_gap: u32) ?Gap {
+		// The lowest gap with columns above it (the most column text before
+		// a heading or caption across the gutter), else the first with columns
+		// below it (a heading above them). Cutting at the first gap with
+		// columns on either side, as before, split two-column text a line or
+		// two at a time above a spanning heading (BHL Conchologia).
+		var lowest_above: ?Gap = null;
+		var first_below: ?Gap = null;
 		var y = r.y0;
 		while (y < r.y1 and self.rowCount(r, y) < minCount(r.x1 - r.x0)) y += 1;
 		while (y < r.y1) {
 			while (y < r.y1 and self.rowCount(r, y) >= minCount(r.x1 - r.x0)) y += 1;
 			const start = y;
 			while (y < r.y1 and self.rowCount(r, y) < minCount(r.x1 - r.x0)) y += 1;
-			if (y == r.y1) return null;
-			const sides = [_]Region{ .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = start }, .{ .x0 = r.x0, .y0 = y, .x1 = r.x1, .y1 = r.y1 } };
-			for (sides) |side| {
-				const t = self.trim(side) orelse continue;
-				// One line has no columns to free (and its word spaces pass
-				// the gutter test, which is waived for single lines).
-				if ((t.y1 - t.y0) * 2 <= self.line_height * 3) continue;
-				if (self.widestGap(t, true, column_gap)) |_| return .{ .start = start, .end = y };
+			if (y == r.y1) break;
+			const gap: Gap = .{ .start = start, .end = y };
+			if (self.hasColumns(.{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = start }, column_gap)) {
+				lowest_above = gap;
+			} else if (lowest_above == null and first_below == null and self.hasColumns(.{ .x0 = r.x0, .y0 = y, .x1 = r.x1, .y1 = r.y1 }, column_gap)) {
+				first_below = gap;
 			}
 		}
-		return null;
+		return lowest_above orelse first_below;
+	}
+
+	/// Whether `side` (trimmed) is more than one line and has a column gutter.
+	/// One line has no columns to free (and its word spaces pass the gutter
+	/// test, which is waived for single lines).
+	fn hasColumns(self: *const Analyzer, side: Region, column_gap: u32) bool {
+		const t = self.trim(side) orelse return false;
+		if ((t.y1 - t.y0) * 2 <= self.line_height * 3) return false;
+		return self.widestGap(t, true, column_gap) != null;
 	}
 
 	/// Pictures are not text: a halftone or photo makes one band as tall as the
@@ -1314,6 +1328,33 @@ test "a dashed rule between table rows is not a text line" {
 	defer testing.allocator.free(lines);
 	try testing.expectEqual(@as(usize, 4), lines.len);
 	for (lines) |l| try testing.expect(l.height >= 14);
+}
+
+test "two columns cut by a heading across the gutter are read column by column above and below it" {
+	// BHL Conchologia Iconica (0326 and 165 other pages over 500 edits worse
+	// than Tesseract): species headings and captions span both columns part
+	// way down, so the region has no gutter; the heading split cut after the
+	// first line that showed one and, applied again below, interleaved the
+	// columns a line or two at a time.
+	const page = try blankPage(testing.allocator, 700, 400);
+	defer page.deinit(testing.allocator);
+	for (0..5) |k| {
+		const y: u32 = @intCast(20 + 30 * k);
+		drawLine(page, .{ .x = 20, .y = y, .width = 300, .height = 20 });
+		drawLine(page, .{ .x = 380, .y = y, .width = 300, .height = 20 });
+	}
+	drawLine(page, .{ .x = 150, .y = 170, .width = 400, .height = 20 });
+	for (0..2) |k| {
+		const y: u32 = @intCast(200 + 30 * k);
+		drawLine(page, .{ .x = 20, .y = y, .width = 300, .height = 20 });
+		drawLine(page, .{ .x = 380, .y = y, .width = 300, .height = 20 });
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 15), lines.len);
+	const want_x = [_]u32{ 20, 20, 20, 20, 20, 380, 380, 380, 380, 380, 150, 20, 20, 380, 380 };
+	const want_y = [_]u32{ 20, 50, 80, 110, 140, 20, 50, 80, 110, 140, 170, 200, 230, 200, 230 };
+	for (lines, want_x, want_y) |l, x, y| try expectNear(.{ .x = x, .y = y, .width = l.width, .height = 20 }, l, 6);
 }
 
 test "a blank page has no lines; isolated specks are ignored" {

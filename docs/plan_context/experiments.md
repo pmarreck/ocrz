@@ -398,3 +398,15 @@ language-model babble from one ("ghe age a me e me ni e ..."). A band under
 heights (dashes run along a row; letters cross it in strokes) is now dropped.
 Against the previous commit: UNLV 2 pages, 720 edits better, none worse;
 NOD 2 pages, 5 better; BHL 29 pages, 91 better and 15 worse (p 0.005).
+
+## Layout: the heading split takes the most column text (2026-10-24)
+
+When a heading or caption crosses the gutter part way down, the region has
+no gutter and headingSplit looks for a row gap that frees one. It took the
+first gap with a gutter on either side, and on two columns with aligned
+leading that was after the first line or two; applied again below, it read
+the columns interleaved a line or two at a time (BHL Conchologia). It now
+takes the lowest gap with columns above it, else the first with columns
+below it (a heading over them). Against the previous commit: BHL 15.318% ->
+13.464% (-1.853, p 0.0001; Conchologia 39.76% -> 33.45%), NOD -0.013 (n.s.),
+UNLV unchanged; page-set reading time unchanged (394 s).
