@@ -718,8 +718,22 @@ const Analyzer = struct {
 			return;
 		}
 		if (self.headingSplit(r, column_gap)) |g| {
-			try self.cut(.{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = g.start });
-			try self.cut(.{ .x0 = r.x0, .y0 = g.end, .x1 = r.x1, .y1 = r.y1 });
+			const above: Region = .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = g.start };
+			const below: Region = .{ .x0 = r.x0, .y0 = g.end, .x1 = r.x1, .y1 = r.y1 };
+			// Columns on both sides whose gutters overlap are one pair of
+			// columns whose gutter drifts (residual skew, BHL Conchologia):
+			// each column is read down both parts before the next.
+			if (self.columnGutter(above, column_gap)) |a| if (self.columnGutter(below, column_gap)) |b| {
+				if (a.start < b.end and b.start < a.end) {
+					try self.cut(.{ .x0 = r.x0, .y0 = above.y0, .x1 = a.start, .y1 = above.y1 });
+					try self.cut(.{ .x0 = r.x0, .y0 = below.y0, .x1 = b.start, .y1 = below.y1 });
+					try self.cut(.{ .x0 = a.end, .y0 = above.y0, .x1 = r.x1, .y1 = above.y1 });
+					try self.cut(.{ .x0 = b.end, .y0 = below.y0, .x1 = r.x1, .y1 = below.y1 });
+					return;
+				}
+			};
+			try self.cut(above);
+			try self.cut(below);
 			return;
 		}
 		try self.emitLines(r);
@@ -813,9 +827,14 @@ const Analyzer = struct {
 	/// One line has no columns to free (and its word spaces pass the gutter
 	/// test, which is waived for single lines).
 	fn hasColumns(self: *const Analyzer, side: Region, column_gap: u32) bool {
-		const t = self.trim(side) orelse return false;
-		if ((t.y1 - t.y0) * 2 <= self.line_height * 3) return false;
-		return self.widestGap(t, true, column_gap) != null;
+		return self.columnGutter(side, column_gap) != null;
+	}
+
+	/// The gutter between `side`'s columns (see hasColumns), in page x.
+	fn columnGutter(self: *const Analyzer, side: Region, column_gap: u32) ?Gap {
+		const t = self.trim(side) orelse return null;
+		if ((t.y1 - t.y0) * 2 <= self.line_height * 3) return null;
+		return self.widestGap(t, true, column_gap);
 	}
 
 	/// Pictures are not text: a halftone or photo makes one band as tall as the
@@ -1660,6 +1679,31 @@ test "a heading close above two columns still lets the columns separate" {
 	try expectNear(heading, lines[0], 6);
 	for (left, lines[1..4]) |t, l| try expectNear(t, l, 6);
 	for (right, lines[4..7]) |t, l| try expectNear(t, l, 6);
+}
+
+test "two columns whose gutter drifts down the page are read column by column" {
+	// BHL Conchologia 0014 (+1,450 edits over Tesseract): residual skew moves
+	// both columns 20 px right down the page, so no straight gutter crosses
+	// the whole body, while the upper part alone has one. The heading split
+	// cut there, and the page read as the upper part of each column, then
+	// the lower part of each.
+	const page = try blankPage(testing.allocator, 680, 460);
+	defer page.deinit(testing.allocator);
+	var left: [14]Box = undefined;
+	var right: [14]Box = undefined;
+	for (0..14) |k| {
+		const shift: u32 = @intCast(k * 3 / 2);
+		const y: u32 = @intCast(20 + 30 * k);
+		left[k] = .{ .x = 20 + shift, .y = y, .width = 278, .height = 20 };
+		right[k] = .{ .x = 332 + shift, .y = y, .width = 278, .height = 20 };
+		drawLine(page, left[k]);
+		drawLine(page, right[k]);
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 28), lines.len);
+	for (left, lines[0..14]) |t, l| try expectNear(t, l, 6);
+	for (right, lines[14..28]) |t, l| try expectNear(t, l, 6);
 }
 
 test "column rules, banner bars and edge bars do not hide the columns" {

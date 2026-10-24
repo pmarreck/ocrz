@@ -479,3 +479,17 @@ Against tw-s31/tw-s32 (same sampler otherwise): seed 31 Tapuscorpus +0.034
 missed: Tapuscorpus spacing edits rose (755 -> 790, 716 -> 778). The BnL and
 NOD gains replicate, perhaps from more varied spacing in training. Left at
 its default 0 pending a lower rate or a version that keeps word spaces.
+
+## Layout: a gutter that drifts down the page
+
+BHL Conchologia 0014 read as the top of each column, then the bottom of
+each. Residual skew moves both columns about 20 px right down the page, so
+no straight gutter crosses the whole body and the heading split cut where the
+upper part alone showed one. When both sides of that cut have columns whose
+gutters overlap, each column is now read down both parts before the next.
+Against the previous layout (ft-expanded, paired): BHL 8.304% -> 7.199%
+(-1.105, 95% CI -1.499 to -0.742, p 0.0001; Conchologia 16.6% -> 12.9%),
+UNLV (ISRI) +0.006 (CI 0.001 to 0.013, p 0.01; 15 zones, worst doe3
+5680_016 +73: a table's label column now reads down past its rows), NOD
+unchanged. Guards tried for the table case (no gutter inside each part;
+isRowTable on either part) did not change that zone.

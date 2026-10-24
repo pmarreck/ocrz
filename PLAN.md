@@ -9,8 +9,9 @@
 	- [x] Full-length 1.5x model (full-a13): Tapuscorpus -1.79, BnL -0.33, UNLV -0.10, BHL -0.18, NOD flat; 8.8 MB, about 1.5x slower (context: docs/plan_context/experiments.md) (done 2026-10-24 03:20 EDT)
 	- [ ] UNLV doe3 4.47% vs Tesseract 1.53%: 53 of 785 pages carry two thirds of the excess; single-spaced numeric tables read column by column, letter-spaced headings split, LM babble on unreadable figures (5170_020, 5095_019, 2093_061)
 		- [ ] Narrow numeric tables: when the widest gap is a table gap, read the region across (first try on branch wip/narrow-tables was n.s.; context: docs/plan_context/experiments.md)
-	- [x] BHL Conchologia two-column pages: faint broken column rules bridged inside gutters; BHL 20.22% -> 15.43%, Conchologia 56.4% -> 40.2% (done 2026-10-23 22:50 EDT)
-	- [ ] Conchologia still 40.2% vs Tesseract 9.8%: find the next failure on its text pages
+	- [x] Columns whose gutter drifts down the page (residual skew) are read column by column: BHL 8.30% -> 7.20%, Conchologia 16.6% -> 12.9%, UNLV +0.006 (context: docs/plan_context/experiments.md) (done 2026-10-24 07:15 EDT)
+	- [ ] Conchologia 12.9% vs Tesseract 9.8%: find the next failure on its text pages
+	- [ ] Tables whose header and row blocks show overlapping gutters read row by row again (UNLV doe3 5680_016, +73 edits since the drifting-gutter cut)
 	- [x] Decoder: punctuation inside numbers is LM-neutral (a separator costs the likeliest digit; the digit after it is scored without it): Tapuscorpus 10.912% -> 10.888%, UNLV 4.368% -> 4.302%, BHL +0.008 (context: docs/plan_context/experiments.md) (done 2026-10-24 01:30 EDT)
 	- [ ] Decoder: the LM rewrites elided French (m'a-t'entendu); BHL letters before a dot now read as digits (B. -> 1.)
 	- [ ] Feedback latency: build-budget slot waits dominate small iterations (beam unit tests 7m35s wall for 53 s CPU, a build 4m02s for 8 s CPU, while the GPU sweep holds a slot); measure queue vs compile vs run per step and reuse one admitted build phase
