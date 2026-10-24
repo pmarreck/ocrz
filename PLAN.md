@@ -17,7 +17,7 @@
 	- [x] Decoder: the LM is neutral between straight and typographic quotes (family probability; context folded): Tapuscorpus 10.888% -> 10.582% (context: docs/plan_context/experiments.md) (done 2026-10-24 01:50 EDT)
 	- [x] Typewriter faces keep straight quotes in synthetic lines: Tapuscorpus -0.28 and -0.35 on two seed pairs (ea1c616) (context: docs/plan_context/experiments.md) (done 2026-10-24 04:25 EDT)
 	- [x] Lines kept from the inverted pass are read where the line they replace was (NOD h011, UNLV -0.046) (context: docs/plan_context/experiments.md) (done 2026-10-24 04:45 EDT)
-	- [ ] Typewriter spacing on Tapuscorpus (856 spacing edits vs Tesseract's 109: letter-spaced titles, gaps inside words): screens queued, monospace weight 3 (mono3) and letter-spaced titles at 0.03 (lsp, cfff265), controls tw-s31/s32
+	- [ ] Typewriter spacing on Tapuscorpus (856 spacing edits vs Tesseract's 109): monospace weight 3 does not replicate; letter-spaced titles at 0.03 raise spacing edits but help BnL and NOD on both seeds (context: docs/plan_context/experiments.md); next: gaps inside words
 	- [ ] Full-length 1.5x model run (architecture 13, 16,500 steps; ocrz_training bound 5 h approved 2026-10-24 00:00 EDT; queued after the 2x sweep run; 6,000-step sweep: 1.5x NOD 1.19%, BnL 2.26% vs ft-expanded 1.30%, 2.18%)
 	- [ ] Densely ruled tables without blank row bands read across (UNLV doe3 5373_008)
 	- [ ] Typewritten text recognition: doe3 pages without tables 4.11% vs Tesseract 1.82%

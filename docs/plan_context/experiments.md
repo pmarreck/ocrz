@@ -470,3 +470,12 @@ d015's "THE CHILD OF THE" was split by the first version). Against k 0.2:
 UNLV -0.039 (p 0.0002; 1,240 edits better, 97 worse), BHL -0.046 (p 0.001;
 Piscium 17.96% -> about 15.6%), NOD +0.009 (p 0.03; 42 edits on 6 pages,
 mostly noise lines, one line split under a decorated initial).
+
+## Screen: letter-spaced titles at 0.03 (lsp, cfff265 trainer)
+
+Against tw-s31/tw-s32 (same sampler otherwise): seed 31 Tapuscorpus +0.034
+(n.s.), BnL -0.079 (p 0.002), NOD -0.057 (p 0.044); seed 32 Tapuscorpus
++0.108 (p 0.041), BnL -0.070 (p 0.020), NOD -0.129 (p 0.0003). Its target
+missed: Tapuscorpus spacing edits rose (755 -> 790, 716 -> 778). The BnL and
+NOD gains replicate, perhaps from more varied spacing in training. Left at
+its default 0 pending a lower rate or a version that keeps word spaces.
