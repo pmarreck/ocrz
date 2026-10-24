@@ -422,3 +422,13 @@ the last inked column within maxRuleWidth. Against the heading-split commit:
 BHL 13.464% -> 9.270% (-4.194, p 0.0001; Conchologia 33.45% -> 19.40%),
 UNLV +0.009 and NOD +0.002 (n.s.), reading time unchanged. BHL started the
 night at 15.31% against Tesseract best's 6.64%.
+
+## 1.5x model with half real lines (sw-a13-combo, sweep profile)
+
+Architecture 13 from scratch, 6,000 steps, real_fraction 0.5 and
+neighbor_lines 0.7, against sw-a13 (same profile without them): BnL 2.255%
+-> 1.758% (-0.497, p 0.0001) but NOD 1.192% -> 1.478% (+0.287, p 0.011). The
+real lines are from the BnL collection the validation set comes from, so the
+BnL gain is partly in-domain; the NOD loss says the general model gets
+worse. Not adopted for the general model; a domain-tuned variant is an
+option if a BnL-like target matters.
