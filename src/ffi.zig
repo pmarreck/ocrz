@@ -95,6 +95,17 @@ export fn ocrz_character_score_folded(
 	return abi.characterScoreFolded(std.heap.c_allocator, reference, reference_length, hypothesis, hypothesis_length, out);
 }
 
+export fn ocrz_character_score_wildcard(
+	reference: ?[*]const u8,
+	reference_length: usize,
+	hypothesis: ?[*]const u8,
+	hypothesis_length: usize,
+	wildcard: u32,
+	out: ?*Score,
+) Status {
+	return abi.characterScoreWildcard(std.heap.c_allocator, reference, reference_length, hypothesis, hypothesis_length, wildcard, out);
+}
+
 export fn ocrz_word_score_folded(
 	reference: ?[*]const u8,
 	reference_length: usize,
@@ -445,4 +456,19 @@ test "quote-folded scores through the C ABI" {
 	try testing.expectEqual(Score{ .edits = 0, .reference_length = 2 }, out);
 	try testing.expectEqual(Status.invalid_utf8, ocrz_character_score_folded("\xff", 1, "a", 1, &out));
 	try testing.expectEqual(Status.invalid_argument, ocrz_word_score_folded(null, 1, "a", 1, &out));
+}
+
+test "wildcard character scores through the C ABI" {
+	var out: Score = undefined;
+	const ref = "a~c d~";
+	const hyp = "abc dé";
+	try testing.expectEqual(Status.ok, ocrz_character_score_wildcard(ref.ptr, ref.len, hyp.ptr, hyp.len, '~', &out));
+	try testing.expectEqual(Score{ .edits = 0, .reference_length = 4 }, out);
+	try testing.expectEqual(Status.ok, ocrz_character_score_wildcard("x\x00y", 3, "xzy", 3, 0, &out));
+	try testing.expectEqual(Score{ .edits = 0, .reference_length = 2 }, out);
+	try testing.expectEqual(Status.invalid_argument, ocrz_character_score_wildcard("a", 1, "a", 1, 0x110000, &out));
+	try testing.expectEqual(Status.invalid_argument, ocrz_character_score_wildcard("a", 1, "a", 1, 0xD800, &out));
+	try testing.expectEqual(Status.invalid_utf8, ocrz_character_score_wildcard("\xff", 1, "a", 1, '~', &out));
+	try testing.expectEqual(Status.invalid_argument, ocrz_character_score_wildcard(null, 1, "a", 1, '~', &out));
+	try testing.expectEqual(Status.invalid_argument, ocrz_character_score_wildcard("a", 1, "a", 1, '~', null));
 }

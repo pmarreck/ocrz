@@ -270,3 +270,26 @@ BnL -0.005 and NOD +0.002 (n.s.), BHL +0.001 (p 0.005, about 32 characters).
 Readings now hold 482 straight and 698 typographic quotes, close to the
 recognizer's own split: the rest needs typewriter training lines with
 straight quotes.
+
+## UNLV scored as the ISRI accuracy tool scores it (2026-10-24)
+
+UNLV ground truth marks unreadable characters with `~` (doe3 alone has 23,925).
+The ISRI toolkit (ocreval `accuracy.c`, `sync.c`) never aligns a `~`, leaves it
+out of the character count, and scores each unmatched segment as
+max(characters, max(0, generated - wildcards)): a `~` absorbs one OCR character
+or none at no cost. `ocrz score --wildcard '~'` (C ABI
+`ocrz_character_score_wildcard`) implements this as an edit distance with a
+free substitution and deletion for the reference wildcard; tests check it
+against a recursive oracle and against that segment rule. Rescored readings
+(f29d420 decoder, ft-expanded; Tesseract best, `--psm 6`):
+
+| Set | ocrz | Tesseract best |
+|---|---|---|
+| bus | 2.214% | 0.862% |
+| doe3 | 4.465% | 1.532% |
+| mag | 2.728% | 1.452% |
+| news | 1.637% | 1.343% |
+| all | 3.357% (was 4.292%) | 1.409% (was 2.362%) |
+
+The wildcards inflated both systems' errors; the relative gap widens to 2.4x,
+and doe3 (typewritten government reports) holds most of it.

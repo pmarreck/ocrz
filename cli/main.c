@@ -66,6 +66,10 @@ static const char USAGE[] =
 	"  --fold-quotes     Score typographic and straight quotation marks as\n"
 	"                    equal (score; for answer keys that mix them)\n"
 	"  --no-fold-quotes  Score quotation marks as printed (default)\n"
+	"  --wildcard C  Score as the ISRI/UNLV accuracy tool: each C in REFERENCE\n"
+	"               (UNLV ground truth uses ~) matches any one character or\n"
+	"               none and is not counted (score; character counts only)\n"
+	"  --no-wildcard  Every reference character counts (default)\n"
 	"  -h, --help   Show this help\n"
 	"  --about      Print a one-line description, version and platform\n"
 	"  --           Treat every later argument as a path\n";
@@ -173,7 +177,24 @@ static void drop_final_line_end(buffer *b) {
 	}
 }
 
-static int command_score(const char *reference_path, const char *hypothesis_path, int json, int fold_quotes) {
+/* The single Unicode scalar value `text` encodes in UTF-8, or -1 when it is
+ * empty, malformed (overlong, surrogate, out of range) or longer than one. */
+static long single_scalar(const char *text) {
+	const unsigned char *p = (const unsigned char *)text;
+	int length = p[0] < 0x80 ? 1 : (p[0] & 0xE0) == 0xC0 ? 2 : (p[0] & 0xF0) == 0xE0 ? 3 : (p[0] & 0xF8) == 0xF0 ? 4 : 0;
+	if (p[0] == 0 || length == 0) return -1;
+	long value = length == 1 ? p[0] : p[0] & (0x7F >> length);
+	for (int k = 1; k < length; k++) {
+		if ((p[k] & 0xC0) != 0x80) return -1;
+		value = (value << 6) | (p[k] & 0x3F);
+	}
+	static const long minimum[] = { 0, 0, 0x80, 0x800, 0x10000 };
+	if (p[length] != 0 || value < minimum[length] || value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF)) return -1;
+	return value;
+}
+
+/* wildcard < 0: no wildcard. */
+static int command_score(const char *reference_path, const char *hypothesis_path, int json, int fold_quotes, long wildcard) {
 	if (is_stdin_path(reference_path) && is_stdin_path(hypothesis_path)) {
 		fprintf(stderr, "ocrz: score: only one of REFERENCE and HYPOTHESIS can be stdin\n");
 		return EXIT_USAGE;
@@ -188,7 +209,9 @@ static int command_score(const char *reference_path, const char *hypothesis_path
 	ocrz_score characters, words;
 	ocrz_status (*character_score)(const uint8_t *, size_t, const uint8_t *, size_t, ocrz_score *) = fold_quotes ? ocrz_character_score_folded : ocrz_character_score;
 	ocrz_status (*word_score)(const uint8_t *, size_t, const uint8_t *, size_t, ocrz_score *) = fold_quotes ? ocrz_word_score_folded : ocrz_word_score;
-	ocrz_status status = character_score(reference.data, reference.length, hypothesis.data, hypothesis.length, &characters);
+	ocrz_status status = wildcard >= 0
+		? ocrz_character_score_wildcard(reference.data, reference.length, hypothesis.data, hypothesis.length, (uint32_t)wildcard, &characters)
+		: character_score(reference.data, reference.length, hypothesis.data, hypothesis.length, &characters);
 	if (status == OCRZ_OK) status = word_score(reference.data, reference.length, hypothesis.data, hypothesis.length, &words);
 	if (status != OCRZ_OK) {
 		fprintf(stderr, "ocrz: score: %s\n", status_message(status));
@@ -287,6 +310,7 @@ int main(int argc, char **argv) {
 	}
 	enum { ACTION_NONE, ACTION_HELP, ACTION_ABOUT } action = ACTION_NONE;
 	int json = 0, fold_quotes = 0, only_positionals = 0;
+	long wildcard = -1;
 	const char *model_path = NULL;
 	const char *lm_path = NULL;
 	decode_overrides overrides = { NAN, NAN, -1, -1 };
@@ -311,6 +335,15 @@ int main(int argc, char **argv) {
 			fold_quotes = 1;
 		} else if (!only_positionals && is_flag(arg, "--no-fold-quotes", "/no-fold-quotes")) {
 			fold_quotes = 0;
+		} else if (!only_positionals && is_flag(arg, "--wildcard", "/wildcard")) {
+			wildcard = i + 1 < argc ? single_scalar(argv[i + 1]) : -1;
+			if (wildcard < 0) {
+				fprintf(stderr, "ocrz: --wildcard needs one character\n");
+				return EXIT_USAGE;
+			}
+			i++;
+		} else if (!only_positionals && is_flag(arg, "--no-wildcard", "/no-wildcard")) {
+			wildcard = -1;
 		} else if (!only_positionals && is_flag(arg, "--model", "/model")) {
 			if (i + 1 >= argc) {
 				fprintf(stderr, "ocrz: --model needs a file path\n");
@@ -384,7 +417,11 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "ocrz: score needs REFERENCE and HYPOTHESIS\n");
 			return EXIT_USAGE;
 		}
-		return command_score(positionals[1], positionals[2], json, fold_quotes);
+		if (wildcard >= 0 && fold_quotes) {
+			fprintf(stderr, "ocrz: score: --wildcard and --fold-quotes cannot be combined\n");
+			return EXIT_USAGE;
+		}
+		return command_score(positionals[1], positionals[2], json, fold_quotes, wildcard);
 	}
 	int is_line = strcmp(positionals[0], "read-line") == 0;
 	if (is_line || strcmp(positionals[0], "read-page") == 0) {

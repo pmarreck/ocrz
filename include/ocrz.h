@@ -49,6 +49,17 @@ ocrz_status ocrz_character_score_folded(const uint8_t *reference, size_t referen
 ocrz_status ocrz_word_score_folded(const uint8_t *reference, size_t reference_length,
 	const uint8_t *hypothesis, size_t hypothesis_length, ocrz_score *out);
 
+/*
+ * Character errors as the ISRI/UNLV accuracy tool scores its ground truth:
+ * each `wildcard` code point in the reference (the toolkit uses '~' for an
+ * unreadable character) matches any one hypothesis character or none at no
+ * cost and is not counted in reference_length. A wildcard in the hypothesis
+ * is an ordinary character. `wildcard` must be a Unicode scalar value, else
+ * OCRZ_ERR_INVALID_ARGUMENT. Same buffer contract as above.
+ */
+ocrz_status ocrz_character_score_wildcard(const uint8_t *reference, size_t reference_length,
+	const uint8_t *hypothesis, size_t hypothesis_length, uint32_t wildcard, ocrz_score *out);
+
 /* A loaded recognition model. Opaque; create with ocrz_model_load. */
 typedef struct ocrz_model ocrz_model;
 

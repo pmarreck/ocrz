@@ -75,6 +75,34 @@ pub fn characterScore(allocator: Allocator, reference: []const u8, hypothesis: [
 	};
 }
 
+/// Character error count with a reference wildcard, as the ISRI/UNLV accuracy
+/// tool scores its ground truth: each `wildcard` (the toolkit uses '~' for an
+/// unreadable character) absorbs one hypothesis character or nothing at no
+/// cost and is not counted in the reference length. Levenshtein DP with a free
+/// substitution and deletion for the wildcard; the hypothesis side is ordinary.
+pub fn characterScoreWildcard(allocator: Allocator, reference: []const u8, hypothesis: []const u8, wildcard: u21) Error!Score {
+	const ref = try decodeScalars(allocator, reference);
+	defer allocator.free(ref);
+	const hyp = try decodeScalars(allocator, hypothesis);
+	defer allocator.free(hyp);
+	const row = try allocator.alloc(usize, hyp.len + 1);
+	defer allocator.free(row);
+	for (row, 0..) |*cell, j| cell.* = j;
+	var counted: usize = 0;
+	for (ref) |x| {
+		const drop: usize = @intFromBool(x != wildcard);
+		counted += drop;
+		var diagonal = row[0];
+		row[0] += drop;
+		for (hyp, 1..) |y, j| {
+			const substitute = diagonal + @intFromBool(x != wildcard and x != y);
+			diagonal = row[j];
+			row[j] = @min(row[j] + drop, row[j - 1] + 1, substitute);
+		}
+	}
+	return .{ .edits = row[hyp.len], .reference_length = counted };
+}
+
 /// Word error count: edit distance over tokens split on ASCII whitespace runs.
 pub fn wordScore(allocator: Allocator, reference: []const u8, hypothesis: []const u8) Error!Score {
 	const ref = try splitWords(allocator, reference);
@@ -279,4 +307,67 @@ test "quote-folded scores treat typographic and straight quotes as equal" {
 	try testing.expectEqual(Score{ .edits = 0, .reference_length = 6 }, try characterScoreFolded(testing.allocator, "\u{201E}Haus\u{201C}", "\"Haus\""));
 	try testing.expectEqual(Score{ .edits = 2, .reference_length = 6 }, try characterScore(testing.allocator, "\u{201E}Haus\u{201C}", "\"Haus\""));
 	try testing.expectEqual(Score{ .edits = 0, .reference_length = 1 }, try wordScoreFolded(testing.allocator, "it\u{2019}s", "it's"));
+}
+
+/// Independent oracle for wildcard scoring: the recursive definition with a
+/// free reference wildcard (absorbs one hypothesis character or nothing).
+fn referenceWildcardDistance(a: []const u8, b: []const u8) usize {
+	if (a.len == 0) return b.len;
+	const last = a[a.len - 1];
+	const drop: usize = if (last == '~') 0 else 1;
+	if (b.len == 0) return referenceWildcardDistance(a[0 .. a.len - 1], b) + drop;
+	const cost: usize = if (last == '~' or last == b[b.len - 1]) 0 else 1;
+	return @min(
+		referenceWildcardDistance(a[0 .. a.len - 1], b) + drop,
+		referenceWildcardDistance(a, b[0 .. b.len - 1]) + 1,
+		referenceWildcardDistance(a[0 .. a.len - 1], b[0 .. b.len - 1]) + cost,
+	);
+}
+
+test "wildcard scores match the recursive definition on all strings over {a,b,~} up to length 3" {
+	var strings: std.ArrayList([]u8) = .empty;
+	defer {
+		for (strings.items) |s| testing.allocator.free(s);
+		strings.deinit(testing.allocator);
+	}
+	try strings.append(testing.allocator, try testing.allocator.dupe(u8, ""));
+	var start: usize = 0;
+	for (0..3) |_| {
+		const end = strings.items.len;
+		// Index, not slice: appending reallocates the list.
+		for (start..end) |k| for ("ab~") |c| {
+			const prefix = strings.items[k];
+			const s = try testing.allocator.alloc(u8, prefix.len + 1);
+			@memcpy(s[0..prefix.len], prefix);
+			s[prefix.len] = c;
+			try strings.append(testing.allocator, s);
+		};
+		start = end;
+	}
+	for (strings.items) |ref| for (strings.items) |hyp| {
+		const score = try characterScoreWildcard(testing.allocator, ref, hyp, '~');
+		try testing.expectEqual(referenceWildcardDistance(ref, hyp), score.edits);
+		try testing.expectEqual(ref.len - std.mem.count(u8, ref, "~"), score.reference_length);
+	};
+}
+
+test "wildcard scores follow the ISRI accuracy rule on segments with nothing in common" {
+	// ocreval accuracy.c: errors = max(characters, max(0, generated - wildcards))
+	// for an unmatched segment; characters excludes the wildcards.
+	for (0..5) |c| for (0..4) |w| for (0..7) |g| {
+		var ref_buf: [9]u8 = undefined;
+		@memset(ref_buf[0..c], 'a');
+		@memset(ref_buf[c .. c + w], '~');
+		var hyp_buf: [7]u8 = undefined;
+		@memset(hyp_buf[0..g], 'b');
+		const score = try characterScoreWildcard(testing.allocator, ref_buf[0 .. c + w], hyp_buf[0..g], '~');
+		try testing.expectEqual(@max(c, g -| w), score.edits);
+		try testing.expectEqual(c, score.reference_length);
+	};
+}
+
+test "a wildcard in the hypothesis is an ordinary character" {
+	try testing.expectEqual(Score{ .edits = 1, .reference_length = 3 }, try characterScoreWildcard(testing.allocator, "abc", "a~c", '~'));
+	try testing.expectEqual(Score{ .edits = 0, .reference_length = 2 }, try characterScoreWildcard(testing.allocator, "a~c", "abc", '~'));
+	try testing.expectEqual(Score{ .edits = 0, .reference_length = 2 }, try characterScoreWildcard(testing.allocator, "a~c", "ac", '~'));
 }

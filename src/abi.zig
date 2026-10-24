@@ -72,6 +72,29 @@ pub fn wordScore(
 }
 
 /// characterScore and wordScore after quotation-mark folding (core.metrics.foldQuote).
+/// characterScore with a reference wildcard (core.metrics.characterScoreWildcard);
+/// `wildcard` must be a Unicode scalar value.
+pub fn characterScoreWildcard(
+	allocator: std.mem.Allocator,
+	reference: ?[*]const u8,
+	reference_length: usize,
+	hypothesis: ?[*]const u8,
+	hypothesis_length: usize,
+	wildcard: u32,
+	out: ?*Score,
+) Status {
+	const dest = out orelse return .invalid_argument;
+	const ref = sliceOf(reference, reference_length) orelse return .invalid_argument;
+	const hyp = sliceOf(hypothesis, hypothesis_length) orelse return .invalid_argument;
+	if (wildcard > 0x10FFFF or (wildcard >= 0xD800 and wildcard <= 0xDFFF)) return .invalid_argument;
+	const result = core.metrics.characterScoreWildcard(allocator, ref, hyp, @intCast(wildcard)) catch |err| return switch (err) {
+		error.InvalidUtf8 => .invalid_utf8,
+		error.OutOfMemory => .out_of_memory,
+	};
+	dest.* = .{ .edits = result.edits, .reference_length = result.reference_length };
+	return .ok;
+}
+
 pub fn characterScoreFolded(
 	allocator: std.mem.Allocator,
 	reference: ?[*]const u8,
