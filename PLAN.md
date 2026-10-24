@@ -23,6 +23,7 @@
 	- [ ] Full-length 1.5x model run (architecture 13, 16,500 steps; ocrz_training bound 5 h approved 2026-10-24 00:00 EDT; queued after the 2x sweep run; 6,000-step sweep: 1.5x NOD 1.19%, BnL 2.26% vs ft-expanded 1.30%, 2.18%)
 	- [ ] Densely ruled tables without blank row bands read across (UNLV doe3 5373_008)
 	- [ ] Typewritten text recognition: doe3 pages without tables 4.11% vs Tesseract 1.82%
+		- [ ] Typewriter strikes (0a6fce5: keys off their cells, uneven ink) screened at 1.5x on two seeds (fa13-strk vs fa13-tw); if Tapuscorpus spacing improves, also page-score UNLV doe3 with it
 	- [ ] Heavy blur: NOD color blur 45.2% vs Tesseract 22.9%
 	- [ ] Final phase: anneal on data closest to real scans (real_fraction 0.3, heavier damage) vs the matched control
 	- [ ] Mix frequency: category shares at real frequency to a power (0.3, 0.5, 0.7) vs current weights
