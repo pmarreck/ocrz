@@ -573,3 +573,15 @@ Seed 32: Tapuscorpus -0.074 (p 0.11), BnL -0.024 (n.s.), NOD -0.108 (95% CI
 -0.253 to -0.023, p 0.0014). Tapuscorpus spacing-only lines (seed 31): spaces
 inside words 246 -> 210, dropped between words 172 -> 229. As at 1x, NOD
 improves on both seeds; a candidate for the combined run.
+
+## BHL is scored with small capitals kept (evaluation convention)
+
+The BHL IMPACT transcriptions write small capitals as capitals ("THE LITTLE
+BUNTING", "ONE specimen"); NOD's answer keys lowercase them. BHL had been read
+with --small-caps lower. With keep (the library default) at c44980e:
+BHL 6.599% -> 5.599% (-1.000, p 0.0001; Conchologia 8.15%, Birds 3.76%,
+Piscium 15.61%, Histoire 2.31%, Daschitin 3.31%, Trudy 6.32%); NOD with keep
+would be 1.262% -> 1.532% (+0.270, p 0.0001), so NOD stays on lower. No engine
+change: this is the convention each collection's ground truth uses. BHL
+numbers before this entry are with lower. Tesseract best on BHL: 6.64%
+(Conchologia 9.77%, Birds 3.40%, Piscium 14.69%).

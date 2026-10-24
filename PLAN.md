@@ -11,9 +11,10 @@
 	- [x] Leaning gutters on curled pages (deskew shear), run-heads over the gutter, faint rule fragments bridged: BHL 7.20% -> 6.69% (p 0.003) (context: docs/plan_context/experiments.md) (done 2026-10-24 08:35 EDT)
 	- [ ] Deskew shear adds BHL -0.159 (p 0.18) over the other gutter fixes; timed in place it costs 26-62 ms a page (lean search 13-49 ms, row shift 13 ms, mostly paperLevel's histogram) against 28-34 ms for the skew estimate; decide on a larger curled-page set (context: docs/plan_context/experiments.md)
 	- [x] Text columns whose few breaks line up are no longer read as a table (Conchologia 0127 -2,848 edits; UNLV and NOD unchanged) (context: docs/plan_context/experiments.md) (done 2026-10-24 09:35 EDT)
-	- [ ] Conchologia 11.2% vs Tesseract 9.8%: next failures (0175 columns split by a shared blank band; 0236, 0322)
+	- [x] BHL scored with small capitals kept, as its transcriptions write them (NOD's lowercase them): BHL 6.60% -> 5.60% vs Tesseract 6.64%; Conchologia 8.15% vs 9.77% (context: docs/plan_context/experiments.md) (done 2026-10-24 09:45 EDT)
+	- [ ] BHL books still behind Tesseract (small caps kept): Piscium 15.61% vs 14.69%, Birds 3.76% vs 3.40%; Conchologia 0175 columns split by a shared blank band
+	- [ ] Ligatures æ œ Æ are rarely read (BHL truth 981/848/230, read 701/280/5): synthetic lines with ae/oe set as æ/œ (Latin -idæ, French cœur)
 	- [ ] Tables whose header and row blocks show overlapping gutters read row by row again (UNLV doe3 5680_016, +73 edits since the drifting-gutter cut)
-	- [x] Decoder: punctuation inside numbers is LM-neutral (a separator costs the likeliest digit; the digit after it is scored without it): Tapuscorpus 10.912% -> 10.888%, UNLV 4.368% -> 4.302%, BHL +0.008 (context: docs/plan_context/experiments.md) (done 2026-10-24 01:30 EDT)
 	- [ ] Decoder: the LM rewrites elided French (m'a-t'entendu) (BHL B. -> 1. not reproduced: 1,983 digit-dot words read vs 2,004 in truth, 2026-10-24)
 	- [ ] Feedback latency: build-budget slot waits dominate small iterations (beam unit tests 7m35s wall for 53 s CPU, a build 4m02s for 8 s CPU, while the GPU sweep holds a slot); measure queue vs compile vs run per step and reuse one admitted build phase
 	- [x] Decoder: the LM is neutral between straight and typographic quotes (family probability; context folded): Tapuscorpus 10.888% -> 10.582% (context: docs/plan_context/experiments.md) (done 2026-10-24 01:50 EDT)
