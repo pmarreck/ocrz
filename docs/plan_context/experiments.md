@@ -328,3 +328,22 @@ and 1717_086 (+870) regress, because disqualifying the widest gap moves the
 cut to the next qualifying gap, which isRowTable rejects. Not adopted. The
 ocrz-layout tool had been deskewing without despeckling, so it showed a
 layout read-page never uses; fixed alongside.
+
+## Line speed against Tesseract (rough, 2026-10-24 04:00)
+
+200 Tapuscorpus lines (every 21st), one process per line, single-threaded
+(ocrz `--threads 1` with the public LM; Tesseract `OMP_THREAD_LIMIT=1 --psm 7
+-l fra`), so startup and model loading count. A GPU training job shared the
+CPU, so these are approximate, not a profiling-grade benchmark.
+
+| Engine | 200 lines | Per line | Tapuscorpus CER |
+|---|---|---|---|
+| ocrz ft-expanded (4.0 MB) | 15.2 s | 76 ms | 10.58% |
+| ocrz full-a13 (8.8 MB) | 21.2 s | 106 ms | 8.79% |
+| Tesseract tessdata_best fra | 25.6 s | 128 ms | 11.76% |
+| Tesseract default fra | 63.7 s | 318 ms | not measured |
+
+Combination screen (real_fraction 0.5 + neighbor_lines 0.7) against matched
+controls: BnL -0.19 (seed 32, p 0.0001), NOD -0.01 and -0.02 (n.s.); no
+better than real_fraction 0.5 alone (+0.024, n.s.), so the neighbor gain did
+not survive combination.
