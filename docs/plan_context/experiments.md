@@ -232,3 +232,26 @@ BnL validation lines: -0.002 (n.s.).
 
 Faint-rule width (lay11): bridging bands up to half a line height instead of
 2/5 gave BHL 15.311% (-0.123, p 0.019); UNLV and NOD unchanged.
+
+## Decoder: punctuation inside numbers (2026-10-24)
+
+Book-trained character statistics favor plain digit runs, so the language
+model deleted marks the image showed: Tapuscorpus `62.35.528` read
+`62.35528`, `62-35` read `6235`, `6.7.62` read `67.62`. Three versions,
+each A/B against HEAD 7a51c8d with ft-expanded (paired, 10,000 resamples):
+
+| Version | Tapuscorpus | UNLV | BHL | BnL | NOD |
+|---|---|---|---|---|---|
+| separator after a digit scores 0 | -0.002 (n.s.) | -0.019 (p 0.0003) | +0.009 (p 0.0001) | +0.005 (n.s.) | -0.001 (n.s.) |
+| ...and the digit after it scores 0 | not run | | | | |
+| separator costs the likeliest digit; next digit scored as if the separator were absent | -0.025 (p 0.0002) | -0.066 (p 0.0001) | +0.008 (p 0.0001) | -0.010 (n.s.) | 0.000 (n.s.) |
+
+The first version kept the marks but then split the number (`62. 35`),
+because text puts a space after a dot far more often than a digit. A zero
+score is also a bonus, since every other character pays a negative log
+probability: BHL `6 r.` (rubles) became `6.`. The kept rule makes the model
+indifferent between `62.35` and `6235` while the mark still pays like a
+character. The remaining BHL cost (549 edits worse, 300 better, of 3.2 M
+characters) is mostly letters read as digits before a dot (`B.` -> `1.`),
+which the old dislike of digit-dot had suppressed. Net: about 1,950 fewer
+UNLV errors and 37 fewer on Tapuscorpus against about 256 more on BHL.

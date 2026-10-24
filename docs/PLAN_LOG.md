@@ -77,3 +77,8 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [PLAN] Small capitals restored from ink height (src/small_caps.zig): NOD 1.650% -> 1.420% (p = 0.0001), Tesseract-best 1.520% (paired -0.10, p = 0.39); no measurable time cost (done 2026-10-22 17:25 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] [PLAN] Speed: read-page reads lines on worker threads (--threads, default one per core; text identical for any count): 1.13 -> 0.47 s/page at 16 threads (done 2026-10-22 17:45 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [x] [PLAN] Speed: page-level work threaded, sliding-window Sauvola, prefix-sum XY-cut, inference-only forward with reused buffers: 0.93 s/page on 1 thread, 0.275 s on 16; Tesseract-best 2.29 s and 1.67 s (done 2026-10-22 18:20 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+
+## Retired 2026-10-24
+
+- [x] [PLAN] Small capitals as an output choice: --small-caps keep (default), lower (NOD convention) or tag (<sc>Charles Booth</sc>, entities escaped); NOD lower and keep byte-identical to the previous readings (done 2026-10-22 21:15 EDT) (context: docs/plan_context/real-scan-accuracy.md)
+- [x] [PLAN] Small-caps detection checked off NOD (ocrz-synth-small-caps): precision 0.997, recall 0.419 -> 0.511 after mixed-case words and emphasis; NOD 1.420% -> 1.388% (p = 0.0001) (done 2026-10-22 21:30 EDT) (context: docs/plan_context/real-scan-accuracy.md)

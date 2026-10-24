@@ -8,6 +8,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const lattice = @import("lattice.zig");
+const charset = @import("charset.zig");
 pub const Entry = lattice.Entry;
 pub const Slots = lattice.Slots;
 
@@ -158,6 +159,34 @@ pub fn latticeSearchScored(allocator: Allocator, slots: Slots, classes: usize, l
 	return searchCore(allocator, Sparse{ .slots = slots }, slots.count(), classes, lm, lexicon, options);
 }
 
+/// Log LM probability of `class` after `context`, made neutral about
+/// punctuation inside a number. Text statistics favor plain digit runs
+/// (62.35.528 read as 62.35528) and a space after a dot (62. 35), so a
+/// separator (.,-:/) after a digit costs what the likeliest next digit would,
+/// and the digit after it is scored as if the separator were absent: the image
+/// decides whether the mark is there, while the mark still pays like any
+/// character (a free one outbid "6 r." with "6.").
+fn lmTerm(model: anytype, context: []const u32, class: u32) f64 {
+	const n = context.len;
+	if (n > 0 and isNumberSeparator(class) and isDigit(context[n - 1])) {
+		var best: f64 = 0;
+		for ('0'..'9' + 1) |d| best = @max(best, model.probability(context, charset.classOf(@intCast(d)).?));
+		return @log(best);
+	}
+	if (n > 1 and isDigit(class) and isNumberSeparator(context[n - 1]) and isDigit(context[n - 2])) return @log(model.probability(context[0 .. n - 1], class));
+	return @log(model.probability(context, class));
+}
+
+fn isDigit(class: u32) bool {
+	const symbol = charset.symbolOf(class) orelse return false;
+	return symbol >= '0' and symbol <= '9';
+}
+
+fn isNumberSeparator(class: u32) bool {
+	const symbol = charset.symbolOf(class) orelse return false;
+	return std.mem.indexOfScalar(u21, &.{ '.', ',', '-', ':', '/' }, symbol) != null;
+}
+
 /// CTC prefix beam search shared by the dense and lattice decoders: `source`
 /// supplies each step's log probabilities and its candidate extensions.
 fn searchCore(allocator: Allocator, source: anytype, frames: usize, classes: usize, lm: anytype, lexicon: anytype, options: BeamOptions) Allocator.Error!Scored {
@@ -192,7 +221,7 @@ fn searchCore(allocator: Allocator, source: anytype, frames: usize, classes: usi
 				const from = if (repeat) beam.blank else total;
 				var extended = beam;
 				extended.labels = labels;
-				if (lm) |model| extended.lm = beam.lm + @log(model.probability(beam.labels.items, class));
+				if (lm) |model| extended.lm = beam.lm + lmTerm(model, beam.labels.items, class);
 				if (lexicon) |words| if (!words.isLetter(class)) {
 					const word = words.trailingWord(beam.labels.items);
 					if (word.len > 0) {
@@ -248,7 +277,7 @@ fn score(beam: Beam, options: BeamOptions) f64 {
 pub fn pathTerms(allocator: Allocator, slots: Slots, labels: []const u32, lm: anytype, lexicon: anytype, options: BeamOptions) Allocator.Error!Terms {
 	var terms: Terms = .{ .ctc = try forwardScore(allocator, slots, labels), .lm = 0, .length = @floatFromInt(labels.len), .known = 0, .unknown = 0 };
 	if (lm) |model| for (labels, 0..) |class, i| {
-		terms.lm += @log(model.probability(labels[0..i], class));
+		terms.lm += lmTerm(model, labels[0..i], class);
 	};
 	if (lexicon) |words| {
 		var start: usize = 0;
@@ -373,4 +402,72 @@ test "word scores count letters: known words earn, unknown ones cost, short ones
 	try testing.expectEqual(@as(f64, 3), lettersScore(3, true, options));
 	try testing.expectEqual(@as(f64, -1.5), lettersScore(3, false, options));
 	try testing.expectEqual(@as(f64, 0), lettersScore(2, true, options));
+}
+
+test "the language model does not decide punctuation inside a number" {
+	// Tapuscorpus "62.35.528" read "62.35528": book text rarely puts a dot
+	// between digits, and the model outvoted a dot the image showed. Slots:
+	// 2, then "." (0.7) or blank (0.3), then 3; a model that finds a dot
+	// after a digit a hundred times less likely than a digit.
+	const two = charset.classOf('2').?;
+	const dot = charset.classOf('.').?;
+	const three = charset.classOf('3').?;
+	const Picky = struct {
+		dot: u32,
+		pub fn probability(self: *const @This(), history: []const u32, class: u32) f64 {
+			_ = history;
+			return if (class == self.dot) 0.001 else 0.1;
+		}
+	};
+	const picky: Picky = .{ .dot = dot };
+	const entries = [_]Entry{ .{ .class = two, .log_prob = 0 }, .{ .class = 0, .log_prob = @log(0.3) }, .{ .class = dot, .log_prob = @log(0.7) }, .{ .class = three, .log_prob = 0 } };
+	const ends = [_]u32{ 1, 3, 4 };
+	const labels = try latticeSearch(testing.allocator, .{ .entries = &entries, .ends = &ends }, charset.class_count, @as(?*const Picky, &picky), no_model, .{ .lm_weight = 0.22, .insertion_bonus = 0.25 });
+	defer testing.allocator.free(labels);
+	try testing.expectEqualSlices(u32, &.{ two, dot, three }, labels);
+}
+
+test "punctuation inside a number costs as much as a digit" {
+	// BHL "6 r." (rubles) read "6." once in-number dots were scored 0: a free
+	// dot outbid a letter the image showed. Slots: 6, then r (0.6) or blank
+	// (0.4), then "."; every class 0.1 likely; production weights.
+	const six = charset.classOf('6').?;
+	const r = charset.classOf('r').?;
+	const dot = charset.classOf('.').?;
+	const Flat = struct {
+		pub fn probability(_: *const @This(), _: []const u32, _: u32) f64 {
+			return 0.1;
+		}
+	};
+	const flat: Flat = .{};
+	const entries = [_]Entry{ .{ .class = six, .log_prob = 0 }, .{ .class = 0, .log_prob = @log(0.4) }, .{ .class = r, .log_prob = @log(0.6) }, .{ .class = dot, .log_prob = 0 } };
+	const ends = [_]u32{ 1, 3, 4 };
+	const labels = try latticeSearch(testing.allocator, .{ .entries = &entries, .ends = &ends }, charset.class_count, @as(?*const Flat, &flat), no_model, .{ .lm_weight = 0.22, .insertion_bonus = 0.25 });
+	defer testing.allocator.free(labels);
+	try testing.expectEqualSlices(u32, &.{ six, r, dot }, labels);
+}
+
+test "the language model does not split a number after its punctuation" {
+	// Tapuscorpus "62.35.23" read "62. 35.23" once the dot was kept: text
+	// puts a space after a dot far more often than a digit. Slots: 2, ".",
+	// then a space (0.4) or blank (0.6), then 3; after a dot the model finds
+	// a space likely and a digit a hundred times less likely than elsewhere.
+	const two = charset.classOf('2').?;
+	const dot = charset.classOf('.').?;
+	const space = charset.classOf(' ').?;
+	const three = charset.classOf('3').?;
+	const Prose = struct {
+		dot: u32,
+		space: u32,
+		pub fn probability(self: *const @This(), history: []const u32, class: u32) f64 {
+			if (history.len > 0 and history[history.len - 1] == self.dot) return if (class == self.space) 0.5 else 0.001;
+			return 0.1;
+		}
+	};
+	const prose: Prose = .{ .dot = dot, .space = space };
+	const entries = [_]Entry{ .{ .class = two, .log_prob = 0 }, .{ .class = dot, .log_prob = 0 }, .{ .class = 0, .log_prob = @log(0.6) }, .{ .class = space, .log_prob = @log(0.4) }, .{ .class = three, .log_prob = 0 } };
+	const ends = [_]u32{ 1, 2, 4, 5 };
+	const labels = try latticeSearch(testing.allocator, .{ .entries = &entries, .ends = &ends }, charset.class_count, @as(?*const Prose, &prose), no_model, .{ .lm_weight = 0.22, .insertion_bonus = 0.25 });
+	defer testing.allocator.free(labels);
+	try testing.expectEqualSlices(u32, &.{ two, dot, three }, labels);
 }

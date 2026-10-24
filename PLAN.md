@@ -2,7 +2,7 @@
 
 
 - [ ] Experiment program (BDFN, 2026-10-23): keep the GPU and cores busy; screen each idea as a matched 2,000-step fine-tune, combine the winners, then a full retrain with two seeds (context: docs/plan_context/experiments.md)
-	- [ ] Training admission: queued GPU runs held until Mechatron Prime records an ocrz_training bound (requested 2026-10-23 20:10 EDT; profile and durations sent); then relabel exp.sh calls
+	- [x] Training admission: Mechatron Prime granted the ocrz_training label (18,000 s) for the 6,000-step sweep profile and one full 16,500-step run of architecture 13 or 16; one GPU training job at a time (done 2026-10-23 23:10 EDT)
 	- [ ] Larger held-out sets: more BnL validation lines and NOD pages, rendered sets; record the smallest detectable difference per set
 		- [x] UNLV-ISRI 3B (1,385 pages, zone crops; ft-expanded 8.05% vs Tesseract best 2.36%) and 8 NOD noise variants as eval-only sets (done 2026-10-23 12:15 EDT)
 		- [x] IMPACT/BHL (2,165 antiqua book pages, CC-BY 3.0): ft-expanded 19.53% vs Tesseract 6.64%, nearly all from the Conchologia volume (done 2026-10-23 16:20 EDT)
@@ -12,6 +12,11 @@
 	- [ ] UNLV scoring as the ISRI accuracy tool scores it: `~` in the truth is a wildcard (not counted, matches any one character); doe3 truth has 23,925 of them
 	- [x] BHL Conchologia two-column pages: faint broken column rules bridged inside gutters; BHL 20.22% -> 15.43%, Conchologia 56.4% -> 40.2% (done 2026-10-23 22:50 EDT)
 	- [ ] Conchologia still 40.2% vs Tesseract 9.8%: find the next failure on its text pages
+	- [x] Decoder: punctuation inside numbers is LM-neutral (a separator costs the likeliest digit; the digit after it is scored without it): Tapuscorpus 10.912% -> 10.888%, UNLV 4.368% -> 4.302%, BHL +0.008 (context: docs/plan_context/experiments.md) (done 2026-10-24 01:30 EDT)
+	- [ ] Decoder: the LM rewrites elided French (m'a-t'entendu); BHL letters before a dot now read as digits (B. -> 1.)
+	- [ ] Feedback latency: build-budget slot waits dominate small iterations (beam unit tests 7m35s wall for 53 s CPU, a build 4m02s for 8 s CPU, while the GPU sweep holds a slot); measure queue vs compile vs run per step and reuse one admitted build phase
+	- [ ] Straight quotes and apostrophes on typewritten lines come out typographic (" -> “); typewriters have only straight ones
+	- [ ] Full-length 1.5x model run (architecture 13, 16,500 steps; ocrz_training bound 5 h approved 2026-10-24 00:00 EDT; queued after the 2x sweep run; 6,000-step sweep: 1.5x NOD 1.19%, BnL 2.26% vs ft-expanded 1.30%, 2.18%)
 	- [ ] Densely ruled tables without blank row bands read across (UNLV doe3 5373_008)
 	- [ ] Typewritten text recognition: doe3 pages without tables 4.11% vs Tesseract 1.82%
 	- [ ] Heavy blur: NOD color blur 45.2% vs Tesseract 22.9%
@@ -55,11 +60,9 @@
 - [ ] PDF lines next: degrade the crops with the synthetic damage pipeline; per-directory shares for --real; then a fine-tune vs ftx-bnl35
 - [ ] Layout: text wrapped beside a picture mid-paragraph (j013) reads the photo across its lines; a look-ahead window below row gaps in headingSplit fixed j013 (89 -> 17 edits) but cost damaged synthetic precision 0.78 -> 0.70 (window 4 lines: worse everywhere); needs a picture-side test, reverted
 - [ ] Layout: three-column tables (h036 "1. Anna; | married | Dunham.") still read column-wise; a ragged-line-end rule (median line end 2+ line heights short of the gap) fixed them but merged synthetic text columns (clean merges 0 -> 2,465), reverted
-- [x] Small capitals as an output choice: --small-caps keep (default), lower (NOD convention) or tag (<sc>Charles Booth</sc>, entities escaped); NOD lower and keep byte-identical to the previous readings (done 2026-10-22 21:15 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Bold and italic detection and <b>/<i> tags, trained from the bold and italic faces in the font set; small-caps emphasis in running text ("The CASK") tagged too
 - [ ] Drop capitals: find the large initial beside a paragraph start (a component spanning several line heights), read it, join it to the first line, and tag it in tag mode
 - [ ] Styled spans in --json and ALTO/hOCR output (ALTO STYLE="smallcaps bold italics")
-- [x] Small-caps detection checked off NOD (ocrz-synth-small-caps): precision 0.997, recall 0.419 -> 0.511 after mixed-case words and emphasis; NOD 1.420% -> 1.388% (p = 0.0001) (done 2026-10-22 21:30 EDT) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] NOD now 1.39%: letters 0.37, insertion 0.27, punctuation 0.25, moved 0.23 pt; figures read as text (j043, d014, j021); remaining small caps (all-small-caps headings, f012, c029); h011 (errata sheet on black)
 - [ ] Layout: merges rose on damaged synthetic pages (28 -> 135) with the gutter fix; find which
 - [ ] Speed: time Tesseract fast models against ocrz (best models: 2.29 s vs 0.93 s per page, one thread) (context: docs/plan_context/real-scan-accuracy.md)
