@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# ocrz-quantize: rewrites a model file with Q8 weights (version 2), about a quarter of the size.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BIN="${OCRZ_BIN_DIR:-$ROOT/zig-out/bin}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/quantize-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+"$BIN/ocrz-random-model" "$work/model f32.ocrz" 7 > /dev/null 2>&1
+"$BIN/ocrz-quantize" "$work/model f32.ocrz" "$work/model q8.ocrz" 2> "$work/err"
+expect "exit status" "$?" "0"
+expect "silent on stderr" "$(cat "$work/err")" ""
+expect "version 2 header" "$(od -An -tu2 -j4 -N2 "$work/model q8.ocrz" | tr -d ' ')" "2"
+f32_size=$(stat -c %s "$work/model f32.ocrz"); q8_size=$(stat -c %s "$work/model q8.ocrz")
+expect "under 30% of the f32 size" "$((q8_size * 100 < f32_size * 30))" "1"
+printf 'P5\n64 32\n255\n' > "$work/blank.pgm"; head -c $((64 * 32)) /dev/zero | tr '\0' '\377' >> "$work/blank.pgm"
+"$BIN/ocrz" --model "$work/model q8.ocrz" read-line "$work/blank.pgm" > /dev/null 2> "$work/err"
+expect "the Q8 model loads and reads" "$?" "0"
+"$BIN/ocrz-quantize" - "$work/stdin q8.ocrz" < "$work/model f32.ocrz" 2> /dev/null
+expect "stdin input" "$(cmp -s "$work/stdin q8.ocrz" "$work/model q8.ocrz" && echo same)" "same"
+"$BIN/ocrz-quantize" "$work/model f32.ocrz" - > "$work/stdout q8.ocrz" 2> /dev/null
+expect "stdout output" "$(cmp -s "$work/stdout q8.ocrz" "$work/model q8.ocrz" && echo same)" "same"
+printf 'not a model' > "$work/junk"
+"$BIN/ocrz-quantize" "$work/junk" "$work/out.ocrz" 2> "$work/err"
+expect "a bad model fails" "$?" "1"
+expect "names the input" "$(grep -c 'junk' "$work/err")" "1"
+"$BIN/ocrz-quantize" "$work/model f32.ocrz" > /dev/null 2> "$work/err"
+expect "missing output is a usage error" "$?" "2"
+expect "with usage on stderr" "$(grep -c '^usage: ocrz-quantize' "$work/err")" "1"
+exit $((failures > 0))

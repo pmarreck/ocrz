@@ -225,6 +225,8 @@ pub fn build(b: *std.Build) void {
 	tools_step.dependOn(&b.addInstallArtifact(error_classes_cli, .{}).step);
 	const layout_dump = b.addExecutable(.{ .name = "ocrz-layout", .root_module = synth.module("tools/layout_dump.zig", &.{}) });
 	tools_step.dependOn(&b.addInstallArtifact(layout_dump, .{}).step);
+	const quantize = b.addExecutable(.{ .name = "ocrz-quantize", .root_module = synth.module("tools/quantize.zig", &.{}) });
+	tools_step.dependOn(&b.addInstallArtifact(quantize, .{}).step);
 	b.step("test-error-classes", "Run the error-class breakdown tests").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = error_classes_mod })).step);
 	// Quick loop for the evaluation-overlap gate alone (also covered by `test`).
 	b.step("test-overlap", "Run the evaluation-overlap gate tests").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = overlap_mod })).step);

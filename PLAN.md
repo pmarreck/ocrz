@@ -6,7 +6,6 @@
 	- [ ] Larger held-out sets: more BnL validation lines and NOD pages, rendered sets; record the smallest detectable difference per set
 		- [x] IMPACT/BHL (2,165 antiqua book pages, CC-BY 3.0): ft-expanded 19.53% vs Tesseract 6.64%, nearly all from the Conchologia volume (done 2026-10-23 16:20 EDT)
 		- [x] Tapuscorpus (4,329 French typewritten lines, CC-BY 4.0): ocrz 16.50% -> 10.91% after trimming loose line crops, Tesseract 11.76% (done 2026-10-23 23:35 EDT)
-	- [x] Layout: erase dot screens and salt-and-pepper specks; fixed-pitch double spaces no longer split lines or make false columns (UNLV 8.05% -> 6.48%, NOD 1.388% -> 1.298%, NOD salt-and-pepper 100% -> 25.6%) (done 2026-10-23 13:35 EDT)
 	- [x] Tables read line by line across cells; gutters wider than 1.7 measured word spaces (2.0 for short ones); dust-tolerant gaps; specks painted out before deskew and line crops: UNLV 6.48% -> 4.31%, BHL 19.53% -> 20.22% (Conchologia still broken), NOD 1.298% -> 1.295%, NOD salt-and-pepper 25.6% -> 3.2% (done 2026-10-23 21:15 EDT)
 	- [x] UNLV scored as the ISRI accuracy tool does (`ocrz score --wildcard '~'`): ocrz 3.357% vs Tesseract best 1.409% (was 4.292% vs 2.362%) (context: docs/plan_context/experiments.md) (done 2026-10-24 03:00 EDT)
 	- [x] Full-length 1.5x model (full-a13): Tapuscorpus -1.79, BnL -0.33, UNLV -0.10, BHL -0.18, NOD flat; 8.8 MB, about 1.5x slower (context: docs/plan_context/experiments.md) (done 2026-10-24 03:20 EDT)
@@ -28,7 +27,8 @@
 	- [ ] Curriculum: easy-to-hard damage ramp in a full run vs shuffled
 	- [ ] Scaling sweep: width and depth at 0.5x/1x/2x/4x parameters; error vs lines/s; Tesseract's speed as the bar, 8-10 MB as the size ceiling
 	- [ ] Input height 48 and 64 vs 32
-	- [ ] int8 weights: size and speed vs accuracy
+	- [x] Q8 weight storage: model format version 2 and ocrz-quantize; full-a13 8.8 MB -> 2.48 MB at no measured accuracy cost (context: docs/plan_context/experiments.md) (done 2026-10-24 04:20 EDT)
+	- [ ] int8 arithmetic for speed (weights are dequantized to f32 at load today)
 	- [ ] Distillation: large teacher into the shipped size
 	- [ ] Style outputs beyond bold/italic: serif/sans, fixed/proportional, double-story a/g
 	- [ ] Font identification: a map of font name to probability for names above a threshold, empty when none clears it

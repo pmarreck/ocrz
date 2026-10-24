@@ -347,3 +347,16 @@ Combination screen (real_fraction 0.5 + neighbor_lines 0.7) against matched
 controls: BnL -0.19 (seed 32, p 0.0001), NOD -0.01 and -0.02 (n.s.); no
 better than real_fraction 0.5 alone (+0.024, n.s.), so the neighbor gain did
 not survive combination.
+
+## Q8 weight storage (2026-10-24)
+
+Every block of 32 parameters stored as int8 codes with one f32 scale
+(largest magnitude / 127, as llama.cpp's Q8_0). Measured first as a round
+trip (quantize, dequantize, write an ordinary f32 file) on full-a13 against
+the f32 model, paired: Tapuscorpus +0.007 (p 0.73), BnL -0.012 (p 0.13), NOD
++0.008 (p 0.56), UNLV -0.009 (p 0.17), BHL -0.014 (p 0.018): no cost. Model
+file format version 2 stores it (weights.encodeQ8; decode reads both
+versions), and `ocrz-quantize` converts a file: full-a13 8.8 MB -> 2.48 MB,
+reading 200 sample lines identically to the evaluated round trip. Inference
+still runs in f32 after loading, so speed is unchanged; int8 arithmetic is a
+separate step.
