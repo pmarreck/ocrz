@@ -66,6 +66,10 @@ pub const Options = struct {
 	/// plans them. The label spells the drawn capitals; reading restores case
 	/// from ink height (src/small_caps.zig).
 	small_caps: f32 = 0,
+	/// Share of lines drawn as a typist's letter-spaced title: the first one
+	/// to three words in capitals, drawn "J A R D I N", labeled "JARDIN", as
+	/// transcriptions (Tapuscorpus, UNLV) write them.
+	letter_spaced: f32 = 0,
 	/// Share of samples taken from `Source.real` (when it holds any lines).
 	real_fraction: f32 = 0,
 };
@@ -265,7 +269,24 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 		var runs_arena = std.heap.ArenaAllocator.init(allocator);
 		defer runs_arena.deinit();
 		var runs: ?[]small_caps_lines.Run = null;
-		if (options.small_caps > 0 and random.float(f32) < options.small_caps) {
+		// Letter-spaced title: label the words, draw them spaced out.
+		var drawn_title: ?[]u8 = null;
+		defer if (drawn_title) |d| allocator.free(d);
+		if (options.letter_spaced > 0 and random.float(f32) < options.letter_spaced) {
+			var words = std.mem.tokenizeScalar(u8, line_text, ' ');
+			const want = 1 + random.uintLessThan(usize, 3);
+			var end: usize = 0;
+			var taken: usize = 0;
+			while (taken < want) : (taken += 1) {
+				const w = words.next() orelse break;
+				end = @intFromPtr(w.ptr) - @intFromPtr(line_text.ptr) + w.len;
+			}
+			const title = try allocator.dupe(u8, std.mem.trim(u8, line_text[0..end], " "));
+			_ = std.ascii.upperString(title, title);
+			allocator.free(line_text);
+			line_text = title;
+			drawn_title = try text.letterSpaced(allocator, title);
+		} else if (options.small_caps > 0 and random.float(f32) < options.small_caps) {
 			if (try small_caps_lines.plan(runs_arena.allocator(), random, small_caps_kinds[random.uintLessThan(usize, small_caps_kinds.len)], line_text)) |planned| {
 				var drawn: std.ArrayList(u8) = .empty;
 				defer drawn.deinit(allocator);
@@ -288,7 +309,7 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 
 		const pixel_height = options.min_pixel_height + (options.max_pixel_height - options.min_pixel_height) * random.float(f32);
 		const style: render.LineStyle = .{ .pixel_height = pixel_height, .padding = @intFromFloat(@ceil(pixel_height * (0.15 + 0.35 * random.float(f32)))) };
-		const rendered = if (runs) |r| small_caps_lines.compose(allocator, font, r, pixel_height, style.padding) else render.renderLine(allocator, font, line_text, style);
+		const rendered = if (runs) |r| small_caps_lines.compose(allocator, font, r, pixel_height, style.padding) else render.renderLine(allocator, font, drawn_title orelse line_text, style);
 		const line = rendered catch |err| switch (err) {
 			error.OutOfMemory => return error.OutOfMemory,
 			else => continue,
@@ -505,6 +526,29 @@ test "book lines get typographic quotes and hyphenated ends at the configured ra
 		if (std.mem.indexOfAny(u8, s.text, "'\"") != null) straight += 1;
 	}
 	try testing.expect(straight >= 10);
+	// Letter-spaced titles: drawn "J A R D I N", labeled "JARDIN" (one to
+	// three words in capitals), so the drawing is much wider per label letter.
+	var spaced_width: f32 = 0;
+	var plain_width: f32 = 0;
+	for (0..10) |seed| {
+		var prng = Random.DefaultPrng.init(seed);
+		const s = try make(testing.allocator, prng.random(), plain, .{ .book_fraction = 1, .letter_spaced = 1, .hyphenated_end = 0 });
+		defer s.deinit(testing.allocator);
+		var words = std.mem.tokenizeScalar(u8, s.text, ' ');
+		var count: usize = 0;
+		while (words.next()) |w| {
+			count += 1;
+			try testing.expect(w.len > 1 or count > 1);
+			for (w) |c| try testing.expect(!std.ascii.isLower(c));
+		}
+		try testing.expect(count >= 1 and count <= 3);
+		spaced_width += @as(f32, @floatFromInt(s.width)) / @as(f32, @floatFromInt(s.labels.len));
+		var again = Random.DefaultPrng.init(seed + 100);
+		const p = try make(testing.allocator, again.random(), plain, .{ .book_fraction = 1, .upper_fraction = 1, .hyphenated_end = 0 });
+		defer p.deinit(testing.allocator);
+		plain_width += @as(f32, @floatFromInt(p.width)) / @as(f32, @floatFromInt(p.labels.len));
+	}
+	try testing.expect(spaced_width > 1.5 * plain_width);
 	var hyphenated: usize = 0;
 	for (0..20) |seed| {
 		var prng = Random.DefaultPrng.init(seed);

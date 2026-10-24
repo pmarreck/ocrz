@@ -98,6 +98,28 @@ pub fn straightQuotes(allocator: Allocator, line: []const u8) Allocator.Error![]
 	return out.toOwnedSlice(allocator);
 }
 
+/// A title as typists letter-spaced it: one space between the letters of a
+/// word and three between words ("J A R D I N   D E S"). Words are runs of
+/// non-space characters; codepoints, not bytes, are spaced.
+pub fn letterSpaced(allocator: Allocator, line: []const u8) Allocator.Error![]u8 {
+	var out: std.ArrayList(u8) = .empty;
+	errdefer out.deinit(allocator);
+	var words = std.mem.tokenizeScalar(u8, line, ' ');
+	var first_word = true;
+	while (words.next()) |word| {
+		if (!first_word) try out.appendSlice(allocator, "   ");
+		first_word = false;
+		var i: usize = 0;
+		while (i < word.len) {
+			const n = std.unicode.utf8ByteSequenceLength(word[i]) catch 1;
+			if (i > 0) try out.append(allocator, ' ');
+			try out.appendSlice(allocator, word[i..@min(i + n, word.len)]);
+			i += n;
+		}
+	}
+	return out.toOwnedSlice(allocator);
+}
+
 /// Shortest word part kept on either side of a line-end hyphen.
 const min_hyphen_part = 2;
 
@@ -267,4 +289,13 @@ test "no hyphenated tail when nothing follows or the next word is too short" {
 	const short_next = try withHyphenatedTail(testing.allocator, prng.random(), body, body[0..3]);
 	defer testing.allocator.free(short_next);
 	try testing.expectEqualStrings("one", short_next);
+}
+
+test "letter spacing puts a space between letters and three between words" {
+	const out = try letterSpaced(testing.allocator, "JARDIN DES PLANTES");
+	defer testing.allocator.free(out);
+	try testing.expectEqualStrings("J A R D I N   D E S   P L A N T E S", out);
+	const accented = try letterSpaced(testing.allocator, "ÉTÉ");
+	defer testing.allocator.free(accented);
+	try testing.expectEqualStrings("É T É", accented);
 }
