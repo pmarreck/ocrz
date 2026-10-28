@@ -55,6 +55,8 @@ static const char USAGE[] =
 	"  --no-lm      Decode by best path, without a language model (default)\n"
 	"  --lm-weight W  Weight of the language model's score with --lm (default 0.22)\n"
 	"  --lm-bonus B   Per-character insertion bonus with --lm (default 0.25)\n"
+	"  --lattice-beam N  Characters kept in the lattice with --lm: those within\n"
+	"               N nats of each frame's best (default 5; 0 or more)\n"
 	"  --threads N  Threads reading a page with read-page (default 0: one per\n"
 	"               CPU core, at most 16; the text is the same for any count)\n"
 	"  --small-caps MODE  Small capitals in read-line and read-page: keep\n"
@@ -240,6 +242,7 @@ done:
 typedef struct {
 	float lm_weight;
 	float insertion_bonus;
+	float lattice_beam;
 	long threads; /* -1: the library default (one per CPU core) */
 	long small_caps; /* -1: the library default (OCRZ_SMALL_CAPS_KEEP) */
 } decode_overrides;
@@ -277,6 +280,7 @@ static int command_read(const char *model_path, const char *lm_path, decode_over
 	options.lm = lm;
 	if (!isnan(overrides.lm_weight)) options.lm_weight = overrides.lm_weight;
 	if (!isnan(overrides.insertion_bonus)) options.insertion_bonus = overrides.insertion_bonus;
+	if (!isnan(overrides.lattice_beam)) options.lattice_beam = overrides.lattice_beam;
 	if (overrides.threads >= 0) options.threads = (uint32_t)overrides.threads;
 	if (overrides.small_caps >= 0) options.small_caps = (uint32_t)overrides.small_caps;
 	status = whole_page
@@ -313,7 +317,7 @@ int main(int argc, char **argv) {
 	long wildcard = -1;
 	const char *model_path = NULL;
 	const char *lm_path = NULL;
-	decode_overrides overrides = { NAN, NAN, -1, -1 };
+	decode_overrides overrides = { NAN, NAN, NAN, -1, -1 };
 	const char *positionals[3];
 	int positional_count = 0;
 	for (int i = 1; i < argc; i++) {
@@ -367,6 +371,15 @@ int main(int argc, char **argv) {
 			}
 			i++;
 			if (is_weight) overrides.lm_weight = value; else overrides.insertion_bonus = value;
+		} else if (!only_positionals && is_flag(arg, "--lattice-beam", "/lattice-beam")) {
+			char *end = NULL;
+			float value = i + 1 < argc ? strtof(argv[i + 1], &end) : NAN;
+			if (i + 1 >= argc || end == argv[i + 1] || *end != '\0' || !isfinite(value) || value < 0) {
+				fprintf(stderr, "ocrz: --lattice-beam needs a number of nats, 0 or more\n");
+				return EXIT_USAGE;
+			}
+			i++;
+			overrides.lattice_beam = value;
 		} else if (!only_positionals && is_flag(arg, "--threads", "/threads")) {
 			char *end = NULL;
 			long value = -1;

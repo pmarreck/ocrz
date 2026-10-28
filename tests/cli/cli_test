@@ -261,6 +261,7 @@ if "$RANDOM_MODEL_TOOL" "$model" 7; then
 	capture "$OCRZ" --help
 	expect_match "--help documents --lm" '--lm FILE' "$out"
 	expect_match "--help documents --no-lm" '--no-lm' "$out"
+	expect_match "--help documents --lattice-beam" '--lattice-beam N' "$out"
 	capture "$OCRZ" read-line --model "$model" --lm "$lm" --lm-weight 0.22 --lm-bonus 0.25 "$work/line.pgm"
 	expect_eq "--lm-weight/--lm-bonus at the defaults read as the defaults" "$with_lm_line" "$out"
 	capture "$OCRZ" read-line --model "$model" --lm "$lm" --lm-weight 9 /lm-weight 0.22 /lm-bonus 0.25 "$work/line.pgm"
@@ -272,6 +273,13 @@ if "$RANDOM_MODEL_TOOL" "$model" 7; then
 	expect_eq "non-finite --lm-bonus is a usage error" 2 "$rc"
 	capture "$OCRZ" read-line --model "$model" --lm "$lm" --lm-weight
 	expect_eq "--lm-weight without a value is a usage error" 2 "$rc"
+	capture "$OCRZ" read-line --model "$model" --lm "$lm" --lattice-beam 5 "$work/line.pgm"
+	expect_eq "--lattice-beam at the default reads as the default" "$with_lm_line" "$out"
+	capture "$OCRZ" read-line --model "$model" --lm "$lm" --lattice-beam 0 /lattice-beam 5 "$work/line.pgm"
+	expect_eq "later --lattice-beam overrides, / alias" "$with_lm_line" "$out"
+	capture "$OCRZ" read-line --model "$model" --lm "$lm" --lattice-beam -1 "$work/line.pgm"
+	expect_eq "negative --lattice-beam is a usage error" 2 "$rc"
+	expect_match "negative --lattice-beam explains" '--lattice-beam' "$err"
 	capture "$OCRZ" --help
 	expect_match "--help documents --lm-weight" '--lm-weight W' "$out"
 	expect_match "--help documents --lm-bonus" '--lm-bonus B' "$out"
