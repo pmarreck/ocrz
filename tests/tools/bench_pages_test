@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# ocrz-bench-pages: loads the model once, reads every page in one process and
+# reports load and per-page times as JSON lines; with --text-dir each page's
+# text, which must be what `ocrz read-page` prints for the same options.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BIN="${OCRZ_BIN_DIR:-$ROOT/zig-out/bin}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/bench-pages-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+"$BIN/ocrz-random-model" "$work/model.ocrz" 7 > /dev/null 2>&1
+mkdir -p "$work/pages here"
+# Two pages of fake text lines (2-px strokes every 6 px).
+for n in 1 2; do
+	LC_ALL=C awk -v n=$n 'BEGIN { printf "P5\n300 120\n255\n"; for (y = 0; y < 120; y++) for (x = 0; x < 300; x++) {
+		ink = ((y >= 20 && y < 40 && x >= 20 && x < 260) || (y >= 70 && y < 90 && x >= 20 && x < 120 + 60 * n)) && (x - 20) % 6 < 2
+		printf "%c", ink ? 30 : 235 } }' > "$work/pages here/page $n.pgm"
+done
+out="$("$BIN/ocrz-bench-pages" --model "$work/model.ocrz" --threads 1 --repeat 2 --text-dir "$work/texts" "$work/pages here/page 1.pgm" "$work/pages here/page 2.pgm" 2> "$work/err")"
+expect "exit status" "$?" "0"
+expect "silent on stderr" "$(cat "$work/err")" ""
+expect "a ready line, then one line per page per repeat" "$(wc -l <<< "$out" | tr -d ' ')" "5"
+expect "ready reports load times" "$(head -1 <<< "$out" | jq -r '[.event, (.load_wall_ns > 0), (.load_cpu_ns >= 0)] | @tsv')" "$(printf 'ready\ttrue\ttrue')"
+expect "pages in order, repeats numbered" "$(tail -n +2 <<< "$out" | jq -r '"\(.repeat):\(.page | split("/") | last)"' | tr '\n' ' ')" "0:page 1.pgm 0:page 2.pgm 1:page 1.pgm 1:page 2.pgm "
+expect "each page has decode, read and CPU times and its text length" "$(tail -n +2 <<< "$out" | jq -r '(.decode_wall_ns >= 0) and (.read_wall_ns > 0) and (.read_cpu_ns > 0) and (.text_bytes >= 0)' | sort -u)" "true"
+for n in 1 2; do
+	want="$("$BIN/ocrz" --threads 1 --model "$work/model.ocrz" read-page "$work/pages here/page $n.pgm")"
+	expect "page $n text is what read-page prints" "$(cat "$work/texts/page $n.txt")" "$want"
+done
+"$BIN/ocrz-bench-pages" --model "$work/model.ocrz" > /dev/null 2> "$work/err"
+expect "no pages is a usage error" "$?" "2"
+expect "with usage on stderr" "$(grep -c '^usage: ocrz-bench-pages' "$work/err")" "1"
+"$BIN/ocrz-bench-pages" "$work/pages here/page 1.pgm" > /dev/null 2> "$work/err"
+expect "no model is a usage error" "$?" "2"
+"$BIN/ocrz-bench-pages" --model "$work/model.ocrz" "$work/missing.pgm" > /dev/null 2> "$work/err"
+expect "a missing page fails" "$?" "1"
+expect "naming it" "$(grep -c 'missing.pgm' "$work/err")" "1"
+exit $((failures > 0))

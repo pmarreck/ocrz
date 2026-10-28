@@ -175,6 +175,12 @@ pub fn build(b: *std.Build) void {
 		}),
 	});
 	tools_step.dependOn(&b.addInstallArtifact(export_eval, .{}).step);
+	// Warm-process page timing through the C API, as the CLI reads (not shipped).
+	const bench_pages_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+	bench_pages_mod.addCSourceFile(.{ .file = b.path("tools/bench_pages.c"), .flags = if (optimize == .Debug) &debug_c_flags else &c_flags });
+	bench_pages_mod.addIncludePath(b.path("include"));
+	bench_pages_mod.linkLibrary(lib);
+	tools_step.dependOn(&b.addInstallArtifact(b.addExecutable(.{ .name = "ocrz-bench-pages", .root_module = bench_pages_mod }), .{}).step);
 	const train = b.addExecutable(.{
 		.name = "ocrz-train",
 		.root_module = synth.module("tools/train.zig", &.{
