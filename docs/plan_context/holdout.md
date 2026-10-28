@@ -105,3 +105,19 @@ carry over to unseen historical print.
 Diagnosis must not use these pages. It needs tuning pages of the same
 kinds (Fraktur books, early-modern French and Latin print) from other
 sources, e.g. further OCR-D and HTR-United repositories.
+
+Confirmation run (ledger line 11), after the paper-grain line-height fix
+(9487607), which was chosen on the historical tuning pages:
+
+| Collection | ocrz e717aa2 | ocrz 9487607 |
+|---|---|---|
+| cremma-fra | 22.64% | 22.53% |
+| cremma-lat | 36.38% | 36.02% |
+| gallica-16e | 17.80% | 16.94% |
+| gallica-17e | 27.77% | 22.29% |
+| gallica-18e | 10.92% | 9.40% |
+| ocrd-structure | 34.46% | 32.68% |
+| all | 24.83% | 22.37% |
+
+-2.46 points (CI -3.27 to -1.72, p 0.0001; tuning pages: -2.51). ocrz now
+trails Tesseract's script models by 5.99 points (was 8.45).

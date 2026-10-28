@@ -760,3 +760,37 @@ Per collection with the fix: fondue16 23.11 -> 20.69, ocr17 22.47 ->
 30.86 -> 28.13. Still behind Tesseract (19.93%). Next on these pages: dark
 scan borders (the black page edges become Sauvola speckle that lines
 absorb; cropping them took one VD page from 31% to 19%).
+
+## Screen: all-capital lines at 0.15 instead of 0.06 (fa13-up15 vs fa13-tw)
+
+doe3 reads capitals as lowercase in all-capital lines (W->w, S->s), where a
+line scaled by its own ink box gives no size cue. Against the controls:
+
+| Set | Seed 31 | Seed 32 |
+|---|---|---|
+| BnL lines | +0.014 (p 0.60) | +0.010 (p 0.73) |
+| NOD | -0.031 (p 0.51) | -0.026 (p 0.35) |
+| Tapuscorpus | +0.113 (p 0.0002) | -0.068 (p 0.035) |
+| tuning UNLV (ISRI) | -0.029 (p 0.0006) | -0.043 (p 0.0001) |
+| doe3 case edits | 1,053 -> 885 | 923 -> 723 |
+
+A small, replicated gain on UNLV, with case errors down 16-22%; Tapuscorpus
+moves in opposite directions on the two seeds. Kept for the combined run.
+
+## Layout: scanner borders are paper
+
+Book scans keep the scanner bed or the next page's edge beside the page.
+Near-black with sensor noise, it became Sauvola speckle (the threshold sits
+just under the window mean), every line ran into it and no blank rows
+separated the lines (a synthetic page read 0 of 10 lines). Large dark
+regions (pixels under 80) touching the image edge and spanning 1/20 of the
+shorter side in either direction are now erased from the ink mask; a solid
+bar inside the page and a letter cut by the edge stay. A window-mean rule
+was tried first and dropped: on small pages its window (15 pixels) is
+narrower than a thick bar.
+
+Historical tuning pages 27.81% -> 27.12% (-0.69, p 0.0001; vd-sbb 28.13 ->
+27.09, setaf-romain 21.54 -> 21.00, setaf-vingle 43.93 -> 42.93); NOD
+-0.047, UNLV -0.018, BHL -0.005 (none significant), BnL and Tapuscorpus
+unchanged. One VD page: 84% before either layout fix, 31% after the
+line-height fix, 20% now (Tesseract 13%).

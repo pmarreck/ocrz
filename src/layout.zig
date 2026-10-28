@@ -317,6 +317,38 @@ fn removeLargeComponents(allocator: Allocator, ink: []bool, width: u32, height: 
 	}
 }
 
+/// Pixels darker than this belong to a scanner border when they are part of a
+/// large dark region touching the image edge.
+const border_dark_level = 80;
+/// A border region spans at least 1/border_min_side_divisor of the page's
+/// shorter side in width or height (a narrow strip of the next page's edge
+/// is long); a letter cut by the edge is short both ways.
+const border_min_side_divisor = 20;
+
+/// Erases scanner background: the bed, or the next page's edge, kept beside
+/// a book page. It is near-black with sensor noise, which Sauvola turns into
+/// speckle under its threshold (just below the window mean), and every text
+/// line then runs into it and no blank rows separate the lines. Dark regions
+/// (connected components of pixels under border_dark_level) that touch the
+/// image edge and are large are paper, not ink; a solid bar inside the page
+/// does not touch the edge and stays.
+fn removeScannerBorder(allocator: Allocator, page: Gray, ink: []bool) Allocator.Error!void {
+	const dark = try allocator.alloc(bool, page.pixels.len);
+	defer allocator.free(dark);
+	for (dark, page.pixels) |*d, p| d.* = p < border_dark_level;
+	const c = try labelComponents(allocator, dark, page.width, page.height);
+	defer allocator.free(c.labels);
+	const bounds = try componentBounds(allocator, c, page.width);
+	defer allocator.free(bounds);
+	const side = @max(1, @min(page.width, page.height) / border_min_side_divisor);
+	for (ink, c.labels) |*i, l| {
+		if (l == 0) continue;
+		const b = bounds[l];
+		const edge = b.x0 == 0 or b.y0 == 0 or b.x1 == page.width or b.y1 == page.height;
+		if (edge and (b.x1 - b.x0 >= side or b.y1 - b.y0 >= side)) i.* = false;
+	}
+}
+
 /// A speck: a component at most this many pixels across and `speck_area` in area.
 const speck_side = 3;
 const speck_area = 6;
@@ -1192,6 +1224,7 @@ pub fn findLinesThreaded(allocator: Allocator, page: Gray, threads: usize) Alloc
 	if (std.mem.max(u8, page.pixels) - std.mem.min(u8, page.pixels) < min_contrast) return allocator.alloc(Box, 0);
 	const ink = try inkMaskThreaded(allocator, page, threads);
 	defer allocator.free(ink);
+	try removeScannerBorder(allocator, page, ink);
 	try removeScreens(allocator, ink, page.width, page.height);
 	try removeRules(allocator, ink, page.width, page.height);
 	const column_sums = try allocator.alloc(u32, ink.len + page.width);
@@ -2177,6 +2210,33 @@ test "a zone one or two lines tall is measured by its lines" {
 	const four = try findLines(allocator, zone);
 	defer allocator.free(four);
 	try testing.expectEqual(@as(usize, 4), four.len);
+}
+
+test "a dark scanner border beside the page is not read into the lines" {
+	// Book scans keep the scanner bed or the next page's edge beside the page:
+	// near-black with sensor noise (OCR-D VD prints). Its noise must not
+	// become ink that every line runs into.
+	const allocator = testing.allocator;
+	const page = try blankPage(allocator, 1400, 1000);
+	defer page.deinit(allocator);
+	var prng = std.Random.DefaultPrng.init(23);
+	const random = prng.random();
+	for (0..page.height) |y| for (1200..page.width) |x| {
+		page.pixels[y * page.width + x] = 15 + random.uintLessThan(u8, 30);
+	};
+	// And the next page's edge, a narrow dark strip down the left side.
+	for (0..page.height) |y| for (0..30) |x| {
+		page.pixels[y * page.width + x] = 20 + random.uintLessThan(u8, 30);
+	};
+	var truth: [10]Box = undefined;
+	for (&truth, 0..) |*b, i| {
+		b.* = .{ .x = 100, .y = @intCast(80 + i * 80), .width = 1000, .height = 40 };
+		drawLine(page, b.*);
+	}
+	const lines = try findLines(allocator, page);
+	defer allocator.free(lines);
+	try testing.expectEqual(truth.len, lines.len);
+	for (truth, lines) |t, l| try expectNear(t, l, 8);
 }
 
 test "a dashed column rule does not merge the columns" {
