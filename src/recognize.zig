@@ -150,7 +150,15 @@ pub const WordLayer = struct {
 	beam: beam.BeamOptions = .{ .width = 16, .lm_weight = 0.22, .insertion_bonus = 0.25, .word_bonus = 0.2, .unknown_penalty = 0.1, .min_word_length = 3 },
 	/// Lattice pruning: classes within this many nats of each frame's best.
 	lattice_beam: f32 = 5,
+	/// Tighter pruning inside wide blank stretches (lattice.Gap), where
+	/// traces of letters summed over the stretch became one-letter words.
+	gap: ?lattice.Gap = .{ .frames = gap_frames, .beam = gap_beam, .space = charset.classOf(' ').? },
 };
+
+/// Gap pruning: runs of at least this many blank or space frames keep
+/// classes within `gap_beam` nats (docs/plan_context/experiments.md).
+const gap_frames = 16;
+const gap_beam: f32 = 2;
 
 /// Turn a line's logits into UTF-8 text (caller owns). Without a word layer:
 /// best-path CTC. With one: the layered handoff, a pruned lattice
@@ -159,7 +167,7 @@ pub const WordLayer = struct {
 /// word scores (beam.latticeSearch), as measured.
 pub fn decodeLogits(allocator: Allocator, lg: Logits, word_layer: ?WordLayer) ReadError![]u8 {
 	const labels = if (word_layer) |layer| blk: {
-		const built = try lattice.build(allocator, lg.scores, lg.frames, lg.classes, layer.lattice_beam, true);
+		const built = try lattice.buildWithGaps(allocator, lg.scores, lg.frames, lg.classes, layer.lattice_beam, true, layer.gap);
 		defer built.deinit(allocator);
 		built.quantize();
 		break :blk try beam.latticeSearch(allocator, built.slots(), lg.classes, @as(?*const lm_file.Model, layer.lm), @as(?*const lm_file.Model, layer.lm), layer.beam);

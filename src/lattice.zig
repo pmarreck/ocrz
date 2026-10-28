@@ -70,6 +70,38 @@ fn dequantized(q: u64) f32 {
 /// keep classes within `beam` nats of the best; with `merge`, runs of frames
 /// keeping one identical class become one slot.
 pub fn build(allocator: Allocator, logits: []const f32, frames: usize, classes: usize, beam: f32, merge: bool) Allocator.Error!Lattice {
+	return buildWithGaps(allocator, logits, frames, classes, beam, merge, null);
+}
+
+/// A tighter beam inside gaps: runs of at least `frames` frames whose best
+/// class is blank or `space`.
+pub const Gap = struct { frames: usize, beam: f32, space: u32 };
+
+/// build, with frames inside gaps keeping classes only within `gap.beam` (when
+/// tighter than `beam`): a wide blank stretch (a table gap) gives every frame
+/// a trace of some letter, which summed over the stretch the word layer can
+/// read as a one-letter word, while a trace between letters may be a letter
+/// the recognizer missed and keeps the full beam.
+pub fn buildWithGaps(allocator: Allocator, logits: []const f32, frames: usize, classes: usize, beam: f32, merge: bool, gap: ?Gap) Allocator.Error!Lattice {
+	const in_gap = try allocator.alloc(bool, frames);
+	defer allocator.free(in_gap);
+	@memset(in_gap, false);
+	if (gap) |g| {
+		var run: usize = 0;
+		for (0..frames + 1) |t| {
+			const empty = t < frames and blk: {
+				const row = logits[t * classes ..][0..classes];
+				const best = std.mem.indexOfMax(f32, row);
+				break :blk best == 0 or best == g.space;
+			};
+			if (empty) {
+				run += 1;
+			} else {
+				if (run >= g.frames) @memset(in_gap[t - run .. t], true);
+				run = 0;
+			}
+		}
+	}
 	var entries: std.ArrayList(Entry) = .empty;
 	errdefer entries.deinit(allocator);
 	var ends: std.ArrayList(u32) = .empty;
@@ -82,9 +114,10 @@ pub fn build(allocator: Allocator, logits: []const f32, frames: usize, classes: 
 		for (row) |v| sum += @exp(@as(f64, v) - max);
 		const log_sum = @log(sum);
 		// The best class has log probability -log_sum; keep within `beam` of it.
+		const keep: f32 = if (in_gap[t]) @min(beam, gap.?.beam) else beam;
 		const start = entries.items.len;
 		for (row, 0..) |v, c| {
-			if (@as(f64, v) - max < -@as(f64, beam)) continue;
+			if (@as(f64, v) - max < -@as(f64, keep)) continue;
 			try entries.append(allocator, .{ .class = @intCast(c), .log_prob = @floatCast(@as(f64, v) - max - log_sum) });
 		}
 		const single = entries.items.len - start == 1;
@@ -194,6 +227,40 @@ fn randomLogits(random: std.Random, out: []f32, classes: usize) void {
 		v.* = random.floatNorm(f32) * 2;
 		if (k % classes == random.uintLessThan(usize, classes)) v.* += 6;
 	}
+}
+
+test "inside a long run of blank frames a faint character is pruned, between letters it is kept" {
+	// UNLV doe3 1124_039: a wide table gap gives the recognizer many blank
+	// frames, each with a trace of "a"; summed over the gap the trace became a
+	// one-letter word ("205 a 3.3"). Between letters the same trace can be a
+	// letter the recognizer missed, which the language model may restore.
+	const classes = 3; // 0 blank, 1 space, 2 'a'
+	const frames = 14;
+	var logits = [_]f32{0} ** (frames * classes);
+	const set = struct {
+		fn f(l: []f32, t: usize, blank: f32, space: f32, a: f32) void {
+			l[t * classes + 0] = blank;
+			l[t * classes + 1] = space;
+			l[t * classes + 2] = a;
+		}
+	}.f;
+	// Frames 0-9: a gap of blanks, each with "a" 3.5 nats down.
+	for (0..10) |t| set(&logits, t, 0, -9, -3.5);
+	// Frames 10-13: a letter, a short blank pair with the same trace, a letter.
+	set(&logits, 10, -9, -9, 0);
+	set(&logits, 11, 0, -9, -3.5);
+	set(&logits, 12, 0, -9, -3.5);
+	set(&logits, 13, -9, -9, 0);
+	const gapped = try buildWithGaps(testing.allocator, &logits, frames, classes, 5, false, .{ .frames = 6, .beam = 2, .space = 1 });
+	defer gapped.deinit(testing.allocator);
+	const s = gapped.slots();
+	for (0..10) |t| try testing.expectEqual(@as(usize, 1), s.slot(t).len);
+	try testing.expectEqual(@as(usize, 2), s.slot(11).len);
+	try testing.expectEqual(@as(usize, 2), s.slot(12).len);
+	// Without the gap rule the gap keeps the trace too; null is build.
+	const plain = try buildWithGaps(testing.allocator, &logits, frames, classes, 5, false, null);
+	defer plain.deinit(testing.allocator);
+	try testing.expectEqual(@as(usize, 2), plain.slots().slot(5).len);
 }
 
 test "the lattice's best path is greedy decoding at every beam, merged or not" {

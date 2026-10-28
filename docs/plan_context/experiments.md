@@ -585,3 +585,44 @@ would be 1.262% -> 1.532% (+0.270, p 0.0001), so NOD stays on lower. No engine
 change: this is the convention each collection's ground truth uses. BHL
 numbers before this entry are with lower. Tesseract best on BHL: 6.64%
 (Conchologia 9.77%, Birds 3.40%, Piscium 14.69%).
+
+## Screen: typewriter strikes on half the monospaced lines (fa13-strk vs fa13-tw)
+
+Seed 31: Tapuscorpus -0.053 (p 0.086), BnL -0.007, NOD +0.024 (n.s.). Seed 32:
+Tapuscorpus +0.023, BnL +0.034 (p 0.091), NOD -0.031 (p 0.039). Spaces inside
+words on Tapuscorpus spacing-only lines fall slightly on both seeds (246 -> 226,
+254 -> 221). No consistent effect at 0.5; not adopted. A page-level UNLV doe3
+check of fa13-strk is still open.
+
+## Decoder: lattice beam sweep, and phantom one-letter words in gaps
+
+LM decoding inserts one-letter words into wide blank stretches (UNLV doe3
+1124_039 "205 a 3.3 e a 3.0" for "205 3.3 3.0"; best path is clean, and lower
+LM weight or insertion bonus does not remove them): each blank frame keeps a
+trace of a letter within the 5-nat lattice beam, and summed over many frames
+the trace wins. Lattice beam against 5 (ft-expanded, paired, df16fb2):
+
+| Set | beam 3 | beam 2 |
+|---|---|---|
+| BnL lines | -0.094 (p 0.0003) | -0.120 (p 0.0008) |
+| NOD | -0.020 (p 0.005) | -0.021 (p 0.064) |
+| UNLV (ISRI) | -0.061 (p 0.0001) | -0.120 (p 0.0001) |
+| BHL | -0.190 (p 0.0001) | -0.286 (p 0.0001) |
+| Tapuscorpus | +0.104 (p 0.006) | +0.297 (p 0.0001) |
+
+Typewritten lines lose alternatives the LM uses to fix misreads, so the beam
+stays 5 and a tighter beam applies only inside runs of blank or space frames
+(lattice.Gap); sweep of the run length pending.
+
+Gap pruning (lattice.Gap, beam 2 inside runs of at least K blank or space
+frames, beam 5 elsewhere) against no gap rule, same sets:
+
+| Set | K 6 | K 10 | K 16 |
+|---|---|---|---|
+| BnL lines | +0.002 | -0.002 | 0.000 (0 lines differ) |
+| NOD | -0.023 | -0.031 | -0.033 (p 0.0001) |
+| UNLV (ISRI) | -0.186 | -0.189 | -0.188 (p 0.0001) |
+| BHL | -0.053 | -0.050 | -0.048 (p 0.0001) |
+| Tapuscorpus | +0.075 (p 0.001) | +0.015 | -0.001 (23 lines differ) |
+
+K = 16 adopted: the UNLV gain without the typewritten-line cost.

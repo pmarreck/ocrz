@@ -36,7 +36,7 @@
 	- [x] Q8 weight storage: model format version 2 and ocrz-quantize; full-a13 8.8 MB -> 2.48 MB at no measured accuracy cost (context: docs/plan_context/experiments.md) (done 2026-10-24 04:20 EDT)
 	- [ ] Sealed holdout (SCS, 2026-10-27): UNLV legal/rep/spn/doe2 (1,204 pages) scored only as totals by tools/holdout-score; first runs: Tesseract best, ocrz before and after the layout tuning; still needed: a historical-print holdout (OCR-D ground truth or similar; license to check) (context: docs/plan_context/holdout.md)
 	- [ ] Page-level speed benchmark against Tesseract (SCS, 2026-10-27): the 76 ms vs 128 ms per line figure timed one process per line, so it mixes startup and model loading with reading; measure whole pages and a warm process, startup separately, on an idle machine
-	- [ ] Phantom one-letter words in blank gaps (SCS approved 2026-10-27): the LM decoder inserts a/e in wide table gaps (doe3 1124_039 "205 a 3.3 e a 3.0"); --lattice-beam sweep 5/3/2 running; fix at the decoder if the beam costs elsewhere
+	- [x] Phantom one-letter words in blank gaps: a 2-nat lattice beam inside runs of 16+ blank frames; UNLV -0.188, NOD -0.033, BHL -0.048, BnL and Tapuscorpus unchanged (context: docs/plan_context/experiments.md) (done 2026-10-27 22:05 EDT)
 	- [ ] int8 arithmetic for speed (weights are dequantized to f32 at load today)
 	- [ ] Distillation: large teacher into the shipped size
 	- [ ] Style outputs beyond bold/italic: serif/sans, fixed/proportional, double-story a/g
