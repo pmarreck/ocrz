@@ -626,3 +626,12 @@ frames, beam 5 elsewhere) against no gap rule, same sets:
 | Tapuscorpus | +0.075 (p 0.001) | +0.015 | -0.001 (23 lines differ) |
 
 K = 16 adopted: the UNLV gain without the typewritten-line cost.
+
+## Screen: ae/oe ligatures on 10% of book lines (fa13-lig vs fa13-tw)
+
+Seed 31: Tapuscorpus +0.005, BnL +0.031, NOD +0.029 (all n.s.), BHL 0.000.
+Seed 32: Tapuscorpus +0.107 (p 0.007), BnL -0.029, NOD -0.041 (n.s.), BHL
+-0.033 (p 0.0001). Ligatures read on BHL do not move (truth æ 981, œ 848,
+Æ 230; controls 893/297/46 and 978/297/49, ligature runs 896/296/46 and
+1003/301/45). Æ is mostly in small-capital headings, which the option rarely
+draws in capitals. Not adopted at 0.1.
