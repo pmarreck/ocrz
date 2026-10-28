@@ -681,3 +681,39 @@ Tesseract's lines are no better for ocrz overall (+0.099, CI -0.202 to
 1.44 to 1.96). The gap is recognition. doe3 (typewritten reports) is most
 of it; on bus and mag, Tesseract's boxes help ocrz by about 0.35 points,
 so line finding is a smaller second cause there.
+
+## Screen: blackletter fonts at weight 1 instead of 2 (fa13-bl1 vs fa13-tw)
+
+Fewer blackletter lines, in case they crowd out modern print. Against the
+same-seed controls:
+
+| Set | Seed 31 | Seed 32 |
+|---|---|---|
+| BnL lines | +0.010 (p 0.81) | +0.036 (p 0.20) |
+| NOD | -0.032 (p 0.68) | -0.071 (p 0.017) |
+| Tapuscorpus | +0.114 (p 0.0095) | +0.145 (p 0.0004) |
+
+Typewritten lines get worse on both seeds; not adopted.
+
+Error classes on doe3 (785 pages, no wildcard, CER points; tools/error-breakdown):
+
+| Class | Tesseract | ocrz on Tesseract's lines | ocrz, own lines |
+|---|---|---|---|
+| garbled | 1.01 | 1.45 | 1.71 |
+| punctuation | 0.87 | 1.35 | 1.04 |
+| letters | 0.39 | 0.99 | 0.68 |
+| digits | 0.54 | 0.81 | 0.84 |
+| insertion | 0.05 | 0.64 | 0.13 |
+| omission | 0.19 | 0.17 | 0.48 |
+| case | 0.03 | 0.12 | 0.09 |
+| all | 3.12 | 5.86 | 5.49 |
+
+The insertions on Tesseract's lines are mostly the diagnostic itself:
+read-line has no confidence rejection, so figures inside Tesseract's boxes
+became text (read-page drops lines below confidence 0.6). The rest point at
+the recognizer: thin marks dropped or swapped (l, i, ".", ",", "-" lost;
+"," read as "."), capitals read as lowercase (W->w, S->s, L->l, F->f, P->p),
+and typographic quotes where the typewritten truth has straight ones.
+Lines are scaled by their own ink box to 32 pixels, so an all-capital line
+gives no size cue between W and w, and thin marks get few pixels; leads:
+more all-capital training lines (screen queued), an input height of 48.

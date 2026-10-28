@@ -3,8 +3,9 @@
 const std = @import("std");
 const Gray = @import("image.zig").Gray;
 
-/// Model input height in pixels.
-pub const line_height: u32 = 32;
+/// Input height of the 32-pixel architectures (ids 1-3, 11-16). A model reads
+/// lines at its own architecture's height, model.inputHeight.
+pub const default_line_height: u32 = 32;
 
 /// Convert gray pixels (0 = black) to ink intensities in [0, 1] (1 = ink),
 /// stretching each line's darkest pixel to 1 and lightest to 0. A flat image
@@ -37,15 +38,20 @@ pub const wide_context_architecture = model.wideContextArchitecture(charset.clas
 pub const wide_context_architecture_id: u16 = 3;
 
 /// Scaling sweep (ids 11-16): the default layout at 0.5x, 0.75x, 1.5x and 2x
-/// widths, and with four temporal convolutions at 1x and 1.5x widths.
+/// widths, and with four temporal convolutions at 1x and 1.5x widths; ids 17
+/// and 18 are the 1.5x widths reading 48- and 64-pixel lines.
 const sweep = struct {
 	fn arch(comptime m: f32, comptime temporal_layers: usize) [16 + 2 * temporal_layers]model.Layer {
+		return tall(m, temporal_layers, 2);
+	}
+	/// rows: feature rows folded after the pools, 2 for 32-pixel lines, 3 for 48, 4 for 64.
+	fn tall(comptime m: f32, comptime temporal_layers: usize, comptime rows: usize) [16 + 2 * temporal_layers]model.Layer {
 		const w = struct {
 			fn of(comptime base: usize) usize {
 				return @intFromFloat(@as(f32, @floatFromInt(base)) * m);
 			}
 		}.of;
-		return model.scaledArchitecture(charset.class_count, .{ .convs = .{ w(32), w(64), w(96), w(96), w(128) }, .temporal = w(256), .temporal_layers = temporal_layers });
+		return model.scaledArchitecture(charset.class_count, .{ .convs = .{ w(32), w(64), w(96), w(96), w(128) }, .temporal = w(256), .temporal_layers = temporal_layers, .rows = rows });
 	}
 	const w050 = arch(0.5, 2);
 	const w075 = arch(0.75, 2);
@@ -53,6 +59,8 @@ const sweep = struct {
 	const w200 = arch(2, 2);
 	const deep4 = arch(1, 4);
 	const w150_deep4 = arch(1.5, 4);
+	const w150_h48 = tall(1.5, 2, 3);
+	const w150_h64 = tall(1.5, 2, 4);
 };
 
 pub fn architectureFor(id: u16) ?[]const model.Layer {
@@ -66,6 +74,8 @@ pub fn architectureFor(id: u16) ?[]const model.Layer {
 		14 => &sweep.w200,
 		15 => &sweep.deep4,
 		16 => &sweep.w150_deep4,
+		17 => &sweep.w150_h48,
+		18 => &sweep.w150_h64,
 		else => null,
 	};
 }
@@ -95,16 +105,17 @@ pub fn lineLogitsWith(allocator: Allocator, scratch: *model.InferScratch(f32), a
 	if (params.len != model.parameterCount(architecture)) return error.InvalidModel;
 	const framed = try frameLine(allocator, line);
 	defer framed.deinit(allocator);
-	const resized = try image_mod.resizeToHeight(allocator, framed, line_height);
+	const height = model.inputHeight(architecture);
+	const resized = try image_mod.resizeToHeight(allocator, framed, height);
 	defer resized.deinit(allocator);
 	const empty: Logits = .{ .scores = try allocator.alloc(f32, 0), .frames = 0, .classes = charset.class_count };
-	const shape = model.outputShape(architecture, .{ .channels = 1, .height = line_height, .width = resized.width }) catch return empty;
+	const shape = model.outputShape(architecture, .{ .channels = 1, .height = height, .width = resized.width }) catch return empty;
 	if (shape.width == 0) return empty;
 	allocator.free(empty.scores);
 	const ink = try allocator.alloc(f32, resized.pixels.len);
 	defer allocator.free(ink);
 	inkFromGray(f32, resized, ink);
-	const scores = model.infer(f32, allocator, scratch, architecture, params, ink, line_height, resized.width) catch |err| switch (err) {
+	const scores = model.infer(f32, allocator, scratch, architecture, params, ink, height, resized.width) catch |err| switch (err) {
 		error.OutOfMemory => return error.OutOfMemory,
 		error.InvalidShape => return error.InvalidModel,
 	};
@@ -619,13 +630,41 @@ test "scaling-sweep architecture ids 11-16 read 32-pixel lines at the default fr
 	var last: usize = 0;
 	for ([_]u16{ 11, 12, default_architecture_id, 15, 13, 16, 14 }) |id| {
 		const arch = architectureFor(id) orelse return error.TestUnexpectedResult;
-		const out = try model.outputShape(arch, .{ .channels = 1, .height = line_height, .width = 400 });
+		const out = try model.outputShape(arch, .{ .channels = 1, .height = default_line_height, .width = 400 });
 		try testing.expectEqual(model.Shape{ .channels = charset.class_count, .height = 1, .width = 100 }, out);
 		const count = model.parameterCount(arch);
 		try testing.expect(count > last);
 		last = count;
 	}
 	try testing.expect(last < 10_000_000);
+}
+
+test "architecture ids 17 and 18 are the 1.5x model reading 48- and 64-pixel lines" {
+	const base = architectureFor(13) orelse return error.TestUnexpectedResult;
+	try testing.expectEqual(default_line_height, model.inputHeight(base));
+	for ([_]u16{ 17, 18 }, [_]u32{ 48, 64 }) |id, height| {
+		const arch = architectureFor(id) orelse return error.TestUnexpectedResult;
+		try testing.expectEqual(height, model.inputHeight(arch));
+		// One frame per 4 columns at any height; a line 1.5x taller is 1.5x wider.
+		const out = try model.outputShape(arch, .{ .channels = 1, .height = height, .width = 600 });
+		try testing.expectEqual(model.Shape{ .channels = charset.class_count, .height = 1, .width = 150 }, out);
+		try testing.expect(model.parameterCount(arch) > model.parameterCount(base));
+	}
+}
+
+test "a line is read at its model's input height" {
+	var prng = std.Random.DefaultPrng.init(3);
+	const arch = architectureFor(17) orelse return error.TestUnexpectedResult;
+	const params = try testing.allocator.alloc(f32, model.parameterCount(arch));
+	defer testing.allocator.free(params);
+	model.initParameters(f32, arch, prng.random(), params);
+	const pixels = try testing.allocator.alloc(u8, 40 * 200);
+	defer testing.allocator.free(pixels);
+	for (pixels, 0..) |*p, i| p.* = if ((i % 200) % 7 < 2 and (i / 200) > 10 and (i / 200) < 30) 20 else 230;
+	const logits = try lineLogits(testing.allocator, arch, params, .{ .width = 200, .height = 40, .pixels = pixels });
+	defer testing.allocator.free(logits.scores);
+	try testing.expect(logits.frames > 0);
+	try testing.expectEqual(charset.class_count, logits.classes);
 }
 
 test "ink stretches the darkest pixel to 1 and the lightest to 0" {
@@ -921,8 +960,8 @@ test "architecture id 2 resolves to the dense-frame recognizer" {
 test "architecture id 3 adds a third temporal layer of 256 channels" {
 	const arch = architectureFor(3) orelse return error.TestExpectedArchitecture;
 	try testing.expectEqual(model.parameterCount(&default_architecture) + 256 * 256 * 5 + 256, model.parameterCount(arch));
-	const a = try model.outputShape(&default_architecture, .{ .channels = 1, .height = line_height, .width = 400 });
-	const b = try model.outputShape(arch, .{ .channels = 1, .height = line_height, .width = 400 });
+	const a = try model.outputShape(&default_architecture, .{ .channels = 1, .height = default_line_height, .width = 400 });
+	const b = try model.outputShape(arch, .{ .channels = 1, .height = default_line_height, .width = 400 });
 	try testing.expectEqual(a, b);
 }
 

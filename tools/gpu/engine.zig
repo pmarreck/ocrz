@@ -1,5 +1,5 @@
 //! GPU training engine: forward and backward passes of an ocrz recognizer for a
-//! whole batch at once. Lines are packed side by side into one wide 32-pixel
+//! whole batch at once. Lines are packed side by side into one wide
 //! image with separator columns that are re-zeroed after every convolution,
 //! which reproduces per-sample zero padding exactly (separators are wider than
 //! any kernel's reach at every resolution, and sample widths and offsets are
@@ -14,7 +14,7 @@ const Layer = model.Layer;
 const Buffer = cuda.Buffer;
 
 pub const Sample = struct {
-	/// Ink intensities, line_height rows by `width` columns.
+	/// Ink intensities, model.inputHeight(architecture) rows by `width` columns.
 	pixels: []const f32,
 	/// Must be a multiple of `widthFactor(architecture)`.
 	width: u32,
@@ -90,7 +90,7 @@ pub const Engine = struct {
 	}
 
 	fn shapeAt(architecture: []const Layer, layers: usize, width: u32) model.Shape {
-		return model.outputShape(architecture[0..layers], .{ .channels = 1, .height = ocrz.recognize.line_height, .width = width }) catch unreachable;
+		return model.outputShape(architecture[0..layers], .{ .channels = 1, .height = model.inputHeight(architecture), .width = width }) catch unreachable;
 	}
 
 	fn own(self: *Engine, allocator: Allocator, len: usize) !Buffer {
@@ -208,7 +208,7 @@ pub const Engine = struct {
 	pub fn step(self: *Engine, allocator: Allocator, samples: []const Sample) !f64 {
 		const width = packedWidth(samples);
 		if (width > self.capacity) return error.BatchTooWide;
-		const h = ocrz.recognize.line_height;
+		const h = model.inputHeight(self.architecture);
 		const classes = ocrz.charset.class_count;
 
 		// Pack the input and the per-column sample mask.
@@ -354,7 +354,7 @@ fn cpuLossAndGrads(allocator: Allocator, architecture: []const Layer, params: []
 	var total: f64 = 0;
 	const classes = ocrz.charset.class_count;
 	for (samples) |s| {
-		var trace = try model.forward(f32, allocator, architecture, params, s.pixels, ocrz.recognize.line_height, s.width);
+		var trace = try model.forward(f32, allocator, architecture, params, s.pixels, model.inputHeight(architecture), s.width);
 		defer trace.deinit();
 		const scores = try model.logits(f32, allocator, &trace);
 		defer allocator.free(scores);
@@ -373,7 +373,8 @@ test "packed GPU batch reproduces the summed CPU loss and gradients" {
 	};
 	defer ctx.deinit();
 	const allocator = testing.allocator;
-	for ([_][]const Layer{ &ocrz.recognize.default_architecture, &ocrz.recognize.dense_architecture }) |architecture| {
+	// Id 17 reads 48-pixel lines: kernels must not assume 32 rows.
+	for ([_][]const Layer{ &ocrz.recognize.default_architecture, &ocrz.recognize.dense_architecture, ocrz.recognize.architectureFor(17).? }) |architecture| {
 		const factor = widthFactor(architecture);
 		var prng = std.Random.DefaultPrng.init(0xba7c);
 		const random = prng.random();
@@ -385,7 +386,7 @@ test "packed GPU batch reproduces the summed CPU loss and gradients" {
 		var samples: [3]Sample = undefined;
 		var pixel_store: [3][]f32 = undefined;
 		for (&samples, &pixel_store, widths, labels) |*s, *store, w, l| {
-			store.* = try allocator.alloc(f32, ocrz.recognize.line_height * w);
+			store.* = try allocator.alloc(f32, model.inputHeight(architecture) * w);
 			for (store.*) |*p| p.* = random.float(f32);
 			s.* = .{ .pixels = store.*, .width = w, .labels = l };
 		}

@@ -30,6 +30,9 @@ pub const Options = struct {
 	max_pixel_height: f32 = 64,
 	/// Widest accepted line after height normalization.
 	max_width: u32 = 1600,
+	/// Rows of every sample: the trained architecture's model.inputHeight (the
+	/// trainer sets it; max_width is then scaled from the default height).
+	height: u32 = ocrz.recognize.default_line_height,
 	profile: policy.Profile = .{},
 	/// Share of lines drawn from books (the rest are generated strings).
 	book_fraction: f32 = 0.75,
@@ -134,7 +137,7 @@ fn randomPolarity(random: std.Random, width: u32, height: u32) Polarity {
 }
 
 pub const Sample = struct {
-	/// Ink intensities, ocrz.recognize.line_height rows by `width` columns.
+	/// Ink intensities, Options.height rows by `width` columns.
 	pixels: []f32,
 	width: u32,
 	labels: []u32,
@@ -213,7 +216,7 @@ fn realSample(allocator: Allocator, random: Random, lines: []const RealLine, opt
 	if (options.polarity > 0 and random.float(f32) < options.polarity) applyPolarity(image, randomPolarity(random, image.width, image.height));
 	const framed = try ocrz.recognize.frameLine(allocator, image);
 	defer framed.deinit(allocator);
-	const normalized = try ocrz.image.resizeToHeight(allocator, framed, ocrz.recognize.line_height);
+	const normalized = try ocrz.image.resizeToHeight(allocator, framed, options.height);
 	defer normalized.deinit(allocator);
 	if (normalized.width > options.max_width or ctcFrames(normalized.width) < requiredFrames(line.labels)) return null;
 	const pixels = try allocator.alloc(f32, normalized.pixels.len);
@@ -392,7 +395,7 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 		// Frame exactly as inference does, so training and recognition see one pipeline.
 		const framed = if (options.frame) try ocrz.recognize.frameLine(allocator, final_line) else null;
 		defer if (framed) |fr| fr.deinit(allocator);
-		const normalized = try ocrz.image.resizeToHeight(allocator, framed orelse final_line, ocrz.recognize.line_height);
+		const normalized = try ocrz.image.resizeToHeight(allocator, framed orelse final_line, options.height);
 		defer normalized.deinit(allocator);
 		if (normalized.width > options.max_width) continue;
 		if (ctcFrames(normalized.width) < requiredFrames(labels)) continue;
@@ -431,7 +434,7 @@ test "samples are reproducible, correctly shaped, labeled and CTC-feasible" {
 		try testing.expectEqualSlices(f32, s.pixels, again.pixels);
 		try testing.expectEqualStrings(s.text, again.text);
 
-		try testing.expectEqual(@as(usize, ocrz.recognize.line_height * s.width), s.pixels.len);
+		try testing.expectEqual(@as(usize, ocrz.recognize.default_line_height * s.width), s.pixels.len);
 		try testing.expect(s.width <= 1600);
 		const expected = try ocrz.charset.encode(testing.allocator, s.text);
 		defer testing.allocator.free(expected);
@@ -442,6 +445,18 @@ test "samples are reproducible, correctly shaped, labeled and CTC-feasible" {
 		}
 		try testing.expect(s.width / 4 >= required);
 		try testing.expect(std.mem.max(f32, s.pixels) > 0.5);
+	}
+}
+
+test "samples for a taller architecture have its rows" {
+	var fonts: [1]render.Font = undefined;
+	const source = try testSource(&fonts);
+	for (0..10) |seed| {
+		var prng = Random.DefaultPrng.init(seed);
+		const s = try make(testing.allocator, prng.random(), source, .{ .height = 48, .max_width = 2400 });
+		defer s.deinit(testing.allocator);
+		try testing.expectEqual(@as(usize, 48 * s.width), s.pixels.len);
+		try testing.expect(s.width / 4 >= s.labels.len);
 	}
 }
 
@@ -457,10 +472,10 @@ test "framing the kept degraded image reproduces the training pixels" {
 	const s = try make(testing.allocator, prng.random(), source, .{ .keep_degraded = true, .frame = true });
 	defer s.deinit(testing.allocator);
 	const degraded = s.degraded orelse return error.TestExpectedDegraded;
-	try testing.expect(degraded.height > ocrz.recognize.line_height / 2);
+	try testing.expect(degraded.height > ocrz.recognize.default_line_height / 2);
 	const framed = try ocrz.recognize.frameLine(testing.allocator, degraded);
 	defer framed.deinit(testing.allocator);
-	const resized = try ocrz.image.resizeToHeight(testing.allocator, framed, ocrz.recognize.line_height);
+	const resized = try ocrz.image.resizeToHeight(testing.allocator, framed, ocrz.recognize.default_line_height);
 	defer resized.deinit(testing.allocator);
 	const ink = try testing.allocator.alloc(f32, resized.pixels.len);
 	defer testing.allocator.free(ink);
@@ -517,7 +532,7 @@ test "neighbor-line fragments put ink in the margins without changing the label"
 test "framing can be switched off: framed lines keep paper above and below the text" {
 	var fonts: [1]render.Font = undefined;
 	const source = try testSource(&fonts);
-	const h = ocrz.recognize.line_height;
+	const h = ocrz.recognize.default_line_height;
 	const edge_rows = 4;
 	for (0..10) |seed| {
 		var a = Random.DefaultPrng.init(seed);
@@ -659,7 +674,7 @@ test "by default training lines are not framed: resizing the kept image reproduc
 	const s = try make(testing.allocator, prng.random(), source, .{ .keep_degraded = true });
 	defer s.deinit(testing.allocator);
 	const degraded = s.degraded orelse return error.TestExpectedDegraded;
-	const resized = try ocrz.image.resizeToHeight(testing.allocator, degraded, ocrz.recognize.line_height);
+	const resized = try ocrz.image.resizeToHeight(testing.allocator, degraded, ocrz.recognize.default_line_height);
 	defer resized.deinit(testing.allocator);
 	const ink = try testing.allocator.alloc(f32, resized.pixels.len);
 	defer testing.allocator.free(ink);
@@ -704,7 +719,7 @@ test "a real line is framed, resized and converted exactly as inference reads it
 	try testing.expectEqualSlices(u32, labels, s.labels);
 	const framed = try ocrz.recognize.frameLine(testing.allocator, image);
 	defer framed.deinit(testing.allocator);
-	const resized = try ocrz.image.resizeToHeight(testing.allocator, framed, ocrz.recognize.line_height);
+	const resized = try ocrz.image.resizeToHeight(testing.allocator, framed, ocrz.recognize.default_line_height);
 	defer resized.deinit(testing.allocator);
 	const expected = try testing.allocator.alloc(f32, resized.pixels.len);
 	defer testing.allocator.free(expected);

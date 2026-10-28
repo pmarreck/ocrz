@@ -226,7 +226,7 @@ const Worker = struct {
 		var prng = std.Random.DefaultPrng.init(sampleSeed(self.seed, self.step, index));
 		const s = try sample.make(gpa, prng.random(), self.source, self.options);
 		defer s.deinit(gpa);
-		var trace = try model.forward(f32, gpa, architecture, self.params, s.pixels, ocrz.recognize.line_height, s.width);
+		var trace = try model.forward(f32, gpa, architecture, self.params, s.pixels, model.inputHeight(architecture), s.width);
 		defer trace.deinit();
 		const scores = try model.logits(f32, gpa, &trace);
 		defer gpa.free(scores);
@@ -282,7 +282,7 @@ const Evaluator = struct {
 		var prng = std.Random.DefaultPrng.init(sampleSeed(0xe7a1, 0, index));
 		const s = try sample.make(gpa, prng.random(), self.source, self.options);
 		defer s.deinit(gpa);
-		var trace = try model.forward(f32, gpa, architecture, self.params, s.pixels, ocrz.recognize.line_height, s.width);
+		var trace = try model.forward(f32, gpa, architecture, self.params, s.pixels, model.inputHeight(architecture), s.width);
 		defer trace.deinit();
 		const scores = try model.logits(f32, gpa, &trace);
 		defer gpa.free(scores);
@@ -405,6 +405,10 @@ pub fn main(init: std.process.Init) !void {
 		std.debug.print("--set {s}: {s}\n", .{ assignment, @errorName(err) });
 		return err;
 	};
+	// Samples have the architecture's rows; the width limit is given at the
+	// default height and grows with it, so taller inputs drop the same lines.
+	options.height = model.inputHeight(architecture);
+	options.max_width = options.max_width * options.height / ocrz.recognize.default_line_height;
 	if (config.sets.items.len > 0) std.debug.print("sample options: {any}\n", .{options});
 
 	const params = try gpa.alloc(f32, model.parameterCount(architecture));

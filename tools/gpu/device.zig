@@ -69,7 +69,7 @@ pub const Device = struct {
 
 	/// Summed loss over `lines`; writes summed gradients (not averaged) to `grads`.
 	pub fn batchGradients(self: *Device, allocator: Allocator, params: []const f32, lines: []const Line, grads: []f32) !f64 {
-		const h = ocrz.recognize.line_height;
+		const h = model.inputHeight(self.engine.architecture);
 		var arena_state = std.heap.ArenaAllocator.init(allocator);
 		defer arena_state.deinit();
 		const arena = arena_state.allocator();
@@ -110,7 +110,7 @@ test "micro-batched lines of any width match the CPU sum over padded lines" {
 	const allocator = testing.allocator;
 	const architecture: []const Layer = &ocrz.recognize.dense_architecture;
 	const factor = engine.widthFactor(architecture);
-	const h = ocrz.recognize.line_height;
+	const h = model.inputHeight(architecture);
 	// Room for about two of these lines per micro-batch, so five need three.
 	const widths = [_]u32{ 37, 50, 41, 29, 64 };
 	const capacity: u32 = 3 * engine.separator + 2 * 66;
@@ -177,7 +177,7 @@ test "a line wider than the capacity is rejected" {
 	const params = try allocator.alloc(f32, model.parameterCount(&ocrz.recognize.dense_architecture));
 	defer allocator.free(params);
 	@memset(params, 0);
-	const pixels = try allocator.alloc(f32, ocrz.recognize.line_height * 100);
+	const pixels = try allocator.alloc(f32, ocrz.recognize.default_line_height * 100);
 	defer allocator.free(pixels);
 	@memset(pixels, 0);
 	const lines = [_]Line{.{ .pixels = pixels, .width = 100, .labels = &.{40} }};

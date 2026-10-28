@@ -56,13 +56,16 @@ pub const Scale = struct {
 	/// Channels of each 1x5 temporal convolution after the fold.
 	temporal: usize,
 	temporal_layers: usize,
+	/// Feature rows left after the pools (16x vertically) and folded into
+	/// channels: 2 for a 32-pixel input, 3 for 48, 4 for 64.
+	rows: usize = 2,
 };
 
 /// The default architecture's layout (same pools, so the same 4x frame rate)
 /// with every width and the number of temporal convolutions set by `scale`.
 pub fn scaledArchitecture(comptime classes: usize, comptime scale: Scale) [16 + 2 * scale.temporal_layers]Layer {
 	const c = scale.convs;
-	const folded = c[4] * 2;
+	const folded = c[4] * scale.rows;
 	var arch: [16 + 2 * scale.temporal_layers]Layer = undefined;
 	const head = [_]Layer{
 		.{ .conv = .{ .in_channels = 1, .out_channels = c[0], .kernel_h = 3, .kernel_w = 3 } }, .relu, .{ .pool = .{ .h = 2, .w = 2 } },
@@ -84,6 +87,26 @@ pub fn scaledArchitecture(comptime classes: usize, comptime scale: Scale) [16 + 
 }
 
 pub const Shape = struct { channels: usize, height: usize, width: usize };
+
+/// The line height an architecture reads: the pools' vertical factor times the
+/// rows its fold turns into channels (the first convolution after the fold
+/// reads channels x rows). Every recognizer, sampler and trainer sizes lines
+/// by this, so a model file's architecture id fixes its input height.
+pub fn inputHeight(architecture: []const Layer) u32 {
+	var pooled: usize = 1;
+	var channels: usize = 1;
+	var folded = false;
+	for (architecture) |layer| switch (layer) {
+		.conv => |c| {
+			if (folded) return @intCast(pooled * (c.in_channels / channels));
+			channels = c.out_channels;
+		},
+		.pool => |p| pooled *= p.h,
+		.fold => folded = true,
+		.relu => {},
+	};
+	return @intCast(pooled);
+}
 
 fn layerOutput(layer: Layer, s: Shape) error{InvalidShape}!Shape {
 	return switch (layer) {
@@ -491,6 +514,21 @@ test "scaled architectures keep the frame rate; doubling every width about quadr
 	const ratio = @as(f64, @floatFromInt(parameterCount(&wide))) / @as(f64, @floatFromInt(parameterCount(&base)));
 	try testing.expect(ratio > 3.5 and ratio < 4.1);
 	try testing.expectEqual(parameterCount(&base) + 2 * (256 * 256 * 5 + 256), parameterCount(&deep));
+}
+
+test "an architecture's input height follows from its pools and fold; taller variants fold more rows" {
+	try testing.expectEqual(@as(u32, 32), inputHeight(&defaultArchitecture(100)));
+	try testing.expectEqual(@as(u32, 32), inputHeight(&denseFramesArchitecture(100)));
+	try testing.expectEqual(@as(u32, 32), inputHeight(&wideContextArchitecture(100)));
+	const widths: Scale = .{ .convs = .{ 32, 64, 96, 96, 128 }, .temporal = 256, .temporal_layers = 2 };
+	const tall: Scale = .{ .convs = widths.convs, .temporal = widths.temporal, .temporal_layers = widths.temporal_layers, .rows = 3 };
+	const a48 = scaledArchitecture(100, tall);
+	try testing.expectEqual(@as(u32, 48), inputHeight(&a48));
+	const out = try outputShape(&a48, .{ .channels = 1, .height = 48, .width = 600 });
+	try testing.expectEqual(Shape{ .channels = 100, .height = 1, .width = 150 }, out);
+	try testing.expectError(error.InvalidShape, outputShape(&a48, .{ .channels = 1, .height = 32, .width = 600 }));
+	// Only the first temporal convolution grows: it reads 3 rows of channels instead of 2.
+	try testing.expectEqual(parameterCount(&scaledArchitecture(100, widths)) + 128 * 256 * 5, parameterCount(&a48));
 }
 
 test "infer returns exactly the logits forward and logits return" {

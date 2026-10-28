@@ -79,3 +79,29 @@ All with ft-expanded and the public LM. The layout tuning did not carry over
 to -0.212, p 0.0001). ocrz trails Tesseract by 3.2 points here (CI 2.7 to
 3.8), against 1.8 on the tuning UNLV sets; Tesseract read spn with English
 only, so its spn figure is not a fair comparison.
+
+### Historical runs (2026-10-28, ledger lines 8-10)
+
+968 pages, whole-page CER, folded (raw in parentheses):
+
+| Collection | Tesseract, collection languages | Tesseract, script models | ocrz (e717aa2 build) |
+|---|---|---|---|
+| cremma-fra | 21.27% (21.88%) | 20.08% (20.82%) | 22.64% (23.13%) |
+| cremma-lat | 30.67% (30.68%) | 25.88% (25.95%) | 36.38% (36.55%) |
+| gallica-16e | 13.03% (13.74%) | 11.25% (11.99%) | 17.80% (18.35%) |
+| gallica-17e | 18.63% (19.30%) | 16.73% (17.40%) | 27.77% (28.34%) |
+| gallica-18e | 9.51% (10.58%) | 9.07% (10.11%) | 10.92% (11.69%) |
+| ocrd-structure | 23.74% (24.75%) | 22.56% (23.51%) | 34.46% (35.74%) |
+| all | 17.98% (18.77%) | 16.38% (17.17%) | 24.83% (25.58%) |
+
+ocrz with ft-expanded and the public LM trails Tesseract's better
+configuration (the script models, in every collection) by 8.45 points (CI
+7.30 to 9.64) and is behind in every collection. Counting only, per
+collection, pages read above 50% CER: ocrz 178 of 968, Tesseract (script
+models) 61. Whole pages falling apart is part of the loss, so layout is
+suspect on this material as well as recognition. The BHL lead does not
+carry over to unseen historical print.
+
+Diagnosis must not use these pages. It needs tuning pages of the same
+kinds (Fraktur books, early-modern French and Latin print) from other
+sources, e.g. further OCR-D and HTR-United repositories.
