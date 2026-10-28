@@ -4,10 +4,11 @@
 # page's text from tools/gt-page-text, one line per text line). Each XML is a
 # PAGE-XML or ALTO page; its image path is taken relative to the XML's
 # directory, else to the directory above (PAGE files in a GT-PAGE folder name
-# their image from the book's directory). ID is that directory's name and the
-# XML's name. Prints only page counts: page text stays sealed. A page without
-# text is left out; a page that fails (no image, not ground truth) is named
-# and fails the run, and is not written half.
+# their image from the book's directory), else it is looked up by name in the
+# folders beside the XML's (book/png/x.png for book/page/x.xml). ID is the
+# book directory's name and the XML's name. Prints only page counts: page
+# text stays sealed. A page without text is left out; a page that fails (no
+# image, not ground truth) is named and fails the run, and is not written half.
 # Usage: tools/holdout-add-pages COLL XML...
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,14 +26,20 @@ for xml in "$@"; do
 	if ! "$ROOT/tools/gt-page-text" "$xml" > "$work/gt" 2> "$work/err"; then fail "$xml" "$(cat "$work/err")"; continue; fi
 	if [[ ! -s "$work/gt" ]]; then empty=$((empty + 1)); continue; fi
 	rel="$("$ROOT/tools/gt-page-text" --image "$xml")"
-	dir="$(cd "$(dirname "$xml")" && pwd)" base=""
+	dir="$(cd "$(dirname "$xml")" && pwd)" image="" book=""
 	for d in "$dir" "$(dirname "$dir")"; do
-		if [[ -n "$rel" && -f "$d/$rel" ]]; then base="$d"; break; fi
+		if [[ -n "$rel" && -f "$d/$rel" ]]; then image="$d/$rel" book="$d"; break; fi
 	done
-	if [[ -z "$base" ]]; then fail "$xml" "no image ${rel:-named}"; continue; fi
+	# Else a sibling folder of the XML's folder (book/png/x.png for book/page/x.xml).
+	if [[ -z "$image" && -n "$rel" ]]; then
+		while IFS= read -r -d '' d; do
+			if [[ -f "$d/$(basename "$rel")" ]]; then image="$d/$(basename "$rel")" book="$(dirname "$dir")"; break; fi
+		done < <(find "$(dirname "$dir")" -mindepth 1 -maxdepth 1 -type d -print0 | sort -z)
+	fi
+	if [[ -z "$image" ]]; then fail "$xml" "no image ${rel:-named}"; continue; fi
 	name="$(basename "$xml")"
-	id="$(printf '%s_%s' "$(basename "$base")" "${name%.*}" | tr -c 'A-Za-z0-9._-' '_')"
-	if ! magick "$base/$rel[0]" -colorspace Gray -depth 8 -strip "PGM:$work/pgm" 2> "$work/err"; then fail "$xml" "cannot convert $rel"; continue; fi
+	id="$(printf '%s_%s' "$(basename "$book")" "${name%.*}" | tr -c 'A-Za-z0-9._-' '_')"
+	if ! magick "$image[0]" -colorspace Gray -depth 8 -strip "PGM:$work/pgm" 2> "$work/err"; then fail "$xml" "cannot convert $rel"; continue; fi
 	mv "$work/pgm" "$out/$id.pgm"
 	mv "$work/gt" "$out/$id.gt.txt"
 	added=$((added + 1))

@@ -717,3 +717,18 @@ and typographic quotes where the typewritten truth has straight ones.
 Lines are scaled by their own ink box to 32 pixels, so an all-capital line
 gives no size cue between W and w, and thin marks get few pixels; leads:
 more all-capital training lines (screen queued), an input height of 48.
+
+## Screen: bilevel lines at 0.5 instead of 0.25 (fa13-bil5 vs fa13-tw)
+
+The blur diagnostic hinted that bilevel scans are underrepresented. Against
+the same-seed controls:
+
+| Set | Seed 31 | Seed 32 |
+|---|---|---|
+| BnL lines | +0.024 (p 0.38) | +0.017 (p 0.53) |
+| NOD | +0.025 (p 0.70) | -0.034 (p 0.040) |
+| Tapuscorpus | +0.061 (p 0.098) | 0.000 |
+| tuning UNLV (ISRI) | -0.004 (p 0.72) | -0.023 (p 0.0014) |
+
+UNLV moves by hundredths at most; not adopted. The bilevel share is not
+the cause of the modern-print gap.

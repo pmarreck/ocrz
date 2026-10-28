@@ -47,6 +47,16 @@ cat > "$src/book two/f4.xml" << 'EOF'
 EOF
 out="$(HOLDOUT_DIR="$h" "$ROOT/tools/holdout-add-pages" coll3 "$src/book two/f4.xml" "$src/book two/f2.xml" 2> /dev/null)"
 expect "empty page: left out and counted" "$out" "coll3: 1 pages (1 without text left out)"
+# Images in a sibling folder of the XML folder (book/png/x.png beside
+# book/page/x.xml) are found too; the page id takes the book's name.
+mkdir -p "$src/book three/page" "$src/book three/png"
+magick -size 20x10 xc:white "$src/book three/png/p7.png"
+cat > "$src/book three/page/p7.xml" << 'EOF'
+<PcGts><Page imageFilename="p7.png"><TextRegion id="r"><TextLine id="l"><TextEquiv><Unicode>Acte I.</Unicode></TextEquiv></TextLine></TextRegion></Page></PcGts>
+EOF
+HOLDOUT_DIR="$h" "$ROOT/tools/holdout-add-pages" coll4 "$src/book three/page/p7.xml" > /dev/null 2> "$work/err"
+expect "sibling image folder: exit status" "$?" "0"
+expect "sibling image folder: page id from the book" "$(ls "$h/pages/coll4" | tr '\n' ' ')" "book_three_p7.gt.txt book_three_p7.pgm "
 HOLDOUT_DIR="$h" "$ROOT/tools/holdout-add-pages" "bad/name" "$src/book two/f2.xml" > /dev/null 2>&1
 expect "collection names are plain: exit 2" "$?" "2"
 
