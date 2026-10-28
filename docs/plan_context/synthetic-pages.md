@@ -1,6 +1,6 @@
 # Synthetic pages with exact ground truth
 
-Proposed by BDFN on 2026-10-21. Text rendered from known fonts has exact
+Proposed by SCS on 2026-10-21. Text rendered from known fonts has exact
 labels. Damaging it the way real documents are damaged then gives training
 and test data whose answer key is right by construction. The real-world sets
 (BnL, NOD, private scans) stay the judge: a synthetic change is kept only if
@@ -47,7 +47,7 @@ error.
   sheen and edges, a lost strip.
 - Staples and staple holes.
 - Shadows from scanners and from photographs of pages, uneven lighting.
-- Smartphone photos of a sheet lying among real things (BDFN): desk or table
+- Smartphone photos of a sheet lying among real things (SCS): desk or table
   items, pens and pencils crossing the page edge, a wooden counter, tile,
   fabric; perspective, lens distortion, a curled or creased sheet, mixed
   lighting and motion blur. Only the sheet carries text truth; everything
@@ -57,11 +57,11 @@ error.
 
 ## Reader marks
 
-Marks are drawn procedurally (BDFN, 2026-10-21): strokes along jittered
+Marks are drawn procedurally (SCS, 2026-10-21): strokes along jittered
 paths with pressure-varying width, a separate ink model per instrument
 (ballpoint, felt-tip, fine-liner, fountain pen, pencil, highlighter,
 marker), color and partial transparency, with every parameter drawn at random
-so any number can be made. Realism is judged by BDFN in side-by-side reviews
+so any number can be made. Realism is judged by SCS in side-by-side reviews
 against vetted reference images, and the code is refined from those notes. Handwritten callout text needs handwriting.
 Options are handwriting fonts from the font inventory first, and a real
 handwriting dataset only after its license is checked.
@@ -79,9 +79,9 @@ handwriting dataset only after its license is checked.
 
 Each step ends with a measurement on real held-out pages or lines.
 
-## Handwriting generators (BDFN, 2026-10-21)
+## Handwriting generators (SCS, 2026-10-21)
 
-BDFN suggested ScribbleSync, an app that generates new text in the
+SCS suggested ScribbleSync, an app that generates new text in the
 handwriting of the person whose samples trained it, and other AI handwriting
 generators, as sources of handwritten text with exact labels: for reader
 marks and callouts on printed pages now, and for handwriting recognition

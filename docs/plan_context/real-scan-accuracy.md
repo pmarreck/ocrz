@@ -145,7 +145,7 @@ limit. Architecture 1 stays the default: it trains 1.5x faster and reads faster.
 
 ## Private-scan valid-word comparison (tools/adjudicate-scans)
 
-Ten scanned book pages from BDFN's own library (evaluation only; never trained
+Ten scanned book pages from SCS's own library (evaluation only; never trained
 on, never committed). Each engine's output is scored by the share of its words
 found in a lexicon built from the Gutenberg corpus, with Tesseract `eng` and the
 scan's existing text layer as references. All rows use run4-final.
@@ -280,7 +280,7 @@ upper bounds.
 
 About 35 ms per line on the Mac's own hardware; ocrz's 28 ms per line was
 one Thelio core under load, so speeds are not yet comparable. The 21
-validation lines with truncated references (pending BDFN's audit) penalize
+validation lines with truncated references (pending SCS's audit) penalize
 every engine alike.
 
 ## Run 6: polarity and real lines, from scratch (2026-10-21)
@@ -842,7 +842,7 @@ exactly (a073 shares 42 of its 357 8-grams with pg10; a052 19, a059 17, e036
 16, a021 4, e037 4). Its blind spot: 1,015 of the 2,030 BnL lines are shorter
 than 8 words and index nothing, so the gate covers the longer half of BnL.
 
-BDFN's private collection holds 975 EPUB files (another 776 `._` AppleDouble
+SCS's private collection holds 975 EPUB files (another 776 `._` AppleDouble
 stubs were ignored). `tools/epub-text` (LuaJIT, unzip) writes each book's
 spine documents in order, one paragraph per line, entities and invisible
 characters handled, and skips non-linear items, the navigation document,
@@ -864,7 +864,7 @@ docs/private.
 ## Private-track language model, first slice (2026-10-21)
 
 A private-track LM (INTENT.md; never shipped) built from the 117 Gutenberg
-books plus 120 million characters of English text from BDFN's private book
+books plus 120 million characters of English text from SCS's private book
 collection (87 books, after the evaluation-overlap gate), about 3.5 times the
 public corpus. Same recipe as the public file: `ocrz-lm-eval --corpus DIR
 --order 7 --min-count 10 --value-bits 4 --lexicon-bits 16 --lm-out F`, the
@@ -1168,7 +1168,7 @@ as capitals ("HERTERT, propriétaire à Eich", a name in small caps), where
 NOD lowercases them ("Charles Booth"); and a Latin inscription in capitals
 with a taller first letter ("NON VVLTVS INSTANTIS TVRANNI") read as small
 caps. read-line is left without it. Which convention ocrz outputs is a
-policy choice for BDFN (the PLAN's small-caps label item): NOD-style case
+policy choice for SCS (the PLAN's small-caps label item): NOD-style case
 restoration, BnL-style capitals, or an output option.
 
 ## Small capitals as an output choice (2026-10-22)

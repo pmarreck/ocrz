@@ -1,7 +1,7 @@
 # PLAN
 
 
-- [ ] Experiment program (BDFN, 2026-10-23): keep the GPU and cores busy; screen each idea as a matched 2,000-step fine-tune, combine the winners, then a full retrain with two seeds (context: docs/plan_context/experiments.md)
+- [ ] Experiment program (SCS, 2026-10-23): keep the GPU and cores busy; screen each idea as a matched 2,000-step fine-tune, combine the winners, then a full retrain with two seeds (context: docs/plan_context/experiments.md)
 	- [ ] Larger held-out sets: more BnL validation lines and NOD pages, rendered sets; record the smallest detectable difference per set
 	- [x] UNLV scored as the ISRI accuracy tool does (`ocrz score --wildcard '~'`): ocrz 3.357% vs Tesseract best 1.409% (was 4.292% vs 2.362%) (context: docs/plan_context/experiments.md) (done 2026-10-24 03:00 EDT)
 	- [x] Full-length 1.5x model (full-a13): Tapuscorpus -1.79, BnL -0.33, UNLV -0.10, BHL -0.18, NOD flat; 8.8 MB, about 1.5x slower (context: docs/plan_context/experiments.md) (done 2026-10-24 03:20 EDT)
@@ -34,29 +34,29 @@
 	- [ ] Scaling sweep: width and depth at 0.5x/1x/2x/4x parameters; error vs lines/s; Tesseract's speed as the bar, 8-10 MB as the size ceiling
 	- [ ] Input height 48 and 64 vs 32
 	- [x] Q8 weight storage: model format version 2 and ocrz-quantize; full-a13 8.8 MB -> 2.48 MB at no measured accuracy cost (context: docs/plan_context/experiments.md) (done 2026-10-24 04:20 EDT)
-	- [ ] Page-level speed benchmark against Tesseract (BDFN, 2026-10-27): the 76 ms vs 128 ms per line figure timed one process per line, so it mixes startup and model loading with reading; measure whole pages and a warm process, startup separately, on an idle machine
-	- [ ] Phantom one-letter words in blank gaps (BDFN approved 2026-10-27): the LM decoder inserts a/e in wide table gaps (doe3 1124_039 "205 a 3.3 e a 3.0"); --lattice-beam sweep 5/3/2 running; fix at the decoder if the beam costs elsewhere
+	- [ ] Page-level speed benchmark against Tesseract (SCS, 2026-10-27): the 76 ms vs 128 ms per line figure timed one process per line, so it mixes startup and model loading with reading; measure whole pages and a warm process, startup separately, on an idle machine
+	- [ ] Phantom one-letter words in blank gaps (SCS approved 2026-10-27): the LM decoder inserts a/e in wide table gaps (doe3 1124_039 "205 a 3.3 e a 3.0"); --lattice-beam sweep 5/3/2 running; fix at the decoder if the beam costs elsewhere
 	- [ ] int8 arithmetic for speed (weights are dequantized to f32 at load today)
 	- [ ] Distillation: large teacher into the shipped size
 	- [ ] Style outputs beyond bold/italic: serif/sans, fixed/proportional, double-story a/g
 	- [ ] Font identification: a map of font name to probability for names above a threshold, empty when none clears it
 - [ ] Build layout conformance (cross-platform-project-build-arch skill, 2026-10-23 13:57 revision, with its verification-and-migration and canonical-implementations references); one implementation (Zig), so no CANONICAL_IMPL
-	- [ ] Inventory first: scripts, zig-out/{bin,debug,gpu,wasm}, tools/ and test callers of zig-out/bin, scratch scripts, current command resolutions; agree scope, target matrix and profiles with BDFN before moving products
+	- [ ] Inventory first: scripts, zig-out/{bin,debug,gpu,wasm}, tools/ and test callers of zig-out/bin, scratch scripts, current command resolutions; agree scope, target matrix and profiles with SCS before moving products
 	- [ ] Products under zig-out/<PF>/[<VARIANT>/]<profile>/ (ReleaseFast, ReleaseSafe, Debug; GPU tools as a declared variant or profile; wasm as its own target), so ./test no longer overwrites the ReleaseFast binaries in a shared zig-out/bin; compiler triples kept at the zig boundary; target and libc recorded in build metadata
 	- [ ] bin/<PF>/ relative symlinks published by ./build only after a verified build (ELF/Mach-O/PE headers inspected, not just paths); previous selection kept on failure; serialized publication; cross targets never retarget the host entrypoint; generic bin/ for portable scripts only; narrow .gitignore rules
 	- [ ] ./build: optimized by default, explicit --debug/--test, Nix default plus --backend=direct with the native command documented; --all-plats/--all-platforms over the five Mecha platforms, unavailable builders reported as incomplete
 	- [ ] ./run (optional ./build-and-run alias): build the host product if stale, then run that exact CLI
 	- [ ] ./test runs against its exact build products, never a PATH or stale zig-out installation; behavioral tests of scope flags and publication with recording adapters plus one real build/publish check, all reachable from ./test
-	- [ ] Report which foreign builds and runtimes (macOS, Windows) remain unverified; no PATH or dotfiles change without BDFN
+	- [ ] Report which foreign builds and runtimes (macOS, Windows) remain unverified; no PATH or dotfiles change without SCS
 - [ ] Fonts next: separate fonts from books (run 7 with the 45 books, or run 6b recipe + 117 books); second seed for run-to-run variance; fine-tune run7 2,000 steps to compare with ft-expanded; tune category weights
 	- [ ] Real small-caps fonts in place of shrunk capitals: pick SC faces by glyph measurement (lowercase capital-shaped and shorter than capitals; drop Chinese "SC" and swash faces), split by family, build a held-out real-SC test set, rescore ft-expanded/control/ftsc-10 on it, then retrain; drop EB Garamond SC from plain-text lines (it trains small-cap glyphs as lowercase)
 	- [ ] Decide the default model: ftsc-10 (small caps) vs ft-expanded; check ordinary-word misreads (72 -> 84 of 2,984) on a larger rendered set first
 	- [ ] Bold and italic: a style head on the frozen recognizer features (two per-frame outputs, bold and italic; word style by majority of its frames); labels from font tables (font_info.style) on family-mixed rendered lines; then <b>/<i> in tag mode
-- [ ] Synthetic pages (BDFN): page composer with exact layout truth, then page-level damage, print processes and structure (context: docs/plan_context/synthetic-pages.md)
-- [ ] Handwriting generators (BDFN): ScribbleSync and other AI generators as labeled handwriting for reader marks now and handwriting recognition later; survey how each is driven, output, variety, terms (context: docs/plan_context/synthetic-pages.md)
-- [ ] Reader marks, procedural (BDFN): stroke and ink models per instrument in src/synth/marks.zig; BDFN judges side by side against the vetted reference images and the code is refined from his notes; generated images stay out of training
-- [ ] Seeded generation via the sibling random project (BDFN): its Zig core gives bit-identical streams across OSes and CPUs, so training data regenerates identically on every machine; swap it in behind the injected std.Random where float math is also checked for cross-machine equality
-- [ ] Smartphone photos of sheets among real objects (desk items, pens, wood, tile), perspective and lighting (BDFN) (context: docs/plan_context/synthetic-pages.md)
+- [ ] Synthetic pages (SCS): page composer with exact layout truth, then page-level damage, print processes and structure (context: docs/plan_context/synthetic-pages.md)
+- [ ] Handwriting generators (SCS): ScribbleSync and other AI generators as labeled handwriting for reader marks now and handwriting recognition later; survey how each is driven, output, variety, terms (context: docs/plan_context/synthetic-pages.md)
+- [ ] Reader marks, procedural (SCS): stroke and ink models per instrument in src/synth/marks.zig; SCS judges side by side against the vetted reference images and the code is refined from his notes; generated images stay out of training
+- [ ] Seeded generation via the sibling random project (SCS): its Zig core gives bit-identical streams across OSes and CPUs, so training data regenerates identically on every machine; swap it in behind the injected std.Random where float math is also checked for cross-machine equality
+- [ ] Smartphone photos of sheets among real objects (desk items, pens, wood, tile), perspective and lighting (SCS) (context: docs/plan_context/synthetic-pages.md)
 - [ ] Layout baseline on 200 held-out synthetic pages (text weights): clean P 0.59 R 0.89 at IoU 0.5 (proportional P 0.88 R 0.97, monospace P 0.15 R 0.51); default damage P 0.50 R 0.78; read-page CER 4.6% clean, 28.0% damaged
 - [ ] Layout: thin weights (Thin, Hairline, Fira Two/Four) give zero lines on some pages; decide whether they belong in page training data
 - [ ] Deskew: level multi-column pages with unaligned baselines estimate up to 0.8 degrees of skew; mean error 0.33 degrees on damaged pages
@@ -64,7 +64,7 @@
 - [ ] Synthetic pages: some clean pages look far too loosely leaded (about 1.7x the type size by eye; drawn 1.15-1.45x, the ink-clearance push-down suspected); measure from truth and fix
 - [ ] Synthetic text: Gutenberg ASCII "--" becomes an em dash (and similar typesetting conventions) when rendered as print, for lines and pages
 - [ ] Synthetic pages next: illegible marking for destructive damage (tears, staples), reader marks, print processes, structure (drop caps, TOC leaders, mixed scripts)
-- [ ] LM weight per line (BDFN design: dialable layers): BnL prefers weight ~0.08, NOD 0.22 (both significant); scale the weight by how well the LM knows the line (per-character log probability of the best path, or detected language), judged on both sets (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] LM weight per line (SCS design: dialable layers): BnL prefers weight ~0.08, NOD 0.22 (both significant); scale the weight by how well the LM knows the line (per-character log probability of the best path, or detected language), judged on both sets (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Line confidence threshold: NOD prefers 0.7 (-0.09) but synthetic pages do not; needs a real-page tuning set apart from NOD (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] PDF lines next: degrade the crops with the synthetic damage pipeline; per-directory shares for --real; then a fine-tune vs ftx-bnl35
 - [ ] Layout: text wrapped beside a picture mid-paragraph (j013) reads the photo across its lines; a look-ahead window below row gaps in headingSplit fixed j013 (89 -> 17 edits) but cost damaged synthetic precision 0.78 -> 0.70 (window 4 lines: worse everywhere); needs a picture-side test, reverted
@@ -77,19 +77,19 @@
 - [ ] Speed: time Tesseract fast models against ocrz (best models: 2.29 s vs 0.93 s per page, one thread) (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Speed: throughput tail (322 NOD pages on 64 processes: 17.1 s vs Tesseract 19.8 s though CPU per page is 2.5x lower): find the slowest pages; per-worker RSS on 16 threads (418 MB)
 - [ ] Private track: gate covers only BnL lines of 8+ words (1,015 of 2,030 are shorter); consider a shorter n for short references
-- [ ] Private track: privacy issues (personal documents among PDFs, etc.) resolved in one final sweep (BDFN, 2026-10-22)
+- [ ] Private track: privacy issues (personal documents among PDFs, etc.) resolved in one final sweep (SCS, 2026-10-22)
 - [ ] Private track PDFs: exclude personal documents (the PDF shares mix them with books) before a full pass
-- [ ] Private track PDFs: trainer memory for a full pass (~365k lines, ~24 GB at 300 dpi in loadRealLines): keep each line zstd-compressed in memory via the sibling zstdz Zig package (BDFN); measured 11.5x at -9 (2.1 GB), ~45 us per line to decompress, bit-identical; build if the 50k-line fine-tune gains
+- [ ] Private track PDFs: trainer memory for a full pass (~365k lines, ~24 GB at 300 dpi in loadRealLines): keep each line zstd-compressed in memory via the sibling zstdz Zig package (SCS); measured 11.5x at -9 (2.1 GB), ~45 us per line to decompress, bit-identical; build if the 50k-line fine-tune gains
 - [ ] Private track PDFs: small-capitals fonts give lower-case truth for capital-shaped glyphs; decide a label policy (keep, case-fold, or drop by font name)
 - [ ] Private track: text-bearing photo prefilter on the Mac (after books and PDFs)
 - [ ] Record each model's track (public or private) in its provenance; a check refuses to export a private-track model for shipping
 - [ ] Word layer next: end-of-line junk (28 lines), recognizer+LM both wrong (143 lines, 438 edits) need new evidence (word-shape layer), not weights
 - [ ] Decode scaling: lattice decode is 1.5 ms/line on one thread but about 14 ms/line per thread at 32 threads (load average ~11); find the contention (allocator? arena per call?) before parallel decoding in read-page
-- [ ] Layered pipeline (BDFN): layout -> glyph lattice -> word layer -> ordering -> line joiner -> dehyphenator -> output with provenance; each layer separately tested, pluggable, weighted; LM decoder goes into read-page as the word layer (context: docs/plan_context/layered-pipeline.md)
+- [ ] Layered pipeline (SCS): layout -> glyph lattice -> word layer -> ordering -> line joiner -> dehyphenator -> output with provenance; each layer separately tested, pluggable, weighted; LM decoder goes into read-page as the word layer (context: docs/plan_context/layered-pipeline.md)
 - [ ] Confusable pairs: measured, a small share (4-5% of error regions; biggest is old-style 1 read as I, 220 on NOD); low priority: targeted synthetic lines plus a tracking (tight letter spacing) augmentation (context: docs/plan_context/layered-pipeline.md)
-- [ ] Train on real lines (BDFN: train on anything licensed for it): BnL antiqua+fraktur except the validation and test residues, then GT4HistOCR; trainer needs a real-line source mixed with synthetic
+- [ ] Train on real lines (SCS: train on anything licensed for it): BnL antiqua+fraktur except the validation and test residues, then GT4HistOCR; trainer needs a real-line source mixed with synthetic
 - [ ] Run 5: architecture 1 from scratch to step 16500 (unframed recipe, Fraktur fonts), compare with run4-final on validation
-- [ ] Language model (BDFN: whole-word and context layers): multilingual Romance+Germanic character LM plus word lexicon bonus in beam search; measure on BnL validation and private scans; ship as an optional data file (context: docs/plan_context/real-scan-accuracy.md)
+- [ ] Language model (SCS: whole-word and context layers): multilingual Romance+Germanic character LM plus word lexicon bonus in beam search; measure on BnL validation and private scans; ship as an optional data file (context: docs/plan_context/real-scan-accuracy.md)
 - [ ] Distribute the default LM file (7-gram min 10 4-bit, 10.8 MB; small 5-gram 2.5 MB) with releases and the WASM demo; it is built from Gutenberg and not in the repo
 - [ ] LM on junk lines: with an uncertain recognizer the LM writes plausible text (a random model reads "the" on a blank line); check pictures/ornaments that pass the page confidence filter
 - [ ] CLI decoding knobs (beam width, LM weight, lattice beam) only via the C ABI so far; add flags if a use appears
@@ -101,14 +101,14 @@
 - [ ] Polarity-blind layout: ink as strong deviation from the local median (either direction); tests on inverted and diagonal-seam pages; then drop the two-pass read (fe4125b)
 - [ ] Whole-word shape layer for low-confidence words: lexicon candidates scored by CTC forced alignment over the word's frames plus an ascender/descender profile match (own weight) plus LM context; measure on BnL validation with cost
 - [ ] BnL reference audit (review page, verdicts in its db): 21 truncation candidates; then a ~100-line random sample to estimate the key's own error rate; then lines where ocrz and Tesseract agree against the key
-- [ ] Exclude BDFN-confirmed bad references from scoring for every engine; rescore Tesseract and ocrz on the cleaned sets
-- [ ] Human baseline for muddled text: ~100 badly degraded real lines (BnL plus worst private crops), a review page, BDFN transcribes blind; measure human CER vs ocrz
+- [ ] Exclude SCS-confirmed bad references from scoring for every engine; rescore Tesseract and ocrz on the cleaned sets
+- [ ] Human baseline for muddled text: ~100 badly degraded real lines (BnL plus worst private crops), a review page, SCS transcribes blind; measure human CER vs ocrz
 - [ ] Report ocrz-paired with every future decoder comparison; consider a page-level bootstrap once eval line ids carry page ids
 - [ ] Fair speed comparison on the Mac: ocrz native build vs Apple Vision, same lines, one process
 - [ ] Learned line detector: page composer for synthetic pages, small U-Net line-core map, compared with findLines on held-out synthetic pages and the 145-page valid-word check (context: docs/plan_context/learned-line-detection.md)
 - [ ] Run 6: run 5 (from scratch, seed 31, 16500 steps) plus polarity 0.5 in training lines (half full inversions, half seams); compare on validation as scanned, inverted, half and diagonal
 - [ ] Page dewarping (book-spine curvature) as OCR preprocessing; saving corrected images is out of scope
-- [ ] Strip-and-re-OCR comparison on private scans; adjudicate disagreements by lexicon validity, BDFN for the rest
-- [ ] Ground-truth review page for BDFN to judge close calls
-- [ ] Tell BDFN "NEED MOAR DATA" when attic scans would help the verification set
-- [ ] Rename project to "orcz" (Optical Recognition of Characters in Zig): repo, binaries, C prefix, WASM, notify docscan and orchestrator (BDFN idea, deferred)
+- [ ] Strip-and-re-OCR comparison on private scans; adjudicate disagreements by lexicon validity, SCS for the rest
+- [ ] Ground-truth review page for SCS to judge close calls
+- [ ] Tell SCS "NEED MOAR DATA" when attic scans would help the verification set
+- [ ] Rename project to "orcz" (Optical Recognition of Characters in Zig): repo, binaries, C prefix, WASM, notify docscan and orchestrator (SCS idea, deferred)

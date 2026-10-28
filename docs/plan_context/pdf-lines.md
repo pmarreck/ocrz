@@ -1,6 +1,6 @@
 # Born-digital PDF lines (private track)
 
-Real page layouts with exact truth come from the born-digital PDFs in BDFN's
+Real page layouts with exact truth come from the born-digital PDFs in SCS's
 private collection: the PDF's text layer is the transcription and a 300 dpi
 grayscale rendering of the page is the image. Everything this produces stays
 in the gitignored `corpus/private/pdf-lines/` and only private-track models

@@ -4,7 +4,7 @@ Every input that shapes a trained model (recognizer weights, language models,
 label priors) is listed here before it is used, with its license and the
 duties it brings. The repository is private and all rights reserved
 (2026-10-21), and the models may be sold, so share-alike, non-commercial and
-no-training terms matter; a source with any of them needs BDFN's approval and a
+no-training terms matter; a source with any of them needs SCS's approval and a
 note here. Evaluation-only data (never trained on) is listed at the end.
 
 Whether a trained model is a derivative of its training data is legally
@@ -19,9 +19,9 @@ unsettled; the ledger exists so that what any model saw can be answered later.
 | Project Gutenberg books in `tools/text_corpus.manifest`: 45 mostly English books | Text of synthetic lines; character language model; label priors | US public domain | Strip Gutenberg headers and the trademark name (src/synth/text.zig does); public domain status outside the US is not guaranteed by Gutenberg | All models so far |
 | Project Gutenberg, 72 books added 2026-10-21 (12 each German, French, Dutch, Spanish, Italian, Portuguese; commit 042bcf6) | As above, multilingual | US public domain | As above | Models started after commit 042bcf6 (2026-10-21 09:33) |
 | BnL ground truth newspapers before 1878, antiqua lines outside the test and validation residues (17,252 lines; `tools/prepare-bnl-eval SPLIT=train`) | Real scanned training lines | CC0-1.0 | None | Run 6b and later |
-| Generated reader marks on transparent backgrounds (224 so far, 2026-10-21); generator, terms and cost in the untracked docs/private/ notes | Highlighter, pen and pencil marks and short handwritten notes laid over synthetic pages | See the private notes | Generated images are not committed; each batch is vetted by BDFN before use; handwritten text in a mark is a label only after vetting | None yet |
-| Every font on the two development machines (Linux: fontconfig's fonts, mostly nixpkgs `google-fonts` and `noto-fonts`; macOS: system, supplemental, downloaded and user-installed fonts), inventoried 2026-10-21; see "Font inventory" below | Glyph shapes for synthetic lines | Each font's own terms, recorded per face; 5,722 faces open, 881 unclear, none forbidding training | Per BDFN's font decision (INTENT.md): fonts are used for training only, never committed or shipped; an explicit no-training term would exclude a font | Models trained with `--font-list` (ft-expanded on) |
-| BDFN's private collection: about 1,000 EPUB and 1,200 PDF books, personal PDF documents, a text-file archive and a photo library, inventoried 2026-10-21 (locations in the untracked docs/private/ notes) | Private track only: EPUB text for the language model and synthetic lines; born-digital PDF pages with their text layer as exact truth; text-bearing photos with pseudo-labels | Private; mostly copyrighted | Never committed or shipped; models trained on it are private-track models; overlap with every evaluation set is removed before use; personal documents (letters, deeds, tickets) are not used as language-model text | None yet |
+| Generated reader marks on transparent backgrounds (224 so far, 2026-10-21); generator, terms and cost in the untracked docs/private/ notes | Highlighter, pen and pencil marks and short handwritten notes laid over synthetic pages | See the private notes | Generated images are not committed; each batch is vetted by SCS before use; handwritten text in a mark is a label only after vetting | None yet |
+| Every font on the two development machines (Linux: fontconfig's fonts, mostly nixpkgs `google-fonts` and `noto-fonts`; macOS: system, supplemental, downloaded and user-installed fonts), inventoried 2026-10-21; see "Font inventory" below | Glyph shapes for synthetic lines | Each font's own terms, recorded per face; 5,722 faces open, 881 unclear, none forbidding training | Per SCS's font decision (INTENT.md): fonts are used for training only, never committed or shipped; an explicit no-training term would exclude a font | Models trained with `--font-list` (ft-expanded on) |
+| SCS's private collection: about 1,000 EPUB and 1,200 PDF books, personal PDF documents, a text-file archive and a photo library, inventoried 2026-10-21 (locations in the untracked docs/private/ notes) | Private track only: EPUB text for the language model and synthetic lines; born-digital PDF pages with their text layer as exact truth; text-bearing photos with pseudo-labels | Private; mostly copyrighted | Never committed or shipped; models trained on it are private-track models; overlap with every evaluation set is removed before use; personal documents (letters, deeds, tickets) are not used as language-model text | None yet |
 
 ## Models
 
@@ -35,7 +35,7 @@ unsettled; the ledger exists so that what any model saw can be answered later.
 | run7 (from scratch, 2026-10-21) | Expanded font selection (as ft-expanded), the 117 Gutenberg books, BnL antiqua training lines; fonts in `run7.ocrz.fonts.tsv` |
 | ftx-ctl (2,000-step continuation of ft-expanded, 2026-10-22) | As ft-expanded; fonts in `ftx-ctl.ocrz.fonts.tsv` |
 | ftx-bnl35 (same continuation, BnL lines at real_fraction 0.35, 2026-10-22) | As ftx-ctl |
-| ftx-pdf (private track; same continuation, 2026-10-22) | As ftx-ctl plus 50,472 born-digital PDF lines from BDFN's private collection (overlap-gated); never shipped |
+| ftx-pdf (private track; same continuation, 2026-10-22) | As ftx-ctl plus 50,472 born-digital PDF lines from SCS's private collection (overlap-gated); never shipped |
 | 7-gram character language model (experimental) | The 45 Gutenberg books |
 | Multilingual character language model and lexicon, and its compact files (src/lm_file.zig; read by `ocrz --lm`) | The 117 Gutenberg books (45 plus the 72 multilingual ones); training books only, per tools/corpus_split.zig |
 
@@ -84,7 +84,7 @@ OFL, and that using OFL fonts in AI tools whose output is not a font is normal
 use; neither forbids training a recognizer. The macOS software license grants
 use of its fonts "to display and print content while running the Apple
 Software" and does not mention training, so macOS fonts are "unclear" and used
-per BDFN's decision. Microsoft's core fonts carry Monotype copyright lines and
+per SCS's decision. Microsoft's core fonts carry Monotype copyright lines and
 no training terms.
 
 Selection (`tools/select-fonts`, then `tools/instance-fonts`, then a render
@@ -116,11 +116,11 @@ them.
 | Source | License | Use |
 |---|---|---|
 | BnL antiqua test and validation residues (lines 1 and 10 mod 19) | CC0-1.0 | Test and tuning sets |
-| BDFN's private scans (corpus/private, never committed) | Private | Valid-word comparison against Tesseract |
+| SCS's private scans (corpus/private, never committed) | Private | Valid-word comparison against Tesseract |
 | Tesseract 5.5.3 with tessdata_best eng, deu, fra | Apache-2.0 | Reference engine |
 | Noisy OCR Dataset (NOD), Old Books: clean color and bilevel pages with ground truth (zenodo.org/records/5068735) | CC-BY-4.0 (attribution if results or data are published) | Out-of-source page-level test set |
 | NOD Old Books noise variants 03, 04, 06, 07, 08 (color) and 09, 10, 11 (bilevel): the same 322 pages with blur, weak ink, watermarks, scribbles, ink stains and salt-and-pepper noise (zenodo.org/records/5068735) | CC-BY-4.0 | Robustness test set |
 | IMPACT-BHL ground truth (2,165 pages of six natural-history books, 1708-1913, English, French, German, Latin; images from the Biodiversity Heritage Library; FineBooks copy at huggingface.co/datasets/finebooks/bhl-impact-gt) | CC-BY 3.0 (attribute IMPACT and BHL) | Page test set |
 | Tapuscorpus (HTR-United; 154 pages of French typewritten documents 1896-1984 from Gallica, the Archives nationales, BLJD and Europeana; github.com/HTR-United/tapuscorpus) | CC-BY 4.0 | Line test set (typewritten and printed lines from the ALTO boxes) |
 | UNLV-ISRI OCR test data, 3B sets bus, doe3, mag, news (1,385 English pages: business letters, typewritten DOE reports, magazines, newspapers; sourceforge.net/projects/isri-ocr-evaluation-tools-alt) | Apache 2.0 (Google Code archive project metadata) | Page test set, read zone by zone as Tesseract's UNLV tests do |
-| Apple Vision (macOS 26 Vision framework, run on BDFN's Mac) | Apple software license; used only to produce comparison readings | Reference engine |
+| Apple Vision (macOS 26 Vision framework, run on SCS's Mac) | Apple software license; used only to produce comparison readings | Reference engine |

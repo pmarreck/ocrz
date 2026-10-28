@@ -146,7 +146,7 @@ false-positive rate honest.
 Real data: the BnL antiqua set ocrz uses is cut into lines, so it gives no
 page-level labels. Candidate page-level sets (cBAD/READ-BAD, Kraken and
 eScriptorium datasets, BnL ALTO pages with line coordinates) need a license
-check before use (unverified; ask BDFN). Private scans can be used for
+check before use (unverified; ask SCS). Private scans can be used for
 evaluation only, never for training or committed annotations.
 
 ## 5. Risks and first experiment

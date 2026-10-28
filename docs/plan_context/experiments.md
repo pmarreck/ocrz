@@ -1,6 +1,6 @@
 # Experiment program (2026-10-23)
 
-BDFN's direction: every statistically significant fraction of a percent now
+SCS's direction: every statistically significant fraction of a percent now
 counts, so ideas are screened as cheap matched experiments, the promising ones
 combined, and the combination confirmed in a full retrain with two seeds.
 

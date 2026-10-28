@@ -1,6 +1,6 @@
 # Layered reading pipeline
 
-Proposed by BDFN on 2026-10-21. Reading is treated as a chain of separate
+Proposed by SCS on 2026-10-21. Reading is treated as a chain of separate
 transformations. Each one can be tested on its own, swapped out, and weighted.
 Each layer passes its findings and its evidence up to the next.
 
@@ -32,12 +32,12 @@ example Kaldi's composition of acoustic, lexicon and grammar models.
 
 ## Decisions
 
-- Close design choices are settled by experiment, not argument (BDFN). The
+- Close design choices are settled by experiment, not argument (SCS). The
   recognizer-to-word-layer contract is decided by two parallel experiments,
   lattice against top-k per position. Each reports oracle CER, decoded CER,
   bytes per line and time over BnL validation, with the decoder settings held
   fixed.
-- Provenance is kept by confidence band (BDFN). Standard mode drops the
+- Provenance is kept by confidence band (SCS). Standard mode drops the
   evidence for decisions that were clear, and keeps it for the ambiguous
   ones, which ride along to inform the higher layers. Debug mode keeps
   everything. "Clear" is measured by the margin between the best and second
@@ -49,7 +49,7 @@ example Kaldi's composition of acoustic, lexicon and grammar models.
   in debug mode regenerates it. Confidently wrong readings are found by
   scoring against ground truth and by calibration checks (does a 99% margin
   mean 99% correct?), then traced that way.
-- RTL detection combines two cues (BDFN): the line's alignment within its
+- RTL detection combines two cues (SCS): the line's alignment within its
   column (right-aligned among left-aligned lines) and its characters (glyph
   recognizer output in a Hebrew or Arabic script). Neither alone suffices:
   right-aligned English exists (dates, signatures), and justified RTL text has

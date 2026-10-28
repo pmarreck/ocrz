@@ -2,10 +2,10 @@
 
 ## Mandate
 
-The project owner (BDFN, Benevolent Dictator For Now) directed, verbatim:
+The project owner (SCS, Senior Construct Swarmlord) directed, verbatim:
 "start a new OCR project to beat Tesseract, in Zig… call it… ocrz".
 
-BDFN later added (2026-10-20) that ocrz should train its own recognition
+SCS later added (2026-10-20) that ocrz should train its own recognition
 model, aiming past Tesseract toward existing OCR models generally, and that
 the project is public: "We are going to strut just what the two of us are
 capable of."
@@ -26,7 +26,7 @@ capable of."
   agreed corpora, then wins on speed, binary size and memory.
 - A WebAssembly build as a first-class target, alongside native builds for the
   five fleet platforms.
-- (BDFN, 2026-10-21) Match or exceed humans at reading muddled text (smudged,
+- (SCS, 2026-10-21) Match or exceed humans at reading muddled text (smudged,
   broken, faded or blurred print) while remaining fast, and keep driving the
   error rate toward 0%. A machine can know every word that fits a smudge,
   where a given reader may not. Reliability's utility is nonlinear: near 0%
@@ -56,25 +56,25 @@ capable of."
   evaluation corpora whose ground truth the engine's author did not write.
 - Corpus-level error rates aggregate edit counts, sum(edits) / sum(reference
   length), as computed by `src/metrics.zig`.
-- Close calls in ground truth go to BDFN as the final human judge.
+- Close calls in ground truth go to SCS as the final human judge.
 - Every accuracy change is reported with its cost in time, memory or size
   ("this adds X points of accuracy at Y% more time"), and small differences
   with a paired significance test or an independent confirmation set.
-- The human baseline for muddled text is measured, not assumed: BDFN
+- The human baseline for muddled text is measured, not assumed: SCS
   transcribes a fixed set of badly degraded real lines blind, and ocrz is
   compared with that human error rate.
 - Evaluation pages never appear in training data.
 - Text layers already present in scanned PDFs come from other OCR engines,
   so they are not ground truth. They locate disagreements. A disagreement is
   settled in favor of the reading that forms valid words in the language
-  (BDFN: "it will produce words that are actual English, from the same
+  (SCS: "it will produce words that are actual English, from the same
   scan"). Cases a lexicon cannot settle, such as proper nouns, two valid but
   different words, or real-word errors like "modern" read as "modem", go to
-  BDFN.
+  SCS.
 - Private scans never enter the repository; a `./test` gate rejects tracked
   files under `corpus/private/` and unlisted image or PDF files.
 
-## Decisions (BDFN, 2026-10-20)
+## Decisions (SCS, 2026-10-20)
 
 - Claim: ocrz aims to be "the best small CPU/WASM engine in existence",
   measured as accuracy for a given model size and CPU time. Beating
@@ -85,21 +85,21 @@ capable of."
   orchestration agents first. They run at idle CPU priority
   (`chrt --idle 0 nice -n 19`), so other projects' builds and CI keep
   their normal speed.
-- License: all rights reserved, repository private (BDFN, 2026-10-21): the
+- License: all rights reserved, repository private (SCS, 2026-10-21): the
   aim is to exceed existing engines and evaluate the model's value before
   deciding what to publish. Earlier commits were public under MIT.
 - Every training source is logged in docs/training_sources.md (license,
   duties, which models used it) before it is used. Public-domain, CC0, CC-BY
   and OFL/Apache fonts are acceptable; share-alike (CC BY-SA), non-commercial
-  or no-training terms need BDFN's approval first.
-- Fonts (BDFN, 2026-10-21): every font available on the development machines
+  or no-training terms need SCS's approval first.
+- Fonts (SCS, 2026-10-21): every font available on the development machines
   may be used for training, including operating-system and commercial fonts,
   with per-file provenance (source, family, the font's own copyright and
   license fields, file hash) and a per-model record of which fonts it saw.
   When a font's terms do not clearly address training, it is used. A font
   whose license text explicitly forbids training or machine learning is
   excluded and its exclusion logged. Font files are never committed.
-- Synthetic ground truth (BDFN, 2026-10-21): rendered text with exact labels,
+- Synthetic ground truth (SCS, 2026-10-21): rendered text with exact labels,
   degraded the way real documents are, is the main source of exact training
   truth. Because synthetic gains have failed to carry over to real scans
   before (training-time framing), every synthetic change is accepted only on
@@ -109,14 +109,14 @@ capable of."
   browning and yellowing of old books and newspapers.
 - Non-text imagery (newspaper halftones, photos, line art) must be detected
   and not recognized as text.
-- Keep evidence (BDFN, 2026-10-21): to the extent it makes sense, no layer
+- Keep evidence (SCS, 2026-10-21): to the extent it makes sense, no layer
   discards information a later layer or a later investigation could use.
   Output keeps what was printed (quotation-mark styles, line geometry,
   hyphens); normalized forms are added views, never replacements. Where
   evidence is trimmed for size, a compact summary remains and the full
   record can be regenerated deterministically in debug mode.
 
-- Private training track (BDFN, 2026-10-21): BDFN's own book, document and
+- Private training track (SCS, 2026-10-21): SCS's own book, document and
   photo collections may be used for training, but only in a separate,
   local-only track. Their files, extracted text, page images and the models
   trained on them never enter the repository and are never shipped; locations
