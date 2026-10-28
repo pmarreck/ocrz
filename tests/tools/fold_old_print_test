@@ -13,6 +13,9 @@ expect "superscript e elsewhere is dropped" "$(fold 'eͤx')" "ex"
 expect "hyphen forms" "$(fold 'Wort⸗ Roy¬')" "Wort- Roy-"
 expect "ligature code points" "$(fold 'ﬀ ﬁ ﬂ ﬃ ﬄ ﬅ ﬆ')" "ff fi fl ffi ffl st st"
 expect "abbreviation q and p" "$(fold 'ꝗ ꝙ ꝑ ꝓ')" "q q p p"
+expect "MUFI and OCR-D private-use ligatures" "$(fold $'\uF502 \uEADA \uEBA2 \uEBA6 \uEBA7 \uEBA5 \uF4F9 \uEEC4 \uEEDC \uEEC5 \uF534 \uF533 \uF532 \uF537 \uF535 \uEFA1')" "ch st si ss ssi sp ll ck tz ct us is as ta Qu æ"
+expect "private-use letters with e above are umlauts" "$(fold $'\uE72Bber \uE42Cpfel \uE644l')" "über äpfel öl"
+expect "other private-use code points are left" "$(fold $'\uF50E \uF2E8')" $'\uF50E \uF2E8'
 expect "other text unchanged" "$(fold 'Daß Æsop œuvre café Hello, 1603 —')" "Daß Æsop œuvre café Hello, 1603 —"
 expect "line breaks kept" "$(printf 'a\nſ\n' | "$ROOT/tools/fold-old-print" | od -An -c | tr -s ' ')" " a \n s \n"
 [[ $failures -eq 0 ]]

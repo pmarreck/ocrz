@@ -4,13 +4,29 @@
 -- character set: long s and r rotunda to s and r, a superscript e over a, o
 -- or u to the umlaut (dropped elsewhere), the double oblique hyphen and the
 -- line-end not sign to "-", ligature code points to their letters, and the
--- abbreviation forms of q and p to q and p. Everything else, including
--- æ, œ and ß, is left as it is. Reads stdin, writes stdout.
+-- abbreviation forms of q and p to q and p, and the private-use ligatures
+-- and letters of early-modern transcriptions (below) likewise. Everything
+-- else, including æ, œ and ß, is left as it is. Reads stdin, writes stdout.
 local map = {
 	["ſ"] = "s", ["ꝛ"] = "r", ["⸗"] = "-", ["¬"] = "-",
 	["ﬀ"] = "ff", ["ﬁ"] = "fi", ["ﬂ"] = "fl", ["ﬃ"] = "ffi", ["ﬄ"] = "ffl", ["ﬅ"] = "st", ["ﬆ"] = "st",
 	["ꝗ"] = "q", ["ꝙ"] = "q", ["ꝑ"] = "p", ["ꝓ"] = "p",
 }
+-- Private-use code points that early-modern transcriptions use (OCR-D level 3,
+-- MUFI): ligatures as their letters, letters with e above as umlauts. Names
+-- from the MUFI character recommendation 4.0 and the OCR-D coordination
+-- committee's encoding table (gt-guidelines, ocr_d_koordinationsgremium_codierung).
+-- Abbreviation forms and signs without one modern spelling stay as they are.
+local private = {
+	[0xF502] = "ch", [0xEADA] = "st", [0xEBA2] = "si", [0xEBA6] = "ss", [0xEBA7] = "ssi", [0xEBA5] = "sp",
+	[0xF4F9] = "ll", [0xEEC4] = "ck", [0xEEDC] = "tz", [0xEEC5] = "ct", [0xF534] = "us", [0xF533] = "is",
+	[0xF532] = "as", [0xF537] = "ta", [0xF535] = "Qu", [0xEFA1] = "æ",
+	[0xE72B] = "ü", [0xE42C] = "ä", [0xE644] = "ö",
+}
+local function utf8char(c)
+	return string.char(0xE0 + math.floor(c / 4096), 0x80 + math.floor(c / 64) % 64, 0x80 + c % 64)
+end
+for cp, s in pairs(private) do map[utf8char(cp)] = s end
 local umlaut = { a = "ä", o = "ö", u = "ü", A = "Ä", O = "Ö", U = "Ü" }
 local e_above = "\205\164" -- U+0364 combining Latin small letter e
 local text = io.read("*a")
