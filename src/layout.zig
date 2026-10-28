@@ -445,6 +445,19 @@ const Analyzer = struct {
 		return @max(self.line_height, self.word_space * gutter_word_space_tenths / 10);
 	}
 
+	/// Narrowest gutter of tightly set columns: a word space, or half a line
+	/// height when no word space was measured. Narrower than `columnGap`, it
+	/// must run down `narrow_gutter_lines` (gutterQualifies).
+	fn narrowColumnGap(self: *const Analyzer) u32 {
+		return @max(@max(self.word_space, self.line_height / 2), 1);
+	}
+
+	/// Line heights of rows a gutter narrower than `columnGap` needs text on
+	/// both sides of: word spaces of proportional text line up over a few
+	/// lines by chance, never over a dozen (a three-column gothic index sets
+	/// its columns 1.3 word spaces apart, SETAF Bible index).
+	const narrow_gutter_lines = 12;
+
 	/// Word spaces a gutter must exceed, in tenths.
 	const gutter_word_space_tenths = 17;
 	/// A gutter flanked by fewer than `long_gutter_lines` lines must exceed
@@ -677,6 +690,7 @@ const Analyzer = struct {
 		if ((r.y1 - r.y0) * 2 <= self.line_height * 3) return end - start >= line_gap_lines * self.line_height;
 		const wide = end - start >= wide_gutter_lines * self.line_height;
 		const flanked = self.flankedRows(r, start, end) * 2;
+		if (end - start < self.columnGap()) return flanked >= self.line_height * narrow_gutter_lines * 2 and !self.tableSide(start - r.x0) and !self.tableSide(r.x1 - end);
 		if (flanked <= self.line_height * 3) return wide;
 		if (flanked < self.line_height * long_gutter_lines * 2 and (end - start) * 10 < self.word_space * short_gutter_word_space_tenths) return false;
 		const table = self.tableSide(start - r.x0) or self.tableSide(r.x1 - end);
@@ -724,9 +738,10 @@ const Analyzer = struct {
 		const r = self.trim(region) orelse return;
 		const column_gap = self.columnGap();
 		const block_gap = self.line_height * 3 / 2;
-		const v = self.widestGap(r, true, column_gap);
+		const v = self.widestGap(r, true, self.narrowColumnGap());
 		const h = self.widestGap(r, false, 0);
-		const v_score: f32 = if (v) |g| @as(f32, @floatFromInt(g.end - g.start)) / @as(f32, @floatFromInt(column_gap)) else 0;
+		// A narrow gutter (gutterQualifies) counts as one of `column_gap`.
+		const v_score: f32 = if (v) |g| @max(1, @as(f32, @floatFromInt(g.end - g.start)) / @as(f32, @floatFromInt(column_gap))) else 0;
 		const h_score: f32 = if (h) |g| @as(f32, @floatFromInt(g.end - g.start)) / @as(f32, @floatFromInt(block_gap)) else 0;
 		if (v_score >= 1 and v_score >= h_score) {
 			const g = v.?;
@@ -1306,6 +1321,37 @@ test "two columns are read column by column" {
 	try testing.expectEqual(@as(usize, 5), lines.len);
 	for (left, lines[0..2]) |t, l| try expectNear(t, l, 6);
 	for (right, lines[2..5]) |t, l| try expectNear(t, l, 6);
+}
+
+test "tightly set columns whose gutters are narrower than a line height are read column by column" {
+	// A three-column gothic index (SETAF Bible index, pages 838-842): gutters
+	// of 1.3 to 1.5 word spaces, under a line height, but blank down sixty
+	// lines, where word spaces of proportional text never line up. Read as
+	// one column, each line ran across all three.
+	const page = try blankPage(testing.allocator, 680, 520);
+	defer page.deinit(testing.allocator);
+	var prng = std.Random.DefaultPrng.init(5);
+	const random = prng.random();
+	const column_x = [_]u32{ 20, 234, 448 };
+	const column_width = 200;
+	for (column_x) |x0| for (0..16) |i| {
+		const y: u32 = @intCast(20 + 30 * i);
+		var x = x0;
+		while (x < x0 + column_width) {
+			const width = @min(6 * random.intRangeAtMost(u32, 3, 9) + 2, x0 + column_width - x);
+			drawLine(page, .{ .x = x, .y = y, .width = width, .height = 20 });
+			x += width + 10;
+		}
+	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 48), lines.len);
+	for (lines, 0..) |l, i| {
+		const x0 = column_x[i / 16];
+		try testing.expect(l.x + 4 >= x0 and l.x <= x0 + 4);
+		try testing.expect(l.x + l.width <= x0 + column_width + 4);
+		try testing.expectEqual(@as(u32, @intCast(20 + 30 * (i % 16))), l.y);
+	}
 }
 
 test "a wide word space above a paragraph's short last line is not a gutter" {

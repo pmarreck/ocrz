@@ -845,3 +845,22 @@ become: Tesseract script models 16.92% (was 19.93%), collection languages
 are without this folding. Remaining large letter errors on these pages:
 long s read as f (5,644; the charset has no long s), and recognition of
 Fraktur and early-modern type generally.
+
+## Narrow gutters of tightly set columns
+
+The SETAF Bible index (three tuning pages, 74% CER against Tesseract's 25%)
+is set in three gothic columns 34 and 40 pixels apart, with a line height of
+54 and a word space of 27: the gutters are 1.3 to 1.5 word spaces, below the
+one-line-height floor of `columnGap`, so every line was read across all
+three columns. A gap at least a word space wide (half a line height when no
+word space is measured) now counts as a gutter when text flanks it over 12
+line heights of rows, and neither side is a table's. Proportional word
+spaces never stay aligned that long.
+
+Against a1b96db, MUFI-folded: historical tuning pages 23.87% -> 23.60%
+(-0.28, CI -0.57 to -0.04, p 0.007; the three index pages 74% -> 61%, a
+Pradon page 22.9% -> 8.8%; 63 pages better by 3,532 edits, 51 worse by 440,
+none by more than 9). Tuning UNLV (ISRI) -0.004 (p 0.46), BHL -0.049
+(p 0.41), NOD, BnL and Tapuscorpus unchanged. What remains on the index
+pages: 80 of their 213 line boxes are in the dark scanner-bed strips beside
+the page, and the gothic type itself.
