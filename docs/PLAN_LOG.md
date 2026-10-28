@@ -92,3 +92,7 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and core…] Training admission: Mechatron Prime granted the ocrz_training label (18,000 s) for the 6,000-step sweep profile and one full 16,500-step run of architecture 13 or 16; one GPU training job at a time (done 2026-10-23 23:10 EDT)
 - [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and core… › Larger held-out sets: more BnL validation lines and NOD page…] Tapuscorpus (4,329 French typewritten lines, CC-BY 4.0): ocrz 16.50% -> 10.91% after trimming loose line crops, Tesseract 11.76% (done 2026-10-23 23:35 EDT)
 - [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and core…] Decoder: punctuation inside numbers is LM-neutral (a separator costs the likeliest digit; the digit after it is scored without it): Tapuscorpus 10.912% -> 10.888%, UNLV 4.368% -> 4.302%, BHL +0.008 (context: docs/plan_context/experiments.md) (done 2026-10-24 01:30 EDT)
+
+## Retired 2026-10-27
+
+- [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and cores…] Decoder: the LM is neutral between straight and typographic quotes (family probability; context folded): Tapuscorpus 10.888% -> 10.582% (context: docs/plan_context/experiments.md) (done 2026-10-24 01:50 EDT)

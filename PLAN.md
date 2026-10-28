@@ -19,7 +19,6 @@
 	- [ ] Tables whose header and row blocks show overlapping gutters read row by row again (UNLV doe3 5680_016, +73 edits since the drifting-gutter cut)
 	- [ ] Decoder: the LM rewrites elided French (m'a-t'entendu) (BHL B. -> 1. not reproduced: 1,983 digit-dot words read vs 2,004 in truth, 2026-10-24)
 	- [ ] Feedback latency: build-budget slot waits dominate small iterations (beam unit tests 7m35s wall for 53 s CPU, a build 4m02s for 8 s CPU, while the GPU sweep holds a slot); measure queue vs compile vs run per step and reuse one admitted build phase
-	- [x] Decoder: the LM is neutral between straight and typographic quotes (family probability; context folded): Tapuscorpus 10.888% -> 10.582% (context: docs/plan_context/experiments.md) (done 2026-10-24 01:50 EDT)
 	- [x] Typewriter faces keep straight quotes in synthetic lines: Tapuscorpus -0.28 and -0.35 on two seed pairs (ea1c616) (context: docs/plan_context/experiments.md) (done 2026-10-24 04:25 EDT)
 	- [x] Lines kept from the inverted pass are read where the line they replace was (NOD h011, UNLV -0.046) (context: docs/plan_context/experiments.md) (done 2026-10-24 04:45 EDT)
 	- [ ] Typewriter spacing on Tapuscorpus (856 spacing edits vs Tesseract's 109): monospace weight 3 does not replicate; letter-spaced titles at 0.03 raise spacing edits but help BnL and NOD on both seeds (context: docs/plan_context/experiments.md); next: gaps inside words
@@ -34,6 +33,7 @@
 	- [ ] Scaling sweep: width and depth at 0.5x/1x/2x/4x parameters; error vs lines/s; Tesseract's speed as the bar, 8-10 MB as the size ceiling
 	- [ ] Input height 48 and 64 vs 32
 	- [x] Q8 weight storage: model format version 2 and ocrz-quantize; full-a13 8.8 MB -> 2.48 MB at no measured accuracy cost (context: docs/plan_context/experiments.md) (done 2026-10-24 04:20 EDT)
+	- [ ] Holdout finding: ocrz 4.73% vs Tesseract 1.77% on unseen modern print; the 2026-10-24 layout tuning did not carry over, the gap pruning did; find the main cause on the tuning sets (recognizer vs layout), e.g. read the tuning UNLV zones with Tesseract's line boxes (context: docs/plan_context/holdout.md)
 	- [ ] Sealed holdout (SCS, 2026-10-27): UNLV legal/rep/spn/doe2 (1,204 pages) scored only as totals by tools/holdout-score; first runs: Tesseract best, ocrz before and after the layout tuning; still needed: a historical-print holdout (OCR-D ground truth or similar; license to check) (context: docs/plan_context/holdout.md)
 	- [ ] Page-level speed benchmark against Tesseract (SCS, 2026-10-27): the 76 ms vs 128 ms per line figure timed one process per line, so it mixes startup and model loading with reading; measure whole pages and a warm process, startup separately, on an idle machine
 	- [x] Phantom one-letter words in blank gaps: a 2-nat lattice beam inside runs of 16+ blank frames; UNLV -0.188, NOD -0.033, BHL -0.048, BnL and Tapuscorpus unchanged (context: docs/plan_context/experiments.md) (done 2026-10-27 22:05 EDT)
