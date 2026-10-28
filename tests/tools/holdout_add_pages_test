@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# tools/holdout-add-pages: ground-truth pages (PAGE-XML or ALTO plus their
+# images) become sealed holdout pages, $HOLDOUT_DIR/pages/COLL/ID.pgm and
+# ID.gt.txt, without printing any page's text.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/holdout-add-pages-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+src="$work/source data"
+mkdir -p "$src/book one/GT-PAGE" "$src/book two"
+magick -size 40x20 xc:white "$src/book one/GT-PAGE/p 1.tif"
+magick -size 30x10 xc:gray "$src/book two/f2.jpg"
+# PAGE names its image relative to the book directory, ALTO by file name.
+cat > "$src/book one/GT-PAGE/p 1.xml" << 'EOF'
+<PcGts><Page imageFilename="GT-PAGE/p 1.tif"><TextRegion id="r"><TextLine id="l"><TextEquiv><Unicode>Erſte Zeile</Unicode></TextEquiv></TextLine></TextRegion></Page></PcGts>
+EOF
+cat > "$src/book two/f2.xml" << 'EOF'
+<alto><Description><sourceImageInformation><fileName>f2.jpg</fileName></sourceImageInformation></Description>
+<Layout><Page><PrintSpace><TextBlock><TextLine><String CONTENT="Le"/><String CONTENT="Roy"/></TextLine></TextBlock></PrintSpace></Page></Layout></alto>
+EOF
+h="$work/hold out"
+out="$(HOLDOUT_DIR="$h" "$ROOT/tools/holdout-add-pages" coll "$src/book one/GT-PAGE/p 1.xml" "$src/book two/f2.xml" 2> "$work/err")"
+expect "exit status" "$?" "0"
+expect "silent on stderr" "$(cat "$work/err")" ""
+expect "reports a count, no page text" "$out" "coll: 2 pages"
+expect "page ids from the book directory and file" "$(cd "$h/pages/coll" && ls | tr '\n' ' ')" "book_one_p_1.gt.txt book_one_p_1.pgm book_two_f2.gt.txt book_two_f2.pgm "
+expect "truth text of the PAGE page" "$(cat "$h/pages/coll/book_one_p_1.gt.txt")" "Erſte Zeile"
+expect "truth text of the ALTO page" "$(cat "$h/pages/coll/book_two_f2.gt.txt")" "Le Roy"
+expect "images become 8-bit grayscale PGM" "$(head -c 2 "$h/pages/coll/book_two_f2.pgm") $(magick identify -format "%w %h %z" "$h/pages/coll/book_two_f2.pgm")" "P5 30 10 8"
+# Rerunning adds nothing new and leaves the pages as they were.
+before="$(find "$h/pages/coll" -type f -exec cksum {} + | sort)"
+HOLDOUT_DIR="$h" "$ROOT/tools/holdout-add-pages" coll "$src/book one/GT-PAGE/p 1.xml" "$src/book two/f2.xml" > /dev/null 2>&1
+expect "a rerun leaves the pages unchanged" "$(find "$h/pages/coll" -type f -exec cksum {} + | sort)" "$before"
+# A page whose image is missing fails the run and is named; others are kept.
+cat > "$src/book two/f3.xml" << 'EOF'
+<alto><Description><sourceImageInformation><fileName>f3.jpg</fileName></sourceImageInformation></Description><Layout><Page><PrintSpace><TextBlock><TextLine><String CONTENT="x"/></TextLine></TextBlock></PrintSpace></Page></Layout></alto>
+EOF
+HOLDOUT_DIR="$h" "$ROOT/tools/holdout-add-pages" coll2 "$src/book two/f2.xml" "$src/book two/f3.xml" > /dev/null 2> "$work/err"
+expect "missing image: exit 1" "$?" "1"
+expect "missing image: named" "$(grep -c 'f3.xml' "$work/err")" "1"
+expect "missing image: no half-written page" "$(ls "$h/pages/coll2" | tr '\n' ' ')" "book_two_f2.gt.txt book_two_f2.pgm "
+# A page with no text cannot be scored and is left out, with a count.
+cat > "$src/book two/f4.xml" << 'EOF'
+<alto><Description><sourceImageInformation><fileName>f2.jpg</fileName></sourceImageInformation></Description><Layout><Page><PrintSpace/></Page></Layout></alto>
+EOF
+out="$(HOLDOUT_DIR="$h" "$ROOT/tools/holdout-add-pages" coll3 "$src/book two/f4.xml" "$src/book two/f2.xml" 2> /dev/null)"
+expect "empty page: left out and counted" "$out" "coll3: 1 pages (1 without text left out)"
+HOLDOUT_DIR="$h" "$ROOT/tools/holdout-add-pages" "bad/name" "$src/book two/f2.xml" > /dev/null 2>&1
+expect "collection names are plain: exit 2" "$?" "2"
+
+[[ $failures -eq 0 ]]

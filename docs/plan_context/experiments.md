@@ -586,6 +586,12 @@ change: this is the convention each collection's ground truth uses. BHL
 numbers before this entry are with lower. Tesseract best on BHL: 6.64%
 (Conchologia 9.77%, Birds 3.40%, Piscium 14.69%).
 
+BHL is a tuning set: its worst pages were inspected and layout rules written
+for them, and this scoring convention was chosen on it. The 5.60% vs 6.64%
+comparison is therefore a tuning-set figure. The UNLV holdout is modern print
+and cannot confirm it; an old-book holdout is needed first
+(docs/plan_context/holdout.md).
+
 ## Screen: typewriter strikes on half the monospaced lines (fa13-strk vs fa13-tw)
 
 Seed 31: Tapuscorpus -0.053 (p 0.086), BnL -0.007, NOD +0.024 (n.s.). Seed 32:
@@ -635,3 +641,43 @@ Seed 32: Tapuscorpus +0.107 (p 0.007), BnL -0.029, NOD -0.041 (n.s.), BHL
 Æ 230; controls 893/297/46 and 978/297/49, ligature runs 896/296/46 and
 1003/301/45). Æ is mostly in small-capital headings, which the option rarely
 draws in capitals. Not adopted at 0.1.
+
+## Diagnostic: tuning UNLV zones slightly blurred before reading
+
+Why ocrz trails Tesseract on modern print: if the recognizer were trained on
+too few black-and-white (bilevel) lines, softening the bilevel UNLV scans
+would help. Each tuning zone was blurred (Gaussian sigma 0.7) and read with
+the gap-pruning build, ft-expanded and the public LM, ISRI wildcard scoring:
+
+| Set | Change (points) |
+|---|---|
+| bus | -0.179 (p 0.0002) |
+| doe3 | -0.015 |
+| mag | -0.193 (p 0.17) |
+| news | -0.061 (p 0.09) |
+| all | -0.081 (CI -0.207 to 0.051, p 0.24) |
+
+All sets: 2.997% -> 2.917%. A weak sign only, significant on bus alone;
+it suggests rather than shows a bilevel mismatch (training draws bilevel at
+0.25). Candidate screen: profile.bilevel 0.5.
+
+## Diagnostic: ocrz reading the lines Tesseract finds (tuning UNLV)
+
+To split the modern-print gap into line finding and recognition, every
+tuning UNLV zone was read by Tesseract best (eng, psm 6) for its hOCR line
+boxes only, and ocrz (gap-pruning build, ft-expanded, public LM) read each
+box (padded 4 px) with read-line. ISRI wildcard scoring, 1,385 pages:
+
+| Set | ocrz, own lines | ocrz, Tesseract's lines | Tesseract |
+|---|---|---|---|
+| bus | 2.039% | 1.692% | 0.862% |
+| doe3 | 3.945% | 4.321% | 1.532% |
+| mag | 2.502% | 2.128% | 1.452% |
+| news | 1.459% | 1.663% | 1.343% |
+| all | 2.997% | 3.097% | 1.409% |
+
+Tesseract's lines are no better for ocrz overall (+0.099, CI -0.202 to
+0.392, p 0.51), and ocrz on them still trails Tesseract by 1.69 points (CI
+1.44 to 1.96). The gap is recognition. doe3 (typewritten reports) is most
+of it; on bus and mag, Tesseract's boxes help ocrz by about 0.35 points,
+so line finding is a smaller second cause there.

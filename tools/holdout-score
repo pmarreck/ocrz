@@ -1,70 +1,111 @@
 #!/usr/bin/env bash
 # Score a run on the sealed holdout: pages no layout rule, setting or training
-# choice was tuned on (docs/plan_context/holdout.md). Reads every zone under
-# $HOLDOUT_DIR/unlv/zones/COLL/ with ocrz read-page (OCRZ OPTIONs passed
-# through) or with Tesseract (--tesseract, languages from TESS_LANG, tessdata
-# from TESSDATA_PREFIX), joins each page's zones in order and scores the page
-# against COLL.3B/**/PAGE.3B.txt as the ISRI accuracy tool does ('~' is
-# unreadable, matching anything and not counted). Prints only each
-# collection's and the total CER, and with --against NAME one paired line;
-# per-page results stay in $HOLDOUT_DIR/runs/NAME.tsv for paired comparisons
-# and are not to be read page by page. Every run is appended to
-# $HOLDOUT_DIR/ledger.tsv. A run name is used once.
-# OCRZ_READER reads with another ocrz build (scoring always uses $OCRZ_BIN_DIR).
-# Usage: tools/holdout-score NAME [--against NAME] [--tesseract] [OCRZ OPTION...]
+# choice was tuned on (docs/plan_context/holdout.md). Two suites:
+#   unlv (default): every zone under $HOLDOUT_DIR/unlv/zones/COLL/, joined per
+#     page in order and scored against COLL.3B/**/PAGE.3B.txt as the ISRI
+#     accuracy tool does ('~' is unreadable, matching anything, not counted).
+#   pages: whole pages $HOLDOUT_DIR/pages/COLL/ID.pgm against ID.gt.txt
+#     (tools/holdout-add-pages), scored folded (tools/fold-old-print and
+#     quotation marks, the comparison that does not charge a model's
+#     character set) and raw (as transcribed).
+# Reads with ocrz read-page (OCRZ OPTIONs passed through) or with Tesseract
+# (--tesseract; languages from TESS_LANG, else a pages collection's
+# tesseract-lang file, else eng; tessdata from TESSDATA_PREFIX). Prints only
+# each collection's and the total CER, and with --against NAME one paired
+# line; per-page results stay in $HOLDOUT_DIR/runs/NAME.tsv (pages: folded;
+# NAME.raw.tsv raw) for paired comparisons and are not to be read page by
+# page. Every run is appended to $HOLDOUT_DIR/ledger.tsv. A run name is used
+# once. OCRZ_READER reads with another ocrz build (scoring always uses
+# $OCRZ_BIN_DIR).
+# Usage: tools/holdout-score NAME [--suite unlv|pages] [--against NAME] [--tesseract] [OCRZ OPTION...]
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${OCRZ_BIN_DIR:-$ROOT/zig-out/bin}"
 H="${HOLDOUT_DIR:-$ROOT/corpus/cache/holdout}"
-usage() { echo "usage: holdout-score NAME [--against NAME] [--tesseract] [OCRZ OPTION...]" >&2; exit 2; }
+usage() { echo "usage: holdout-score NAME [--suite unlv|pages] [--against NAME] [--tesseract] [OCRZ OPTION...]" >&2; exit 2; }
 name="${1:-}"
 [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || usage
 shift
-against="" engine=ocrz
+against="" engine=ocrz suite=unlv
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--against) [[ $# -ge 2 ]] || usage; against="$2"; shift 2 ;;
+		--suite) [[ $# -ge 2 && ( "$2" == unlv || "$2" == pages ) ]] || usage; suite="$2"; shift 2 ;;
 		--tesseract) engine=tesseract; shift ;;
 		*) break ;;
 	esac
 done
 if [[ -e "$H/runs/$name.tsv" ]]; then echo "holdout-score: run $name already exists" >&2; exit 2; fi
 if [[ -n "$against" && ! -s "$H/runs/$against.tsv" ]]; then echo "holdout-score: no run named $against" >&2; exit 2; fi
+if [[ $suite == unlv ]]; then src="$H/unlv/zones" psm=6; else src="$H/pages" psm=3; fi
 mkdir -p "$H/runs"
 work="$(mktemp -d "${TMPDIR:-/tmp}/holdout-score.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-# One command line per zone, run in parallel; arguments stay quoted.
-if [[ $engine == ocrz ]]; then reader=("${OCRZ_READER:-$BIN/ocrz}" --threads 1 "$@" read-page)
-else reader=(tesseract --psm 6 -l "${TESS_LANG:-eng}"); fi
+# One command line per image, run in parallel; arguments stay quoted.
+reader=("${OCRZ_READER:-$BIN/ocrz}" --threads 1 "$@" read-page)
 printf -v quoted '%q ' "${reader[@]}"
-(cd "$H/unlv/zones" && find . -name '*.pgm' -print0) | nice -n 19 xargs -0 -P "${JOBS:-32}" -I{} sh -c '
+(cd "$src" && find . -name '*.pgm' -print0) | TESS_LANG="${TESS_LANG:-}" nice -n 19 xargs -0 -P "${JOBS:-32}" -I{} sh -c '
 	z=$1; out=$2/${z%.pgm}.txt; mkdir -p "$(dirname "$out")"
 	if [ "$3" = ocrz ]; then '"$quoted"' "$4/$z" > "$out" 2> /dev/null
-	else OMP_THREAD_LIMIT=1 '"$quoted"' "$4/$z" stdout > "$out" 2> /dev/null; fi
-	true' _ {} "$work/read" "$engine" "$H/unlv/zones"
+	else
+		l=$TESS_LANG
+		[ -n "$l" ] || l=$(cat "$4/$(dirname "$z")/tesseract-lang" 2> /dev/null)
+		OMP_THREAD_LIMIT=1 tesseract "$4/$z" stdout --psm "$5" -l "${l:-eng}" > "$out" 2> /dev/null
+	fi
+	true' _ {} "$work/read" "$engine" "$src" "$psm"
 
-{ printf 'line\tref_chars\tedits\n'
-for c in $(cd "$H/unlv/zones" && ls); do
-	find "$H/unlv/$c.3B" -name '*.3B.txt' -print0 | sort -z | while IFS= read -r -d '' g; do
-		p=$(basename "$g" .3B.txt)
-		# ISRI truths are ASCII or, with accents (spn), Latin-1.
-		if iconv -f UTF-8 -t UTF-8 < "$g" > /dev/null 2>&1; then cat "$g"; else iconv -f ISO-8859-1 -t UTF-8 < "$g"; fi | "$ROOT/tools/normalize-page-text" > "$work/r"
-		for z in $(ls "$work/read/$c" 2> /dev/null | grep "^$p\.[0-9]*\.txt$" | sort); do cat "$work/read/$c/$z"; echo; done | "$ROOT/tools/normalize-page-text" > "$work/h"
-		if ! scored="$("$BIN/ocrz" score --json --wildcard '~' "$work/r" "$work/h" 2> /dev/null)"; then echo "$c/$p" >> "$work/failed"; continue; fi
-		jq -r --arg b "$c/$p" '"\($b)\t\(.characters.reference_length)\t\(.characters.edits)"' <<< "$scored"
-	done
-done; } > "$H/runs/$name.tsv"
+# score TRUTH READING ID [OPTION...]: one TSV row, or the id in failed.
+score() {
+	local scored
+	if ! scored="$("$BIN/ocrz" score --json "${@:4}" "$1" "$2" 2> /dev/null)"; then echo "$3" >> "$work/failed"; return; fi
+	jq -r --arg b "$3" '"\($b)\t\(.characters.reference_length)\t\(.characters.edits)"' <<< "$scored"
+}
+norm() { "$ROOT/tools/normalize-page-text"; }
+fold() { "$ROOT/tools/fold-old-print"; }
+if [[ $suite == unlv ]]; then
+	{ printf 'line\tref_chars\tedits\n'
+	for c in $(cd "$src" && ls); do
+		find "$H/unlv/$c.3B" -name '*.3B.txt' -print0 | sort -z | while IFS= read -r -d '' g; do
+			p=$(basename "$g" .3B.txt)
+			# ISRI truths are ASCII or, with accents (spn), Latin-1.
+			if iconv -f UTF-8 -t UTF-8 < "$g" > /dev/null 2>&1; then cat "$g"; else iconv -f ISO-8859-1 -t UTF-8 < "$g"; fi | norm > "$work/r"
+			for z in $(ls "$work/read/$c" 2> /dev/null | grep "^$p\.[0-9]*\.txt$" | sort); do cat "$work/read/$c/$z"; echo; done | norm > "$work/h"
+			score "$work/r" "$work/h" "$c/$p" --wildcard '~'
+		done
+	done; } > "$H/runs/$name.tsv"
+else
+	printf 'line\tref_chars\tedits\n' > "$work/raw.tsv"
+	{ printf 'line\tref_chars\tedits\n'
+	for c in $(cd "$src" && ls); do
+		[[ -d "$src/$c" ]] || continue
+		find "$src/$c" -name '*.gt.txt' -print0 | sort -z | while IFS= read -r -d '' g; do
+			id=$(basename "$g" .gt.txt) h="$work/read/$c/$id.txt"
+			[[ -f "$h" ]] || : > "$h"
+			fold < "$g" | norm > "$work/r"; fold < "$h" | norm > "$work/h"
+			score "$work/r" "$work/h" "$c/$id" --fold-quotes
+			norm < "$g" > "$work/r"; norm < "$h" > "$work/h"
+			score "$work/r" "$work/h" "$c/$id" >> "$work/raw.tsv"
+		done
+	done; } > "$H/runs/$name.tsv"
+fi
 if [[ -s "$work/failed" ]]; then
 	# A partial run would compare unlike page sets; it is not kept.
 	mv "$H/runs/$name.tsv" "$work/partial.tsv"
-	while read -r p; do echo "holdout-score: cannot score $p" >&2; done < "$work/failed"
+	sort -u "$work/failed" | while read -r p; do echo "holdout-score: cannot score $p" >&2; done
 	exit 1
 fi
+[[ $suite == pages ]] && mv "$work/raw.tsv" "$H/runs/$name.raw.tsv"
 
-summary="$(awk -F'\t' 'NR > 1 { split($1, a, "/"); r[a[1]] += $2; e[a[1]] += $3; R += $2; E += $3 }
-	END { for (c in r) printf "%s\t%.3f%%\t%d chars\n", c, 100 * e[c] / r[c], r[c]; printf "all\t%.3f%%\t%d chars\n", 100 * E / R, R }' "$H/runs/$name.tsv" | sort -t$'\t' -k1,1 | awk -F'\t' '$1 != "all" { print } $1 == "all" { last = $0 } END { print last }')"
+totals() { awk -F'\t' 'NR > 1 { split($1, a, "/"); r[a[1]] += $2; e[a[1]] += $3; R += $2; E += $3 }
+	END { for (c in r) printf "%s\t%.3f%%\t%d\n", c, 100 * e[c] / r[c], r[c]; printf "~all\t%.3f%%\t%d\n", 100 * E / R, R }' "$1" | LC_ALL=C sort -t$'\t' -k1,1 | sed 's/^~all/all/'; }
+if [[ $suite == unlv ]]; then
+	summary="$(totals "$H/runs/$name.tsv" | awk -F'\t' '{ printf "%s\t%s\t%d chars\n", $1, $2, $3 }')"
+else
+	summary="$(join -t$'\t' <(totals "$H/runs/$name.tsv" | sort -t$'\t' -k1,1) <(totals "$H/runs/$name.raw.tsv" | sort -t$'\t' -k1,1) |
+		awk -F'\t' '{ printf "%s\t%s\traw %s\t%d chars\n", ($1 == "all" ? "~all" : $1), $2, $4, $3 }' | LC_ALL=C sort -t$'\t' -k1,1 | sed 's/^~all/all/')"
+fi
 printf '%s\n' "$summary"
 total="$(tail -1 <<< "$summary" | cut -f2)"
-printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$name" "$engine" "${*:-}" "$(git -C "$ROOT" rev-parse --short HEAD 2> /dev/null)" "$total" >> "$H/ledger.tsv"
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$name" "$engine" "${*:-}" "$(git -C "$ROOT" rev-parse --short HEAD 2> /dev/null)" "$total" "$suite" >> "$H/ledger.tsv"
 if [[ -n "$against" ]]; then echo "paired against $against: $("$BIN/ocrz-paired" "$H/runs/$against.tsv" "$H/runs/$name.tsv")"; fi

@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# tools/gt-page-text: the text of a PAGE-XML or ALTO ground-truth page, one
+# output line per text line, regions in the page's reading order.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/gt-page-text-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+run() { "$ROOT/tools/gt-page-text" "$@" 2> "$work/err"; }
+
+# PAGE-XML: the reading order puts r2 before r1; r1's first line has words
+# and a line-level TextEquiv after them; its second line has words only;
+# r3 is not in the reading order and comes last; entities are decoded.
+cat > "$work/page.xml" << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<PcGts xmlns="http://schema.primaresearch.org/PAGE/gts/pagecontent/2019-07-15">
+<Page imageFilename="images/p 1.tif" imageWidth="100" imageHeight="100">
+<ReadingOrder><OrderedGroup id="g"><RegionRefIndexed index="1" regionRef="r1"/><RegionRefIndexed index="0" regionRef="r2"/></OrderedGroup></ReadingOrder>
+<TextRegion id="r1" type="paragraph">
+<Coords points="0,0 1,1"/>
+<TextLine id="l1"><Coords points="0,0"/>
+<Word id="w1"><TextEquiv><Unicode>Daß</Unicode></TextEquiv></Word>
+<Word id="w2"><TextEquiv><Unicode>ſie</Unicode></TextEquiv></Word>
+<TextEquiv index="1"><Unicode>Daß ſie &amp; uͤber</Unicode></TextEquiv>
+<TextEquiv index="2"><Unicode>wrong alternative</Unicode></TextEquiv>
+</TextLine>
+<TextLine id="l2"><Coords points="0,0"/>
+<Word id="w3"><TextEquiv><Unicode>zwey</Unicode></TextEquiv></Word>
+<Word id="w4"><TextEquiv><Unicode>&#x2E17;Wort</Unicode></TextEquiv></Word>
+</TextLine>
+<TextEquiv><Unicode>region text, not lines</Unicode></TextEquiv>
+</TextRegion>
+<TextRegion id="r2" type="heading"><TextLine id="l3"><TextEquiv><Unicode>Erſtes Capitel.</Unicode></TextEquiv></TextLine></TextRegion>
+<TextRegion id="r3" type="page-number"><TextLine id="l4"><TextEquiv><Unicode>12</Unicode></TextEquiv></TextLine></TextRegion>
+<TextRegion id="r4"><TextLine id="l5"><TextEquiv><Unicode/></TextEquiv></TextLine></TextRegion>
+</Page>
+</PcGts>
+EOF
+out="$(run "$work/page.xml")"
+expect "PAGE: exit status" "$?" "0"
+expect "PAGE: silent on stderr" "$(cat "$work/err")" ""
+expect "PAGE: lines in reading order, line-level text preferred" "$out" "Erſtes Capitel.
+Daß ſie & uͤber
+zwey ⸗Wort
+12"
+expect "PAGE: --image names the page image" "$(run --image "$work/page.xml")" "images/p 1.tif"
+
+# ALTO: words, spaces and the hyphen mark of a line, blocks in order.
+cat > "$work/alto.xml" << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<alto xmlns="http://www.loc.gov/standards/alto/ns-v4#">
+<Description><sourceImageInformation><fileName>f001.jpg</fileName></sourceImageInformation></Description>
+<Layout><Page ID="p"><PrintSpace>
+<TextBlock ID="b1">
+<TextLine ID="t1" HPOS="1" VPOS="1" WIDTH="1" HEIGHT="1"><String CONTENT="Le" HPOS="1"/><SP/><String CONTENT="pre&#x17F;ent"/><SP/><String CONTENT="Roy"/><HYP CONTENT="-"/></TextLine>
+<TextLine ID="t2"><String CONTENT="aume &amp; c&apos;eſt"/></TextLine>
+</TextBlock>
+<TextBlock ID="b2"><TextLine ID="t3"><String CONTENT="FIN."/></TextLine></TextBlock>
+</PrintSpace></Page></Layout>
+</alto>
+EOF
+out="$(run "$work/alto.xml")"
+expect "ALTO: exit status" "$?" "0"
+expect "ALTO: lines in order, words spaced, hyphen kept" "$out" "Le preſent Roy-
+aume & c'eſt
+FIN."
+expect "ALTO: --image names the page image" "$(run --image "$work/alto.xml")" "f001.jpg"
+
+printf '<html><body>no ground truth</body></html>\n' > "$work/other.xml"
+run "$work/other.xml" > /dev/null
+expect "neither format: exit 1" "$?" "1"
+expect "neither format: says so" "$(grep -c 'neither PAGE-XML nor ALTO' "$work/err")" "1"
+run > /dev/null
+expect "no file: usage, exit 2" "$?" "2"
+
+[[ $failures -eq 0 ]]

@@ -117,11 +117,14 @@ them.
 |---|---|---|
 | BnL antiqua test and validation residues (lines 1 and 10 mod 19) | CC0-1.0 | Test and tuning sets |
 | SCS's private scans (corpus/private, never committed) | Private | Valid-word comparison against Tesseract |
-| Tesseract 5.5.3 with tessdata_best eng, deu, fra | Apache-2.0 | Reference engine |
+| Tesseract 5.5.3 with tessdata_best eng, deu, fra, spa, lat, deu_latf and the Fraktur and Latin script models | Apache-2.0 | Reference engine |
 | Noisy OCR Dataset (NOD), Old Books: clean color and bilevel pages with ground truth (zenodo.org/records/5068735) | CC-BY-4.0 (attribution if results or data are published) | Out-of-source page-level test set |
 | NOD Old Books noise variants 03, 04, 06, 07, 08 (color) and 09, 10, 11 (bilevel): the same 322 pages with blur, weak ink, watermarks, scribbles, ink stains and salt-and-pepper noise (zenodo.org/records/5068735) | CC-BY-4.0 | Robustness test set |
 | IMPACT-BHL ground truth (2,165 pages of six natural-history books, 1708-1913, English, French, German, Latin; images from the Biodiversity Heritage Library; FineBooks copy at huggingface.co/datasets/finebooks/bhl-impact-gt) | CC-BY 3.0 (attribute IMPACT and BHL) | Page test set |
 | Tapuscorpus (HTR-United; 154 pages of French typewritten documents 1896-1984 from Gallica, the Archives nationales, BLJD and Europeana; github.com/HTR-United/tapuscorpus) | CC-BY 4.0 | Line test set (typewritten and printed lines from the ALTO boxes) |
 | UNLV-ISRI OCR test data, 3B sets bus, doe3, mag, news (1,385 English pages: business letters, typewritten DOE reports, magazines, newspapers; sourceforge.net/projects/isri-ocr-evaluation-tools-alt) | Apache 2.0 (Google Code archive project metadata) | Page test set, read zone by zone as Tesseract's UNLV tests do |
 | UNLV-ISRI OCR test data, 3B sets legal, rep, spn, doe2 (1,204 pages: legal documents, reports, Spanish, typewritten DOE reports; same source) | Apache 2.0 (as above) | Sealed holdout, scored only with tools/holdout-score (docs/plan_context/holdout.md); never inspected |
+| OCR-D gt_structure_text (217 pages from 69 Deutsches Textarchiv works, 1500-1900, Fraktur, Schwabacher and antiqua; German, Latin, English, French, Hebrew; PAGE-XML; github.com/OCR-D/gt_structure_text, commit 379f597) | CC-BY-SA-4.0 (LICENSE.md; ShareAlike: per-page scores are not published as data) | Sealed historical-print holdout (tools/holdout-score --suite pages) |
+| Gallicorpora HTR-imprime-16e-siecle, -17e-siecle, -18e-siecle (French early-modern antiqua print from Gallica, ALTO; github.com/Gallicorpora, commits 3befa3d, e03cc1b, f22104f) | CC0-1.0 (LICENSE in each repository; the HTR-United catalog says CC-BY, the repository file is taken) | Sealed historical-print holdout |
+| CREMMA Early Modern Books (98 pages, 1500-1779, Middle French and Latin, some binarized; ALTO; github.com/HTR-United/cremma-16-17-print, commit 72df865) | CC0-1.0 (LICENSE) | Sealed historical-print holdout |
 | Apple Vision (macOS 26 Vision framework, run on SCS's Mac) | Apple software license; used only to produce comparison readings | Reference engine |

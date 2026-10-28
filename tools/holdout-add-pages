@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Adds ground-truth pages to the sealed holdout (docs/plan_context/holdout.md)
+# as $HOLDOUT_DIR/pages/COLL/ID.pgm (8-bit grayscale) and ID.gt.txt (the
+# page's text from tools/gt-page-text, one line per text line). Each XML is a
+# PAGE-XML or ALTO page; its image path is taken relative to the XML's
+# directory, else to the directory above (PAGE files in a GT-PAGE folder name
+# their image from the book's directory). ID is that directory's name and the
+# XML's name. Prints only page counts: page text stays sealed. A page without
+# text is left out; a page that fails (no image, not ground truth) is named
+# and fails the run, and is not written half.
+# Usage: tools/holdout-add-pages COLL XML...
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+H="${HOLDOUT_DIR:-$ROOT/corpus/cache/holdout}"
+coll="${1:-}"
+[[ "$coll" =~ ^[A-Za-z0-9._-]+$ && $# -ge 2 ]] || { echo "usage: holdout-add-pages COLL XML..." >&2; exit 2; }
+shift
+out="$H/pages/$coll"
+mkdir -p "$out"
+work="$(mktemp -d "${TMPDIR:-/tmp}/holdout-add-pages.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+added=0 empty=0 failed=0
+fail() { echo "holdout-add-pages: $1: $2" >&2; failed=$((failed + 1)); }
+for xml in "$@"; do
+	if ! "$ROOT/tools/gt-page-text" "$xml" > "$work/gt" 2> "$work/err"; then fail "$xml" "$(cat "$work/err")"; continue; fi
+	if [[ ! -s "$work/gt" ]]; then empty=$((empty + 1)); continue; fi
+	rel="$("$ROOT/tools/gt-page-text" --image "$xml")"
+	dir="$(cd "$(dirname "$xml")" && pwd)" base=""
+	for d in "$dir" "$(dirname "$dir")"; do
+		if [[ -n "$rel" && -f "$d/$rel" ]]; then base="$d"; break; fi
+	done
+	if [[ -z "$base" ]]; then fail "$xml" "no image ${rel:-named}"; continue; fi
+	name="$(basename "$xml")"
+	id="$(printf '%s_%s' "$(basename "$base")" "${name%.*}" | tr -c 'A-Za-z0-9._-' '_')"
+	if ! magick "$base/$rel[0]" -colorspace Gray -depth 8 -strip "PGM:$work/pgm" 2> "$work/err"; then fail "$xml" "cannot convert $rel"; continue; fi
+	mv "$work/pgm" "$out/$id.pgm"
+	mv "$work/gt" "$out/$id.gt.txt"
+	added=$((added + 1))
+done
+if [[ $empty -gt 0 ]]; then echo "$coll: $added pages ($empty without text left out)"; else echo "$coll: $added pages"; fi
+[[ $failed -eq 0 ]]

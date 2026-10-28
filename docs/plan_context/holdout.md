@@ -12,7 +12,40 @@ UNLV-ISRI 3B collections never used before 2026-10-27, from the same source as
 the tuning UNLV sets (docs/training_sources.md): legal (300 pages), rep (300),
 spn (144, Spanish) and doe2 (460), 1,204 pages in 4,422 zones, in
 `corpus/cache/holdout/unlv/` (gitignored). They are modern print and
-typewriting only; a historical-print holdout (books like BHL) is still needed.
+typewriting only, so they say nothing about old books. ocrz's lead over
+Tesseract on BHL (5.60% vs 6.64%) is a tuning-set figure, and it stays
+unconfirmed until a historical-print holdout (books like BHL) is scored.
+
+### Historical print (added 2026-10-28)
+
+Chosen to cover the hard material, not to resemble BHL. The sources are in
+docs/training_sources.md, and none overlaps the BHL volumes or NOD (NOD is
+the Old Books set):
+
+| Collection | Pages | What | Tesseract languages |
+|---|---|---|---|
+| ocrd-structure | 217 | OCR-D gt_structure_text: Fraktur, Schwabacher and antiqua, 1500-1900, mostly German, some Latin, English, French, Hebrew | deu_latf+deu+lat |
+| gallica-16e, -17e, -18e | | Gallicorpora: French early-modern antiqua | fra |
+| cremma-fra, cremma-lat | | CREMMA: 1500-1779 French and Latin print, abbreviations, some binarized | fra, lat |
+
+They are imported with `tools/holdout-add-pages` (ground truth from
+`tools/gt-page-text`) into `corpus/cache/holdout/pages/` and scored with
+`tools/holdout-score NAME --suite pages`, whole pages, two ways:
+
+- folded (the headline): `tools/fold-old-print` maps long s, r rotunda,
+  superscript-e umlauts, ligature code points and the abbreviation forms of
+  q and p to plain letters, and the double oblique hyphen to "-", on both
+  truth and reading; quotation marks are folded too. Neither ocrz nor most
+  Tesseract models can write those forms, so the comparison does not charge
+  either engine for its character set.
+- raw: as transcribed, which shows how far either is from a diplomatic
+  transcription.
+
+Tesseract is the opponent and gets its best chance. It reads each
+collection with the languages above (psm 3) and also with the script models
+(script/Fraktur+script/Latin); the comparison uses whichever of the two
+scores better per collection. Picking the better configuration on the
+holdout only helps Tesseract.
 
 ## Rules
 

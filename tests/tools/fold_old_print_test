@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# tools/fold-old-print: letter forms of old print that modern readers write
+# as plain letters are folded, everything else is left as it is.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+fold() { printf '%s' "$1" | "$ROOT/tools/fold-old-print"; }
+expect "long s" "$(fold 'ſie laſſen')" "sie lassen"
+expect "r rotunda" "$(fold 'oꝛdnung')" "ordnung"
+expect "superscript e over a, o, u is an umlaut" "$(fold 'uͤber oͤl aͤpfel Uͤbel Oͤfen Aͤrger')" "über öl äpfel Übel Öfen Ärger"
+expect "superscript e elsewhere is dropped" "$(fold 'eͤx')" "ex"
+expect "hyphen forms" "$(fold 'Wort⸗ Roy¬')" "Wort- Roy-"
+expect "ligature code points" "$(fold 'ﬀ ﬁ ﬂ ﬃ ﬄ ﬅ ﬆ')" "ff fi fl ffi ffl st st"
+expect "abbreviation q and p" "$(fold 'ꝗ ꝙ ꝑ ꝓ')" "q q p p"
+expect "other text unchanged" "$(fold 'Daß Æsop œuvre café Hello, 1603 —')" "Daß Æsop œuvre café Hello, 1603 —"
+expect "line breaks kept" "$(printf 'a\nſ\n' | "$ROOT/tools/fold-old-print" | od -An -c | tr -s ' ')" " a \n s \n"
+[[ $failures -eq 0 ]]

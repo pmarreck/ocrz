@@ -1,0 +1,19 @@
+#!/usr/bin/env luajit
+-- Folds letter forms of old print that modern transcriptions and readers
+-- write as plain letters, so a reading is not charged for a model's
+-- character set: long s and r rotunda to s and r, a superscript e over a, o
+-- or u to the umlaut (dropped elsewhere), the double oblique hyphen and the
+-- line-end not sign to "-", ligature code points to their letters, and the
+-- abbreviation forms of q and p to q and p. Everything else, including
+-- æ, œ and ß, is left as it is. Reads stdin, writes stdout.
+local map = {
+	["ſ"] = "s", ["ꝛ"] = "r", ["⸗"] = "-", ["¬"] = "-",
+	["ﬀ"] = "ff", ["ﬁ"] = "fi", ["ﬂ"] = "fl", ["ﬃ"] = "ffi", ["ﬄ"] = "ffl", ["ﬅ"] = "st", ["ﬆ"] = "st",
+	["ꝗ"] = "q", ["ꝙ"] = "q", ["ꝑ"] = "p", ["ꝓ"] = "p",
+}
+local umlaut = { a = "ä", o = "ö", u = "ü", A = "Ä", O = "Ö", U = "Ü" }
+local e_above = "\205\164" -- U+0364 combining Latin small letter e
+local text = io.read("*a")
+text = text:gsub("([aouAOU])" .. e_above, umlaut):gsub(e_above, "")
+text = text:gsub("[%z\1-\127\194-\244][\128-\191]*", function(c) return map[c] end)
+io.write(text)

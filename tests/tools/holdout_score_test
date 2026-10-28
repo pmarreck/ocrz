@@ -49,6 +49,27 @@ printf '#!/bin/sh\nprintf "\\377\\n"\n' > "$work/garbage"; chmod +x "$work/garba
 HOLDOUT_DIR="$h" OCRZ_BIN_DIR="$BIN" OCRZ_READER="$work/garbage" "$ROOT/tools/holdout-score" fifth > /dev/null 2> "$work/err"
 expect "a page that cannot be scored fails the run" "$?" "1"
 expect "naming the page" "$(grep -c 'spn/0003_003' "$work/err")" "1"
+# The pages suite: whole ground-truth pages ($H/pages/COLL/ID.pgm and
+# ID.gt.txt), scored folded (old letter forms and quotes) and raw.
+mkdir -p "$h/pages/old"
+cp "$h/unlv/zones/coll/0001_001.01.pgm" "$h/pages/old/a.pgm"
+printf 'Daß ſie Wort⸗\nreich\n' > "$h/pages/old/a.gt.txt"
+printf '#!/bin/sh\nprintf "Daß sie Wort-\\nreich\\n"\n' > "$work/modern"; chmod +x "$work/modern"
+out="$(HOLDOUT_DIR="$h" OCRZ_BIN_DIR="$BIN" OCRZ_READER="$work/modern" "$ROOT/tools/holdout-score" pages1 --suite pages 2> "$work/err")"
+expect "pages: exit status" "$?" "0"
+expect "pages: silent on stderr" "$(cat "$work/err")" ""
+expect "pages: folded CER, then raw" "$(grep '^old' <<< "$out" | cut -f2,3)" "0.000%	raw 15.789%"
+expect "pages: only pages are read" "$(tail -n +2 "$h/runs/pages1.tsv" | cut -f1)" "old/a"
+expect "pages: raw results kept too" "$(tail -n +2 "$h/runs/pages1.raw.tsv" | cut -f1)" "old/a"
+expect "pages: the suite is in the ledger" "$(tail -1 "$h/ledger.tsv" | cut -f2,7)" "pages1	pages"
+# Tesseract reads each collection with its tesseract-lang (TESS_LANG overrides).
+mkdir -p "$work/fakebin"
+printf '#!/bin/sh\necho "$*" > "%s/tess-args"\necho Daß sie Wort-\necho reich\n' "$work" > "$work/fakebin/tesseract"; chmod +x "$work/fakebin/tesseract"
+printf 'deu_latf+lat\n' > "$h/pages/old/tesseract-lang"
+PATH="$work/fakebin:$PATH" HOLDOUT_DIR="$h" OCRZ_BIN_DIR="$BIN" "$ROOT/tools/holdout-score" pages2 --suite pages --tesseract > /dev/null 2>&1
+expect "pages: Tesseract uses the collection's languages and page segmentation" "$(sed 's/^.* stdout //' "$work/tess-args")" "--psm 3 -l deu_latf+lat"
+HOLDOUT_DIR="$h" "$ROOT/tools/holdout-score" pages3 --suite nope > /dev/null 2>&1
+expect "an unknown suite is a usage error" "$?" "2"
 HOLDOUT_DIR="$h" "$ROOT/tools/holdout-score" > /dev/null 2> "$work/err"
 expect "no run name is a usage error" "$?" "2"
 expect "with usage on stderr" "$(grep -c '^usage: holdout-score' "$work/err")" "1"

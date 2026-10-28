@@ -1,0 +1,171 @@
+#!/usr/bin/env luajit
+-- The text of a ground-truth page in PAGE-XML or ALTO, one output line per
+-- text line, for scoring a page reading against it.
+-- PAGE-XML: text regions in the page's ReadingOrder (regions it leaves out
+-- follow in document order); a line's own TextEquiv (the lowest index when
+-- there are alternatives), else its words' text joined by spaces. ALTO:
+-- TextLines in document order, String CONTENTs joined by spaces, a HYP's
+-- CONTENT appended. Empty lines are dropped; entities are decoded.
+-- Parsed with a small tag tokenizer into an element tree (no namespaces,
+-- no DTDs), which is all these formats use.
+-- Usage: gt-page-text [--image] FILE   (--image: print the page image path)
+local function usage()
+	io.stderr:write("usage: gt-page-text [--image] FILE\n")
+	os.exit(2)
+end
+local want_image, path = false, nil
+for _, a in ipairs(arg) do
+	if a == "--image" then want_image = true elseif not path then path = a else usage() end
+end
+if not path then usage() end
+
+local function utf8char(c)
+	if c < 0x80 then return string.char(c) end
+	if c < 0x800 then return string.char(0xC0 + math.floor(c / 64), 0x80 + c % 64) end
+	if c < 0x10000 then return string.char(0xE0 + math.floor(c / 4096), 0x80 + math.floor(c / 64) % 64, 0x80 + c % 64) end
+	return string.char(0xF0 + math.floor(c / 262144), 0x80 + math.floor(c / 4096) % 64, 0x80 + math.floor(c / 64) % 64, 0x80 + c % 64)
+end
+local function decode(s)
+	s = s:gsub("&#[xX](%x+);", function(h) return utf8char(tonumber(h, 16)) end)
+	s = s:gsub("&#(%d+);", function(d) return utf8char(tonumber(d)) end)
+	return (s:gsub("&quot;", '"'):gsub("&apos;", "'"):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&amp;", "&"))
+end
+
+-- Element tree: { name = local name, attrs = {}, children = {}, text = "" }.
+local function parse(x)
+	local root = { name = "", attrs = {}, children = {}, text = "" }
+	local stack, pos = { root }, 1
+	while true do
+		local s = x:find("<", pos, true)
+		local top = stack[#stack]
+		if not s then break end
+		top.text = top.text .. x:sub(pos, s - 1)
+		if x:sub(s, s + 3) == "<!--" then
+			pos = (select(2, x:find("-->", s + 4, true)) or #x) + 1
+		elseif x:sub(s, s + 8) == "<![CDATA[" then
+			local e = x:find("]]>", s + 9, true) or #x
+			top.text = top.text .. x:sub(s + 9, e - 1):gsub("&", "&amp;")
+			pos = e + 3
+		elseif x:sub(s + 1, s + 1) == "?" or x:sub(s + 1, s + 1) == "!" then
+			pos = (x:find(">", s, true) or #x) + 1
+		else
+			local e = x:find(">", s, true)
+			if not e then break end
+			local tag = x:sub(s + 1, e - 1)
+			pos = e + 1
+			if tag:sub(1, 1) == "/" then
+				if #stack > 1 then stack[#stack] = nil end
+			else
+				local self_closing = tag:sub(-1) == "/"
+				if self_closing then tag = tag:sub(1, -2) end
+				local name = tag:match("^%s*([^%s/>]+)") or ""
+				local node = { name = name:match("([^:]+)$"), attrs = {}, children = {}, text = "" }
+				for k, v in tag:gmatch('([%w:_%-%.]+)%s*=%s*"([^"]*)"') do node.attrs[k:match("([^:]+)$")] = decode(v) end
+				for k, v in tag:gmatch("([%w:_%-%.]+)%s*=%s*'([^']*)'") do node.attrs[k:match("([^:]+)$")] = decode(v) end
+				top.children[#top.children + 1] = node
+				if not self_closing then stack[#stack + 1] = node end
+			end
+		end
+	end
+	return root
+end
+
+local function kids(node, name)
+	local out = {}
+	for _, c in ipairs(node.children) do if c.name == name then out[#out + 1] = c end end
+	return out
+end
+local function walk(node, name, out)
+	for _, c in ipairs(node.children) do
+		if c.name == name then out[#out + 1] = c end
+		walk(c, name, out)
+	end
+	return out
+end
+local function clean(s) return (decode(s):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")) end
+
+-- The text of a PAGE element's own TextEquiv: the lowest index wins, and
+-- equivs without an index count as index 0 in document order.
+local function equiv_text(node)
+	local best, best_index
+	for _, te in ipairs(kids(node, "TextEquiv")) do
+		local i = tonumber(te.attrs.index) or 0
+		if not best_index or i < best_index then best, best_index = te, i end
+	end
+	if not best then return nil end
+	local u = kids(best, "Unicode")[1]
+	return u and clean(u.text) or ""
+end
+
+local function page_lines(root)
+	local page = walk(root, "Page", {})[1]
+	if want_image then return { page and page.attrs.imageFilename or "" } end
+	local regions, by_id = walk(root, "TextRegion", {}), {}
+	for _, r in ipairs(regions) do if r.attrs.id then by_id[r.attrs.id] = r end end
+	local order, seen = {}, {}
+	local function group(g)
+		local items = {}
+		for n, c in ipairs(g.children) do
+			if c.name:match("^RegionRef") or c.name:match("Group") then
+				items[#items + 1] = { node = c, index = tonumber(c.attrs.index) or n, n = n }
+			end
+		end
+		table.sort(items, function(a, b) if a.index ~= b.index then return a.index < b.index end return a.n < b.n end)
+		for _, it in ipairs(items) do
+			local c = it.node
+			local r = c.attrs.regionRef and by_id[c.attrs.regionRef]
+			if r and not seen[r] then seen[r] = true; order[#order + 1] = r end
+			if c.name:match("Group") then group(c) end
+		end
+	end
+	for _, ro in ipairs(walk(root, "ReadingOrder", {})) do group(ro) end
+	for _, r in ipairs(regions) do if not seen[r] then order[#order + 1] = r end end
+	local out = {}
+	for _, r in ipairs(order) do
+		for _, line in ipairs(kids(r, "TextLine")) do
+			local text = equiv_text(line)
+			if not text or text == "" then
+				local words = {}
+				for _, w in ipairs(kids(line, "Word")) do
+					local t = equiv_text(w)
+					if t and t ~= "" then words[#words + 1] = t end
+				end
+				text = table.concat(words, " ")
+			end
+			if text ~= "" then out[#out + 1] = text end
+		end
+	end
+	return out
+end
+
+local function alto_lines(root)
+	if want_image then
+		local f = walk(root, "fileName", {})[1]
+		return { f and clean(f.text) or "" }
+	end
+	local out = {}
+	for _, line in ipairs(walk(root, "TextLine", {})) do
+		local text = ""
+		for _, c in ipairs(line.children) do
+			if c.name == "String" and c.attrs.CONTENT and c.attrs.CONTENT ~= "" then
+				text = text == "" and c.attrs.CONTENT or text .. " " .. c.attrs.CONTENT
+			elseif c.name == "HYP" and c.attrs.CONTENT then
+				text = text .. c.attrs.CONTENT
+			end
+		end
+		text = text:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+		if text ~= "" then out[#out + 1] = text end
+	end
+	return out
+end
+
+local f = io.open(path, "rb")
+if not f then io.stderr:write("gt-page-text: cannot read " .. path .. "\n"); os.exit(1) end
+local root = parse(f:read("*a"))
+f:close()
+local top = root.children[1]
+local lines
+if top and top.name == "PcGts" then lines = page_lines(root)
+elseif top and top.name == "alto" then lines = alto_lines(root)
+else io.stderr:write("gt-page-text: " .. path .. " is neither PAGE-XML nor ALTO\n"); os.exit(1) end
+for _, l in ipairs(lines) do io.write(l, "\n") end

@@ -108,8 +108,10 @@
         # (DejaVu) licensed, pinned by flake.lock. The trainer splits them into
         # training and held-out sets by file-name hash.
 
-        # Tesseract's best-accuracy LSTM models (Apache-2.0) for English, German and
-        # French, the comparison baseline, pinned to one tessdata_best commit.
+        # Tesseract's best-accuracy LSTM models (Apache-2.0), the comparison baseline,
+        # pinned to one tessdata_best commit: English, German, French, Spanish, Latin,
+        # German Fraktur (deu_latf) and the Fraktur and Latin script models, so each
+        # evaluation set is read with the model that fits it.
         packages.tessdata-best = let
           commit = "e12c65a915945e4c28e237a9b52bc4a8f39a0cec";
           model = lang: hash: pkgs.fetchurl {
@@ -121,6 +123,12 @@
           cp ${model "eng" "sha256-goCu0Hgv4nJXpo6hD+fvMkyg+Nhb0v0UXRwrVgvLZro="} $out/eng.traineddata
           cp ${model "deu" "sha256-hAczHWqgIp3JJ2hcAaeTj8WmQdGpUk90g4zaxZnw0G4="} $out/deu.traineddata
           cp ${model "fra" "sha256-kHdD2YkVyRo5Bt+/bki5dZg0Zpj+U6qnl+GgZP/KyRM="} $out/fra.traineddata
+          cp ${model "spa" "sha256-4sH/2tizDybEXUAXqRg9On+app5ZkYvk+IsSb6yZqyw="} $out/spa.traineddata
+          cp ${model "lat" "sha256-YAVN0yrAPr2bT4fQZlvUkaf/4NPumc65Gu+vNItl6U8="} $out/lat.traineddata
+          cp ${model "deu_latf" "sha256-QpuMM9N+GkgjorsIKmRP8T4lL3NbeUXgilGNIt3MRZ4="} $out/deu_latf.traineddata
+          mkdir -p $out/script
+          cp ${model "script/Fraktur" "sha256-Kahnol8bAKXpgnNWWCUVYZ1RAmiLwdFAFXiceJQRFu4="} $out/script/Fraktur.traineddata
+          cp ${model "script/Latin" "sha256-z3IWmYv382Pxjj3vBMxrKK6VTSpaO9rQn3Q8nTU47zU="} $out/script/Latin.traineddata
         '';
 
         packages.training-fonts = pkgs.symlinkJoin {
@@ -141,7 +149,8 @@
           OCRZ_TEST_FONT_DIR = fontDir;
           # harfbuzz.dev carries hb-subset, which pins variable-font instances (tools/instance-fonts).
           # ghostscript renders PDF pages without their text (tools/pdf-lines: OCR layer or drawn text).
-          packages = [ zigPkg pkgs.tesseract pkgs.poppler-utils pkgs.jq pkgs.gawk pkgs.luajit pkgs.unzip pkgs.zip pkgs.hyperfine pkgs.nodejs pkgs.llvmPackages_21.llvm pkgs.harfbuzz.dev pkgs.ghostscript ];
+          # imagemagick converts ground-truth page images to PGM (tools/holdout-add-pages).
+          packages = [ zigPkg pkgs.tesseract pkgs.poppler-utils pkgs.jq pkgs.gawk pkgs.luajit pkgs.unzip pkgs.zip pkgs.hyperfine pkgs.nodejs pkgs.llvmPackages_21.llvm pkgs.harfbuzz.dev pkgs.ghostscript pkgs.imagemagick ];
           # One Zig local cache per checkout (tools/zig-cache-dir): an inherited
           # ZIG_LOCAL_CACHE_DIR shared by worktrees serves one checkout's build
           # to another.
