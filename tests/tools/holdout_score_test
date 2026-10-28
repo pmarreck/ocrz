@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# tools/holdout-score: reads every holdout zone, scores pages as the ISRI tool
+# does, keeps per-page results sealed and prints only collection totals; every
+# run is appended to the ledger.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BIN="${OCRZ_BIN_DIR:-$ROOT/zig-out/bin}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/holdout-score-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+"$BIN/ocrz-random-model" "$work/model.ocrz" 7 > /dev/null 2>&1
+# A holdout of one collection, two pages, each one zone of fake text.
+h="$work/hold out"
+mkdir -p "$h/unlv/zones/coll" "$h/unlv/coll.3B/0"
+for p in 0001_001 0002_002; do
+	LC_ALL=C awk 'BEGIN { printf "P5\n300 60\n255\n"; for (y = 0; y < 60; y++) for (x = 0; x < 300; x++) {
+		ink = y >= 20 && y < 40 && x >= 20 && x < 260 && (x - 20) % 6 < 2; printf "%c", ink ? 30 : 235 } }' > "$h/unlv/zones/coll/$p.01.pgm"
+	printf 'Some words here ~\n' > "$h/unlv/coll.3B/0/$p.3B.txt"
+done
+out="$(HOLDOUT_DIR="$h" OCRZ_BIN_DIR="$BIN" "$ROOT/tools/holdout-score" first --model "$work/model.ocrz" 2> "$work/err")"
+expect "exit status" "$?" "0"
+expect "silent on stderr" "$(cat "$work/err")" ""
+expect "prints the collection and the total only" "$(cut -f1 <<< "$out" | tr '\n' ' ')" "coll all "
+expect "no page names in the output" "$(grep -c '0001_001\|0002_002' <<< "$out")" "0"
+expect "CER fields are percentages" "$(cut -f2 <<< "$out" | grep -cE '^[0-9]+\.[0-9]{3}%$')" "2"
+expect "per-page results are kept for paired comparisons" "$(tail -n +2 "$h/runs/first.tsv" | wc -l | tr -d ' ')" "2"
+expect "the wildcard is not counted" "$(tail -n +2 "$h/runs/first.tsv" | cut -f2 | sort -u)" "16"
+expect "the run is in the ledger" "$(cut -f2 "$h/ledger.tsv")" "first"
+out="$(HOLDOUT_DIR="$h" OCRZ_BIN_DIR="$BIN" "$ROOT/tools/holdout-score" second --against first --model "$work/model.ocrz" 2> /dev/null)"
+expect "--against adds one paired line" "$(grep -c '^paired against first' <<< "$out")" "1"
+expect "a second ledger line" "$(wc -l < "$h/ledger.tsv" | tr -d ' ')" "2"
+HOLDOUT_DIR="$h" OCRZ_BIN_DIR="$BIN" "$ROOT/tools/holdout-score" first --model "$work/model.ocrz" > /dev/null 2> "$work/err"
+expect "a run name is used once" "$?" "2"
+HOLDOUT_DIR="$h" "$ROOT/tools/holdout-score" > /dev/null 2> "$work/err"
+expect "no run name is a usage error" "$?" "2"
+expect "with usage on stderr" "$(grep -c '^usage: holdout-score' "$work/err")" "1"
+exit $((failures > 0))
