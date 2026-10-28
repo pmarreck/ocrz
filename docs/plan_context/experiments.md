@@ -732,3 +732,31 @@ the same-seed controls:
 
 UNLV moves by hundredths at most; not adopted. The bilevel share is not
 the cause of the modern-print gap.
+
+## Layout: paper grain on high-resolution scans no longer shrinks the line height
+
+Historical tuning pages (docs/plan_context/holdout.md; OCR-D VD prints,
+FONDUE 16th c., OCR17plus, SETAF, 1,009 pages, outside the holdout) read at
+30.32% against Tesseract's 19.93% (script models); the 100 worst pages held
+half the excess. Many were read as stray marks: on a 4267x7982 Racine page,
+88% CER at full size and 8% at half size. The first line-height estimate, a
+plain median of row runs, came out 8-17 pixels against lines of 84-171,
+because 4-pixel paper grain makes far more short runs than text does; the
+refined estimate, capped at four first estimates, then fell below a line and
+lines were cut into word fragments.
+
+Fix: where the plain median is implausibly small (more than 250 lines for
+the region), the first estimate takes the larger of it and the
+height-weighted median of runs up to 1/8 of the region. Variants:
+
+| Variant | hist tuning | UNLV (ISRI) | BHL | NOD, BnL, Tapuscorpus |
+|---|---|---|---|---|
+| weighted median, region cap only | -1.18 (p 0.004) | +1.12 (zones a few lines tall) | +0.06 | 0 |
+| larger of plain and weighted | -1.18 | -0.00 | +0.06 (p 0.0002; picture plates read empty) | 0 |
+| that, only where the plain median is implausible (adopted) | -2.51 (p 0.0001) | 0.00 | +0.01 (p 0.19) | 0 |
+
+Per collection with the fix: fondue16 23.11 -> 20.69, ocr17 22.47 ->
+18.41, setaf-romain 25.09 -> 21.54, setaf-vingle 44.05 -> 43.93, vd-sbb
+30.86 -> 28.13. Still behind Tesseract (19.93%). Next on these pages: dark
+scan borders (the black page edges become Sauvola speckle that lines
+absorb; cropping them took one VD page from 31% to 19%).

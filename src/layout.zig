@@ -1115,9 +1115,20 @@ const line_height_strips = 16;
 const refine_line_multiple = 4;
 const min_strip_width = 64;
 
-/// Median height of text-row runs, an estimate of the line height; with
-/// `refine_cap` (after large components are erased), the height-weighted
-/// median of runs no taller than it. Runs are
+/// The first line-height estimate ignores runs taller than this fraction of
+/// the region: pictures, merged columns.
+const first_cap_divisor = 8;
+/// No page holds more text lines than this; a plain median of row runs that
+/// would make more means the runs are paper grain, not text.
+const max_lines_per_region = 250;
+
+/// Line height estimate from text-row runs. With `refine_cap` (after large
+/// components are erased): the height-weighted median of runs no taller than
+/// it. The first estimate: the plain median, or where that is implausibly small
+/// (paper grain on high-resolution scans), the larger of it and the weighted
+/// median of runs up to 1/first_cap_divisor of the region. Weighting by height
+/// lets the rows text fills outvote many short runs; the region cap keeps
+/// pictures out before they are erased. Runs are
 /// measured in vertical strips: across the whole page, a picture beside a
 /// column fills every row and merges the column's lines into one run, while
 /// within strips the picture adds a few long runs and the text many short ones.
@@ -1139,15 +1150,28 @@ fn estimateLineHeight(allocator: Allocator, analyzer: *const Analyzer, page: Reg
 	}
 	if (runs.items.len == 0) return 0;
 	std.mem.sort(u32, runs.items, {}, std.sort.asc(u32));
-	const cap = refine_cap orelse return runs.items[runs.items.len / 2];
-	// Median weighted by run height over runs up to `cap`: the height below
-	// which half of those rows lie. Hatching left behind by an erased picture
-	// makes many short runs, but text lines make most of the rows.
+	const median = runs.items[runs.items.len / 2];
+	if (refine_cap) |cap| return weightedMedian(runs.items, cap) orelse median;
+	// First estimate: the plain median, unless it is implausibly small for the
+	// region (more than max_lines_per_region lines), as paper grain on a
+	// high-resolution scan makes it. Then the region-capped weighted median,
+	// if larger; it can come out too small itself where lines are taller than
+	// the cap (a zone a few lines tall), and too large on a mostly-picture
+	// page, where the plain median is right.
+	if (median * max_lines_per_region >= page.y1 - page.y0) return median;
+	const region_cap = @max(3, (page.y1 - page.y0) / first_cap_divisor);
+	return @max(median, weightedMedian(runs.items, region_cap) orelse median);
+}
+
+/// Median weighted by run height over sorted runs up to `cap`: the height
+/// below which half of those rows lie, or null when no run is that short.
+/// Hatching and paper grain make many short runs, but text makes most rows.
+fn weightedMedian(sorted: []const u32, cap: u32) ?u32 {
 	var total: u64 = 0;
-	for (runs.items) |r| total += if (r <= cap) r else 0;
-	if (total == 0) return runs.items[runs.items.len / 2];
+	for (sorted) |r| total += if (r <= cap) r else 0;
+	if (total == 0) return null;
 	var below: u64 = 0;
-	for (runs.items) |r| {
+	for (sorted) |r| {
 		if (r > cap) break;
 		below += r;
 		if (below * 2 >= total) return r;
@@ -2086,12 +2110,73 @@ test "line height is measured from text rows, not from the many short runs of pi
 	defer testing.allocator.free(column_sums);
 	var analyzer: Analyzer = .{ .allocator = testing.allocator, .width = w, .ink = ink, .line_height = 0 };
 	analyzer.sumColumns(column_sums);
+	// The plain median is fooled; 4 rows is still a plausible line height for
+	// an 800-row page, so the first estimate keeps it.
 	const first = try estimateLineHeight(testing.allocator, &analyzer, .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, null);
-	try testing.expect(first < 10); // the plain median is fooled
+	try testing.expect(first < 10);
 	// The refined pass gets its cap from the first estimate, made before the
 	// picture was erased (right on a086: 23).
 	const estimate = try estimateLineHeight(testing.allocator, &analyzer, .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, refine_line_multiple * 24);
 	try testing.expect(estimate >= 20 and estimate <= 28);
+}
+
+test "on a high-resolution scan, paper grain does not shrink the line height and cut lines into words" {
+	// Twenty lines 80 rows tall, as a 17th-century page scanned at high
+	// resolution, with 4-pixel grain on the paper. The grain makes far more
+	// short row runs than the text (OCR17plus and OCR-D VD pages: first
+	// estimate 8-17 against lines of 84-171), and the refined estimate was
+	// capped at four first estimates, below a text line.
+	const allocator = testing.allocator;
+	const page = try blankPage(allocator, 2400, 3000);
+	defer page.deinit(allocator);
+	var truth: [20]Box = undefined;
+	for (&truth, 0..) |*b, i| {
+		b.* = .{ .x = 300, .y = @intCast(200 + i * 130), .width = 1800, .height = 80 };
+		drawLine(page, b.*);
+	}
+	var prng = std.Random.DefaultPrng.init(17);
+	const random = prng.random();
+	for (0..2000) |_| {
+		const x = random.uintLessThan(u32, page.width - 4);
+		const y = random.uintLessThan(u32, page.height - 4);
+		for (y..y + 4) |yy| @memset(page.pixels[yy * page.width + x ..][0..4], 60);
+	}
+	const lines = try findLines(allocator, page);
+	defer allocator.free(lines);
+	var found: usize = 0;
+	for (truth) |t| {
+		for (lines) |l| {
+			if (l.width >= t.width / 2 and l.y + l.height / 2 >= t.y and l.y + l.height / 2 < t.y + t.height) {
+				found += 1;
+				break;
+			}
+		}
+	}
+	try testing.expectEqual(truth.len, found);
+}
+
+test "a zone one or two lines tall is measured by its lines" {
+	// UNLV pages are read zone by zone; a zone can be one line, so no cap
+	// relative to the region may fall below a line.
+	const allocator = testing.allocator;
+	for ([_]u32{ 1, 2 }) |count| {
+		const page = try blankPage(allocator, 700, 20 + count * 45);
+		defer page.deinit(allocator);
+		for (0..count) |i| drawLine(page, .{ .x = 20, .y = @intCast(10 + i * 45), .width = 600, .height = 30 });
+		const lines = try findLines(allocator, page);
+		defer allocator.free(lines);
+		try testing.expectEqual(@as(usize, count), lines.len);
+		for (lines, 0..) |l, i| try expectNear(.{ .x = 20, .y = @intCast(10 + i * 45), .width = 600, .height = 30 }, l, 6);
+	}
+	// Four lines 40 tall in a zone 220 tall, with a few specks: the specks' short
+	// runs must not set the measure because the lines are taller than 1/8 of it.
+	const zone = try blankPage(allocator, 700, 220);
+	defer zone.deinit(allocator);
+	for (0..4) |i| drawLine(zone, .{ .x = 20, .y = @intCast(10 + i * 52), .width = 600, .height = 40 });
+	for ([_]u32{ 30, 200, 400, 650 }) |x| for (48..52) |y| @memset(zone.pixels[y * zone.width + x ..][0..4], 30);
+	const four = try findLines(allocator, zone);
+	defer allocator.free(four);
+	try testing.expectEqual(@as(usize, 4), four.len);
 }
 
 test "a dashed column rule does not merge the columns" {
