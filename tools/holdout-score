@@ -24,7 +24,7 @@ BIN="${OCRZ_BIN_DIR:-$ROOT/zig-out/bin}"
 H="${HOLDOUT_DIR:-$ROOT/corpus/cache/holdout}"
 usage() { echo "usage: holdout-score NAME [--suite unlv|pages] [--against NAME] [--tesseract] [OCRZ OPTION...]" >&2; exit 2; }
 name="${1:-}"
-[[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || usage
+[[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || usage
 shift
 against="" engine=ocrz suite=unlv
 while [[ $# -gt 0 ]]; do

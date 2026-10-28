@@ -447,7 +447,9 @@ const Analyzer = struct {
 
 	/// Narrowest gutter of tightly set columns: a word space, or half a line
 	/// height when no word space was measured. Narrower than `columnGap`, it
-	/// must run down `narrow_gutter_lines` (gutterQualifies).
+	/// must run down `narrow_gutter_lines` (gutterQualifies). A third of a line
+	/// height also let through word spaces that happen to line up over a few
+	/// lines above pictures standing side by side (NOD j034).
 	fn narrowColumnGap(self: *const Analyzer) u32 {
 		return @max(@max(self.word_space, self.line_height / 2), 1);
 	}
@@ -457,6 +459,113 @@ const Analyzer = struct {
 	/// lines by chance, never over a dozen (a three-column gothic index sets
 	/// its columns 1.3 word spaces apart, SETAF Bible index).
 	const narrow_gutter_lines = 12;
+	/// Line heights of text column a narrow gutter needs on each side
+	/// (columnBeside): the index's columns are 15, while a table of figures
+	/// sets its columns as tightly 8 apart (UNLV doe3 6294_166), read across.
+	const narrow_column_lines = 12;
+
+	/// Widest narrow gutter of `r` whose columns each hold at most a line
+	/// height of ink: overhanging letters and line-end hyphens reach into the
+	/// narrow gutters of tightly set columns from a few lines (SETAF index,
+	/// 15 to 41 pixels a column over a 3,900-row block), while a pixel column
+	/// through text crosses letters on many lines. Only runs narrower than
+	/// `columnGap`, which qualify as narrow gutters do (gutterQualifies); wider
+	/// gaps keep the stricter emptiness of widestGap.
+	fn narrowGutter(self: *const Analyzer, r: Region) ?Gap {
+		const allowance = self.narrowAllowance(r);
+		const min_width = self.narrowColumnGap();
+		var best: ?Gap = null;
+		var x = r.x0;
+		while (x < r.x1) {
+			if (self.columnCount(r, x) > allowance) {
+				x += 1;
+				continue;
+			}
+			const s = x;
+			while (x < r.x1 and self.columnCount(r, x) <= allowance) x += 1;
+			if (s == r.x0 or x == r.x1 or x - s < min_width or x - s >= self.columnGap()) continue;
+			if (best != null and x - s <= best.?.end - best.?.start) continue;
+			if (self.gutterQualifies(r, s, x)) best = .{ .start = s, .end = x };
+		}
+		return best;
+	}
+
+	/// A column beside a narrow gutter is a text column (narrow_column_lines
+	/// wide), or one reaching the block's edge that is no table's side
+	/// (tableSide: narrower than a line height, a rule or a page edge, or a
+	/// text column); not a table's column of figures, nor a picture's stripes
+	/// between other narrow gaps (NOD j013).
+	fn narrowGutterSide(self: *const Analyzer, side: Beside) bool {
+		return side.width >= self.line_height * narrow_column_lines or (side.edge and !self.tableSide(side.width));
+	}
+
+	/// A column beside a gap (columnBeside): its width, and whether it reaches
+	/// the region's edge rather than another gap.
+	const Beside = struct { width: u32, edge: bool };
+
+	/// Ink a column of a narrow gutter may hold: a line height (narrowGutter).
+	fn narrowAllowance(self: *const Analyzer, r: Region) u32 {
+		return @max(dustCount(r.y1 - r.y0), self.line_height);
+	}
+
+	/// Width of the column of `r` beside the gap start..end (left of it, or
+	/// right): to the nearest other gap between columns (empty columns, as
+	/// widestGap counts them, a third of a line height wide: a table sets its
+	/// columns of figures closer than a word space, UNLV doe3 6294_166), else
+	/// to the region's edge. Columns within narrowAllowance next to the gap
+	/// belong to it (a strictly empty gap ends where overhangs begin), and so
+	/// does an inked band no wider than maxRuleWidth followed by empty columns
+	/// a third of a line height wide, as widestGap bridges rules (marks just
+	/// past the gutter before indented text, BHL Conchologia 0236); further
+	/// in, the sparse ink of indents and short lines is the column's.
+	fn columnBeside(self: *const Analyzer, r: Region, gap_start: u32, gap_end: u32, left: bool) Beside {
+		const allowance = self.narrowAllowance(r);
+		const min_width = @max(self.line_height / 3, 1);
+		var start = gap_start;
+		while (true) {
+			while (start > r.x0 and self.columnCount(r, start - 1) <= allowance) start -= 1;
+			// The band ends at its last inked column within maxRuleWidth.
+			var band = start;
+			var j = start;
+			while (j > r.x0 and start - j < self.maxRuleWidth()) {
+				j -= 1;
+				if (!self.isGapLine(r, true, j)) band = j;
+			}
+			var empty = band;
+			while (empty > r.x0 and band - empty < min_width and self.isGapLine(r, true, empty - 1)) empty -= 1;
+			if (band == start or band - empty < min_width) break;
+			start = empty;
+		}
+		var end = gap_end;
+		while (true) {
+			while (end < r.x1 and self.columnCount(r, end) <= allowance) end += 1;
+			var band = end;
+			var j = end;
+			while (j < r.x1 and j - end < self.maxRuleWidth()) : (j += 1) {
+				if (!self.isGapLine(r, true, j)) band = j + 1;
+			}
+			var empty = band;
+			while (empty < r.x1 and empty - band < min_width and self.isGapLine(r, true, empty)) empty += 1;
+			if (band == end or empty - band < min_width) break;
+			end = empty;
+		}
+		var run: u32 = 0;
+		if (left) {
+			var x = start;
+			while (x > r.x0) {
+				x -= 1;
+				run = if (self.isGapLine(r, true, x)) run + 1 else 0;
+				if (run >= min_width) return .{ .width = start - (x + run), .edge = false };
+			}
+			return .{ .width = start - r.x0, .edge = true };
+		}
+		var x = end;
+		while (x < r.x1) : (x += 1) {
+			run = if (self.isGapLine(r, true, x)) run + 1 else 0;
+			if (run >= min_width) return .{ .width = x + 1 - run - end, .edge = false };
+		}
+		return .{ .width = r.x1 - end, .edge = true };
+	}
 
 	/// Word spaces a gutter must exceed, in tenths.
 	const gutter_word_space_tenths = 17;
@@ -690,7 +799,9 @@ const Analyzer = struct {
 		if ((r.y1 - r.y0) * 2 <= self.line_height * 3) return end - start >= line_gap_lines * self.line_height;
 		const wide = end - start >= wide_gutter_lines * self.line_height;
 		const flanked = self.flankedRows(r, start, end) * 2;
-		if (end - start < self.columnGap()) return flanked >= self.line_height * narrow_gutter_lines * 2 and !self.tableSide(start - r.x0) and !self.tableSide(r.x1 - end);
+		if (end - start < self.columnGap()) return flanked >= self.line_height * narrow_gutter_lines * 2 and
+			self.narrowGutterSide(self.columnBeside(r, start, end, true)) and
+			self.narrowGutterSide(self.columnBeside(r, start, end, false));
 		if (flanked <= self.line_height * 3) return wide;
 		if (flanked < self.line_height * long_gutter_lines * 2 and (end - start) * 10 < self.word_space * short_gutter_word_space_tenths) return false;
 		const table = self.tableSide(start - r.x0) or self.tableSide(r.x1 - end);
@@ -738,7 +849,7 @@ const Analyzer = struct {
 		const r = self.trim(region) orelse return;
 		const column_gap = self.columnGap();
 		const block_gap = self.line_height * 3 / 2;
-		const v = self.widestGap(r, true, self.narrowColumnGap());
+		const v = self.widestGap(r, true, self.narrowColumnGap()) orelse self.narrowGutter(r);
 		const h = self.widestGap(r, false, 0);
 		// A narrow gutter (gutterQualifies) counts as one of `column_gap`.
 		const v_score: f32 = if (v) |g| @max(1, @as(f32, @floatFromInt(g.end - g.start)) / @as(f32, @floatFromInt(column_gap))) else 0;
@@ -1227,29 +1338,60 @@ pub fn findLines(allocator: Allocator, page: Gray) Allocator.Error![]Box {
 /// findLines with its ink mask split over `threads` threads (0: one per CPU
 /// core); the boxes are the same for any count.
 pub fn findLinesThreaded(allocator: Allocator, page: Gray, threads: usize) Allocator.Error![]Box {
-	if (page.pixels.len == 0) return allocator.alloc(Box, 0);
-	if (std.mem.max(u8, page.pixels) - std.mem.min(u8, page.pixels) < min_contrast) return allocator.alloc(Box, 0);
+	var prepared = (try prepare(allocator, page, threads)) orelse return allocator.alloc(Box, 0);
+	defer prepared.deinit(allocator);
+	const analyzer = &prepared.analyzer;
+	try analyzer.cut(.{ .x0 = 0, .y0 = 0, .x1 = page.width, .y1 = page.height });
+	try analyzer.splitTallLines();
+	return analyzer.lines.toOwnedSlice(allocator);
+}
+
+/// A page's cleaned ink mask and the Analyzer measured on it (line height,
+/// word space), ready to cut; owns the mask and column sums.
+const Prepared = struct {
+	analyzer: Analyzer,
+	ink: []bool,
+	column_sums: []u32,
+
+	fn deinit(self: *Prepared, allocator: Allocator) void {
+		self.analyzer.lines.deinit(allocator);
+		allocator.free(self.column_sums);
+		allocator.free(self.ink);
+	}
+};
+
+/// Ink mask with screens, rules and components far larger than a line
+/// erased, and the page's line height and word space measured on what is
+/// left; null for a page without text (blank, no contrast, no lines).
+fn prepare(allocator: Allocator, page: Gray, threads: usize) Allocator.Error!?Prepared {
+	if (page.pixels.len == 0) return null;
+	if (std.mem.max(u8, page.pixels) - std.mem.min(u8, page.pixels) < min_contrast) return null;
 	const ink = try inkMaskThreaded(allocator, page, threads);
-	defer allocator.free(ink);
+	errdefer allocator.free(ink);
 	try removeScreens(allocator, ink, page.width, page.height);
 	try removeRules(allocator, ink, page.width, page.height);
 	const column_sums = try allocator.alloc(u32, ink.len + page.width);
-	defer allocator.free(column_sums);
+	errdefer allocator.free(column_sums);
 	var analyzer: Analyzer = .{ .allocator = allocator, .width = page.width, .ink = ink, .line_height = 0 };
-	errdefer analyzer.lines.deinit(allocator);
 	analyzer.sumColumns(column_sums);
 	const whole: Region = .{ .x0 = 0, .y0 = 0, .x1 = page.width, .y1 = page.height };
 	// Erase what is far larger than a line, then measure lines again without it.
 	const first_estimate = try estimateLineHeight(allocator, &analyzer, whole, null);
-	if (first_estimate == 0) return allocator.alloc(Box, 0);
+	if (first_estimate == 0) {
+		allocator.free(column_sums);
+		allocator.free(ink);
+		return null;
+	}
 	try removeLargeComponents(allocator, ink, page.width, page.height, first_estimate);
 	analyzer.sumColumns(column_sums);
 	analyzer.line_height = try estimateLineHeight(allocator, &analyzer, whole, refine_line_multiple * first_estimate);
-	if (analyzer.line_height == 0) return allocator.alloc(Box, 0);
+	if (analyzer.line_height == 0) {
+		allocator.free(column_sums);
+		allocator.free(ink);
+		return null;
+	}
 	analyzer.word_space = try analyzer.measureWordSpace(whole);
-	try analyzer.cut(whole);
-	try analyzer.splitTallLines();
-	return analyzer.lines.toOwnedSlice(allocator);
+	return .{ .analyzer = analyzer, .ink = ink, .column_sums = column_sums };
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
@@ -1323,17 +1465,12 @@ test "two columns are read column by column" {
 	for (right, lines[2..5]) |t, l| try expectNear(t, l, 6);
 }
 
-test "tightly set columns whose gutters are narrower than a line height are read column by column" {
-	// A three-column gothic index (SETAF Bible index, pages 838-842): gutters
-	// of 1.3 to 1.5 word spaces, under a line height, but blank down sixty
-	// lines, where word spaces of proportional text never line up. Read as
-	// one column, each line ran across all three.
-	const page = try blankPage(testing.allocator, 680, 520);
-	defer page.deinit(testing.allocator);
+/// Draw 16 justified lines of proportional text (words of 3 to 9 strokes,
+/// 10-pixel word spaces, 20-pixel line height, 30-pixel pitch) in each column
+/// `column_width` wide starting at `column_x`.
+fn drawColumns(page: Gray, column_x: []const u32, column_width: u32) void {
 	var prng = std.Random.DefaultPrng.init(5);
 	const random = prng.random();
-	const column_x = [_]u32{ 20, 234, 448 };
-	const column_width = 200;
 	for (column_x) |x0| for (0..16) |i| {
 		const y: u32 = @intCast(20 + 30 * i);
 		var x = x0;
@@ -1343,15 +1480,97 @@ test "tightly set columns whose gutters are narrower than a line height are read
 			x += width + 10;
 		}
 	};
-	const lines = try findLines(testing.allocator, page);
-	defer testing.allocator.free(lines);
-	try testing.expectEqual(@as(usize, 48), lines.len);
+}
+
+/// Expect drawColumns' lines, read column by column.
+fn expectColumns(lines: []const Box, column_x: []const u32, column_width: u32) !void {
+	try testing.expectEqual(@as(usize, 16 * column_x.len), lines.len);
 	for (lines, 0..) |l, i| {
 		const x0 = column_x[i / 16];
-		try testing.expect(l.x + 4 >= x0 and l.x <= x0 + 4);
+		try testing.expect(l.x + 6 >= x0 and l.x <= x0 + 4);
 		try testing.expect(l.x + l.width <= x0 + column_width + 4);
 		try testing.expectEqual(@as(u32, @intCast(20 + 30 * (i % 16))), l.y);
 	}
+}
+
+test "tightly set columns whose gutters are narrower than a line height are read column by column" {
+	// A three-column gothic index (SETAF Bible index, pages 838-842): gutters
+	// of 1.3 to 1.5 word spaces, under a line height, but blank down sixty
+	// lines, where word spaces of proportional text never line up. Read as
+	// one column, each line ran across all three.
+	const page = try blankPage(testing.allocator, 860, 520);
+	defer page.deinit(testing.allocator);
+	const column_x = [_]u32{ 20, 294, 568 };
+	drawColumns(page, &column_x, 260);
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try expectColumns(lines, &column_x, 260);
+}
+
+test "a narrow gutter that a few overhanging letters reach into still separates the columns" {
+	// The first gutter of the SETAF index: line-end hyphens and overhanging
+	// letters put 15 to 41 pixels of ink in each of its columns, over 1% of
+	// the page height, so no column of it was empty.
+	const page = try blankPage(testing.allocator, 860, 520);
+	defer page.deinit(testing.allocator);
+	const column_x = [_]u32{ 20, 294, 568 };
+	drawColumns(page, &column_x, 260);
+	// A hyphen hanging out of the first column, a letter reaching back out
+	// of the second.
+	drawLine(page, .{ .x = 282, .y = 110, .width = 8, .height = 20 });
+	drawLine(page, .{ .x = 291, .y = 290, .width = 2, .height = 20 });
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try expectColumns(lines, &column_x, 260);
+}
+
+test "a few marks beside a narrow gutter, before a column's indented text, do not narrow the column" {
+	// BHL Conchologia 0236: a thin band of marks just past the gutter, then
+	// empty columns before the second column's text, measured as a column
+	// four pixels wide between two gaps. A band as thin as a rule belongs to
+	// the gutter, as in widestGap. (Here a heading split happens to rescue the
+	// columns, so the gutter itself is checked.)
+	const page = try blankPage(testing.allocator, 620, 520);
+	defer page.deinit(testing.allocator);
+	drawColumns(page, &[_]u32{20}, 280);
+	drawColumns(page, &[_]u32{330}, 264);
+	for ([_]u32{ 2, 5, 8 }) |row| drawLine(page, .{ .x = 314, .y = 20 + 30 * row, .width = 8, .height = 20 });
+	var prepared = (try prepare(testing.allocator, page, 1)).?;
+	defer prepared.deinit(testing.allocator);
+	const analyzer = &prepared.analyzer;
+	const r = analyzer.trim(.{ .x0 = 0, .y0 = 0, .x1 = page.width, .y1 = page.height }).?;
+	const gap = analyzer.widestGap(r, true, analyzer.narrowColumnGap()) orelse return error.TestExpectedGutter;
+	try testing.expect(gap.start >= 296 and gap.start <= 300 and gap.end == 314);
+}
+
+test "a table of figures set in tight columns is read row by row" {
+	// UNLV doe3 6294_166: thirteen columns of figures 20 pixels apart at a
+	// line height of 24, eight line heights from gap to gap. Gaps that narrow
+	// between columns that narrow are a table's, read across.
+	const page = try blankPage(testing.allocator, 1080, 520);
+	defer page.deinit(testing.allocator);
+	var column_x: [6]u32 = undefined;
+	for (&column_x, 0..) |*x, i| x.* = @intCast(20 + 174 * i);
+	drawColumns(page, &column_x, 160);
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 16), lines.len);
+	for (lines) |l| try testing.expect(l.width > 1000);
+}
+
+test "a table of one-figure columns is read row by row" {
+	// Columns narrower than a line height between narrow gaps are a table's
+	// (or a picture's stripes, NOD j013), not a rule beside a gutter: only a
+	// side that reaches the block's edge is.
+	const page = try blankPage(testing.allocator, 620, 520);
+	defer page.deinit(testing.allocator);
+	for (0..16) |row| for (0..20) |column| {
+		drawLine(page, .{ .x = @intCast(20 + 28 * column), .y = @intCast(20 + 30 * row), .width = 14, .height = 20 });
+	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 16), lines.len);
+	for (lines) |l| try testing.expect(l.width > 500);
 }
 
 test "a wide word space above a paragraph's short last line is not a gutter" {

@@ -146,3 +146,22 @@ line 15, hist-tess-script-mufi2, is the script models. Tesseract 17.98%
 holdout's OCR-D set is level-2 text with few private-use characters
 (ocrd-structure 31.513% -> 31.504%), so the comparison stands at +4.60
 points for Tesseract.
+
+Narrow gutters, f6e398a (ledger line 18, hist-ocrz-f6e398a): 20.98% ->
+20.75% (-0.23, CI -0.40 to -0.10, p 0.0001; 51 of 968 pages differ);
+cremma-fra 22.36%, cremma-lat 31.16%, gallica-16e 14.48%, gallica-17e
+20.75%, gallica-18e 9.34%, ocrd-structure 31.18%. The gap to Tesseract's
+script models is 4.37 points. Line 17, named --help, is a mistaken
+invocation (an option taken for the run name; no reader output, 100% on
+the UNLV suite) that carries no information; holdout-score now rejects
+run names that do not start with a letter or digit.
+
+Narrow gutters with overhangs and the column test (ledger line 19,
+hist-ocrz-ng10, the reader committed after f6e398a): 20.747% -> 20.731%
+(-0.016, CI -0.30 to 0.19, p 0.94; 79 pages differ): not confirmed.
+ocrd-structure 31.18 -> 30.66, gallica-17e 20.75 -> 20.97, cremma-lat
+31.16 -> 31.89, the rest within 0.1. The losses look like the tuning set's
+Pradon and branchri pages (narrow gaps beside thin page-edge strips that
+f6e398a cut and the column test now refuses). Kept on the tuning evidence
+(BHL -0.064, p 0.004; UNLV and NOD flat) and for not splitting tables of
+figures; the holdout says the net effect on old print is nil.

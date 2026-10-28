@@ -73,4 +73,7 @@ expect "an unknown suite is a usage error" "$?" "2"
 HOLDOUT_DIR="$h" "$ROOT/tools/holdout-score" > /dev/null 2> "$work/err"
 expect "no run name is a usage error" "$?" "2"
 expect "with usage on stderr" "$(grep -c '^usage: holdout-score' "$work/err")" "1"
+HOLDOUT_DIR="$h" "$ROOT/tools/holdout-score" --help > /dev/null 2> "$work/err"
+expect "an option in place of the run name is a usage error" "$?" "2"
+expect "and records no run" "$(ls "$h/runs" | grep -c -- "^-")" "0"
 exit $((failures > 0))

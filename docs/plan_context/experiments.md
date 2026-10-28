@@ -864,3 +864,35 @@ none by more than 9). Tuning UNLV (ISRI) -0.004 (p 0.46), BHL -0.049
 (p 0.41), NOD, BnL and Tapuscorpus unchanged. What remains on the index
 pages: 80 of their 213 line boxes are in the dark scanner-bed strips beside
 the page, and the gothic type itself.
+
+## Narrow gutters with overhangs, and tables of figures
+
+After f6e398a the first gutter of index pages 838 and 842 was still read
+across: line-end hyphens and overhanging letters put 15 to 41 pixels of
+ink in each of its columns, over the 1% (dust) a gap column may hold. A
+gap narrower than `columnGap` may now hold up to a line height of ink per
+column (`narrowGutter`), and any narrow gutter needs a text column of 12
+line heights on each side, measured to the nearest strictly empty gap a
+third of a line height wide (`columnBeside`); a side reaching the block's
+edge needs only not be a table's side. Variants tried on the way, against
+f6e398a:
+
+| Variant | Historical tuning | UNLV | BHL | NOD |
+|---|---|---|---|---|
+| ink allowance only (ng2) | -0.36 | +0.067 (p 0.007) | -0.01 | +0.03 |
+| minimum a third of a line height (ng3) | -0.71 | +0.208 (p 0.0002) | +0.10 | +0.078 (p 0.015) |
+| 12-line columns, thin sides exempt (ng7) | -0.44 | +0.019 | -0.05 | +0.035 |
+| edge sides only, strict neighbor gaps, bridged marks (ng10) | -0.33 (CI -0.82 to 0.03) | -0.002 | -0.064 (p 0.004) | +0.022 (p 0.19) |
+
+ng2 split a table of figures (doe3 6294_166) whose columns are 8 line
+heights apart; ng3 also let through word spaces lined up over five lines
+above two pictures (NOD j034); ng7 accepted gaps between a picture's
+stripes (j013, Das Chitinskelett) as columns beside bars; a column measured
+to the loose neighbor gap of an indent or a few marks came out 3 pixels
+wide on Conchologia 0236. ng10 reads pages 838 and 842 column by column
+(-1,840 and -1,774 edits) and gives back about 450 edits of f6e398a's gains
+on Pradon, branchri and durrgeda, where a strictly empty narrow gap now
+fails the column test. Page 841 still reads two of its columns as one: its
+gutter (20 pixels clear, 26 with overhangs) is narrower than half its line
+height, and its word space goes unmeasured because the scanner border inks
+every row.
