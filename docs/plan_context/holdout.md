@@ -137,3 +137,12 @@ rule withdrawn), against 9487607: 22.37% -> 20.98% (-1.39, CI -1.74 to
 cremma-lat 32.10%, gallica-16e 14.52%, gallica-17e 21.04%, gallica-18e
 9.35%, ocrd-structure 31.51%. ocrz now trails Tesseract's script models by
 4.60 points (CI 3.72 to 5.53), from 8.45 at the first run.
+
+Rescored with private-use folding (91df855; ledger lines 14-16, read
+again since the holdout keeps no readings). Note the names: line 14,
+hist-tess-script-mufi, is Tesseract with the collection languages, misnamed;
+line 15, hist-tess-script-mufi2, is the script models. Tesseract 17.98%
+(collection languages) and 16.38% (script models), ocrz a1b96db 20.98%: the
+holdout's OCR-D set is level-2 text with few private-use characters
+(ocrd-structure 31.513% -> 31.504%), so the comparison stands at +4.60
+points for Tesseract.

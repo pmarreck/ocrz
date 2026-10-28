@@ -832,3 +832,16 @@ same a1220e5 trainer, recipe and seed. Training speed 1,665 against about
 The historical pages gain most; typewritten UNLV does not move, so the
 thin marks dropped on doe3 are not a matter of input resolution. The
 64-pixel run (id 18) is queued.
+
+## Historical scoring: private-use characters folded (91df855)
+
+The VD prints in the historical tuning pages are OCR-D level-3 text: 2% of
+characters are private-use ligatures and letters (c-h 8,292, long s with t
+4,032, long s with i 1,679, u with e above 1,679, ...), which any reader
+was charged for. Folded by their MUFI and OCR-D names, the tuning numbers
+become: Tesseract script models 16.92% (was 19.93%), collection languages
+19.24% (22.30%), ocrz a1b96db 23.87% (26.04%); 32-pixel sweep model 24.27%,
+48-pixel 21.75% (-2.52, p 0.0001). Earlier tuning-page figures in this file
+are without this folding. Remaining large letter errors on these pages:
+long s read as f (5,644; the charset has no long s), and recognition of
+Fraktur and early-modern type generally.
