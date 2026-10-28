@@ -121,3 +121,12 @@ Confirmation run (ledger line 11), after the paper-grain line-height fix
 
 -2.46 points (CI -3.27 to -1.72, p 0.0001; tuning pages: -2.51). ocrz now
 trails Tesseract's script models by 5.99 points (was 8.45).
+
+Second confirmation run (ledger line 12), after the scanner-border rule
+(6e42450): 22.58% against 22.37% (+0.21, CI -0.19 to 0.62, p 0.32). The
+rule did not carry over: gallica-16e 16.94% -> 19.55%, cremma-lat 36.02% ->
+33.16%, ocrd-structure 32.68% -> 32.04%. This result decided that the rule
+be revisited, so that much of the holdout is spent on it. On the tuning
+pages the cause was found without the holdout: letters that touch a dark
+page edge joined it into one dark component, and the rule erased the text
+with the border (a VD page 33.6% -> 85.7%).

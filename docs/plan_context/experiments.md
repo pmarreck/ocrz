@@ -794,3 +794,23 @@ Historical tuning pages 27.81% -> 27.12% (-0.69, p 0.0001; vd-sbb 28.13 ->
 -0.047, UNLV -0.018, BHL -0.005 (none significant), BnL and Tapuscorpus
 unchanged. One VD page: 84% before either layout fix, 31% after the
 line-height fix, 20% now (Tesseract 13%).
+
+## Layout: tightly set lines are cut, not dropped; the scanner-border rule withdrawn
+
+Dense italic (Corneille 1664 in OCR17plus) lost ten or more lines a page:
+descenders and ascenders cross every gap, so no row fell under the band's
+valley threshold (0.3 of the median row ink), the block stayed one band
+five lines tall, and looksLikeText dropped it as a picture (bands of 472-502
+rows at a line height of 94, ink density 0.14-0.16). A band over four lines
+tall at print density is now cut at a line gap (the valley test
+splitTallLines uses, now Analyzer.lineCut) and each part judged again.
+Against the line-height fix alone: historical tuning pages -1.77 (p
+0.0001), UNLV -0.034 (p 0.018), BHL and NOD within noise, BnL and
+Tapuscorpus unchanged.
+
+With this in place the scanner-border rule (6e42450) no longer earned its
+place: -0.09 on the tuning pages (p 0.48), and a variant that finds the
+border by its solid core, so that letters touching a dark page edge are not
+erased with it, -0.10 (p 0.42). The holdout had not confirmed the first
+version. Both are withdrawn; the dark edges that remain are a smaller
+problem than the dropped lines they had been compensating for.
