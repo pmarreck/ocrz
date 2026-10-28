@@ -130,3 +130,10 @@ be revisited, so that much of the holdout is spent on it. On the tuning
 pages the cause was found without the holdout: letters that touch a dark
 page edge joined it into one dark component, and the rule erased the text
 with the border (a VD page 33.6% -> 85.7%).
+
+Third confirmation run (ledger line 13), a1b96db (tight-line fix; border
+rule withdrawn), against 9487607: 22.37% -> 20.98% (-1.39, CI -1.74 to
+-1.06, p 0.0001; tuning pages: -1.77). Per collection: cremma-fra 22.38%,
+cremma-lat 32.10%, gallica-16e 14.52%, gallica-17e 21.04%, gallica-18e
+9.35%, ocrd-structure 31.51%. ocrz now trails Tesseract's script models by
+4.60 points (CI 3.72 to 5.53), from 8.45 at the first run.

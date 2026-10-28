@@ -814,3 +814,21 @@ border by its solid core, so that letters touching a dark page edge are not
 erased with it, -0.10 (p 0.42). The holdout had not confirmed the first
 version. Both are withdrawn; the dark edges that remain are a smaller
 problem than the dropped lines they had been compensating for.
+
+## Input height: 48 pixels against 32 (sweep profile, 6,000 steps from scratch)
+
+The 1.5x model at 32 pixels (id 13, sw13-h32) and at 48 (id 17, sw17-h48),
+same a1220e5 trainer, recipe and seed. Training speed 1,665 against about
+800 lines/s on the GPU (2.1x the cost).
+
+| Set | 32 px | 48 px | 48 - 32 |
+|---|---|---|---|
+| BnL lines | 2.255% | 2.022% | -0.233 (p 0.0004) |
+| NOD | 1.197% | 1.126% | -0.070 (p 0.24) |
+| Tapuscorpus | 9.323% | 9.099% | -0.224 (p 0.015) |
+| tuning UNLV (ISRI) | 2.878% | 2.903% | +0.025 (p 0.62) |
+| historical tuning pages | 26.363% | 24.160% | -2.203 (p 0.0001) |
+
+The historical pages gain most; typewritten UNLV does not move, so the
+thin marks dropped on doe3 are not a matter of input resolution. The
+64-pixel run (id 18) is queued.
