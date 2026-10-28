@@ -913,3 +913,22 @@ Same a1220e5 trainer, recipe and seed as the 32- and 48-pixel runs;
 At 6,000 steps the 64-pixel model is worse everywhere but BnL; it may be
 undertrained for its larger input, but at 0.6x the speed it would need far
 more GPU time to show otherwise. The next full run uses 48 pixels.
+
+## Word space measured in strips (ng11, not kept)
+
+measureWordSpace finds line bands across the whole page width, so columns
+whose lines are not on the same baselines leave no blank row and the
+measurement fails (SETAF index page 841: one page-high band). Measured in
+strips eight line heights wide instead, against 23f8a97: historical tuning
+-0.006 (p 0.84), UNLV +0.033 (p 0.10), BHL +0.023 (p 0.39), NOD, BnL and
+Tapuscorpus unchanged; page 841 still reads two columns as one, its gutter
+being narrower than its now-measured word space. Not committed (git stash
+"word space measured in strips (ng11)").
+
+## Combined fine-tunes (letter_spaced 0.03 + upper_fraction 0.15)
+
+Against fa13-tw / fa13-tw-s32: seed 1 BnL +0.046 (p 0.23), NOD -0.057
+(p 0.51), Tapuscorpus +0.023 (p 0.66); seed 32 BnL -0.031 (p 0.20), NOD
+-0.136 (p 0.0001), Tapuscorpus -0.099 (p 0.03). UNLV, the set the two
+options aim at, not yet scored: rescore all four with one reader
+(unlveval.sh u2-NAME with evalbin/ocrz-a1220e5) before deciding.

@@ -17,7 +17,6 @@
 	- [ ] Tables whose header and row blocks show overlapping gutters read row by row again (UNLV doe3 5680_016, +73 edits since the drifting-gutter cut)
 	- [ ] Decoder: the LM rewrites elided French (m'a-t'entendu) (BHL B. -> 1. not reproduced: 1,983 digit-dot words read vs 2,004 in truth, 2026-10-24)
 	- [ ] Feedback latency: build-budget slot waits dominate small iterations (beam unit tests 7m35s wall for 53 s CPU, a build 4m02s for 8 s CPU, while the GPU sweep holds a slot); measure queue vs compile vs run per step and reuse one admitted build phase
-	- [x] Typewriter faces keep straight quotes in synthetic lines: Tapuscorpus -0.28 and -0.35 on two seed pairs (ea1c616) (context: docs/plan_context/experiments.md) (done 2026-10-24 04:25 EDT)
 	- [x] Lines kept from the inverted pass are read where the line they replace was (NOD h011, UNLV -0.046) (context: docs/plan_context/experiments.md) (done 2026-10-24 04:45 EDT)
 	- [ ] Typewriter spacing on Tapuscorpus (856 spacing edits vs Tesseract's 109): monospace weight 3 does not replicate; letter-spaced titles at 0.03 raise spacing edits but help BnL and NOD on both seeds (context: docs/plan_context/experiments.md); next: gaps inside words
 	- [ ] Full-length 1.5x model run (architecture 13, 16,500 steps; ocrz_training bound 5 h approved 2026-10-24 00:00 EDT; queued after the 2x sweep run; 6,000-step sweep: 1.5x NOD 1.19%, BnL 2.26% vs ft-expanded 1.30%, 2.18%)
@@ -35,7 +34,7 @@
 	- [ ] Historical print: tuning pages built (1,009 pages, outside the holdout); fixed paper-grain line height (9487607, holdout -2.46) and dropped tight-line blocks (a1b96db, holdout -1.39); ocrz 20.98% vs Tesseract 16.38% on the holdout; next: long s read as f (the charset has no long s), the SETAF index pages, recognition of Fraktur (context: docs/plan_context/holdout.md)
 	- [ ] Long s (ſ) as its own class (5,644 long s read as f on the tuning pages, 0.5 points); SCS decided 2026-10-28: output ſ as printed, --long-s fold for s, folded in ASCII output, no tag mode (context: docs/plan_context/experiments.md)
 		- [ ] ſ is already a class (Latin Extended-A, U+017F) but untrained (0 in current readings); the character LM scores ſ as s, so the image picks the form and the LM judges the spelling ("ſynthetic" reads as synthetic, not fynthetic)
-		- [ ] Training text with ſ placed by rule (word start and middle; round s word-finally and, in German, at syllable ends), and fonts whose ſ glyph is verified in the font file
+		- [x] Training text with ſ placed by rule (text.longS: round s word-finally and before f) on options.long_s of book lines, only in faces with the glyph (Face.of checks the font) (done 2026-10-28 09:20 EDT)
 		- [ ] Public ground-truth lines with ſ (GT4HistOCR or similar): license, sources and no overlap with tuning or holdout collections checked and logged in docs/training_sources.md first
 		- [ ] --long-s keep|fold in the CLI and C API; ASCII output folds
 		- [ ] Fine-tune the current model with the ſ class now; score raw and folded on the historical tuning pages and the modern sets
@@ -43,7 +42,7 @@
 	- [x] Narrow gutters in three-column gothic index pages (SETAF Bible index: lines read across columns, 74% vs Tesseract 25%, three tuning pages) (context: docs/plan_context/experiments.md) (done 2026-10-28 06:40 EDT)
 	- [ ] Scanner-bed strips beside the page are read as lines (SETAF index: 80 of 213 boxes on page 842); the earlier border rule erased letters touching the edge (context: docs/plan_context/experiments.md)
 	- [ ] Word space unmeasured when a scanner border inks every row (measureWordSpace finds one page-high band; SETAF index 841 keeps two columns joined) (context: docs/plan_context/experiments.md)
-	- [ ] Narrow gaps beside thin page-edge strips: f6e398a cut them (Pradon, branchri), the column test refuses them; holdout gallica-17e and cremma-lat lost 0.2 and 0.7 (context: docs/plan_context/holdout.md)
+	- [ ] NEXT ON RESUME: narrow gaps beside thin page-edge strips (SCS flagged the holdout losses as significant; find the cause on tuning pages Pradon, branchri, durrgeda, fix or revert the strict-gap part of 23f8a97, then one second holdout look, noted as such): f6e398a cut them (Pradon, branchri), the column test refuses them; holdout gallica-17e and cremma-lat lost 0.2 and 0.7 (context: docs/plan_context/holdout.md)
 	- [ ] Combined fine-tune of the replicated winners on the 1.5x model: typewriter straight quotes, letter_spaced 0.03 (NOD), upper_fraction 0.15 (UNLV -0.03 and -0.04, doe3 case errors -16 to -22%) (context: docs/plan_context/experiments.md)
 	- [x] Page-level speed against Tesseract: ocrz 2.1-3.6x faster a page on one core, 4-7x on 12; startup 60 ms vs 130-259 ms (context: docs/plan_context/speed.md) (done 2026-10-27 23:45 EDT)
 	- [x] Phantom one-letter words in blank gaps: a 2-nat lattice beam inside runs of 16+ blank frames; UNLV -0.188, NOD -0.033, BHL -0.048, BnL and Tapuscorpus unchanged (context: docs/plan_context/experiments.md) (done 2026-10-27 22:05 EDT)

@@ -73,6 +73,10 @@ pub const Options = struct {
 	/// to three words in capitals, drawn "J A R D I N", labeled "JARDIN", as
 	/// transcriptions (Tapuscorpus, UNLV) write them.
 	letter_spaced: f32 = 0,
+	/// Share of book lines, in faces that have the glyph, whose lowercase s is
+	/// set as long s by rule (text.longS), as early modern print and its
+	/// transcriptions have it (SETAF, OCR-D, Gallicorpora).
+	long_s: f32 = 0,
 	/// Share of samples taken from `Source.real` (when it holds any lines).
 	real_fraction: f32 = 0,
 	/// Share of monospaced-face lines struck as on a typewriter: each key
@@ -156,11 +160,23 @@ pub const Sample = struct {
 
 pub const Error = Allocator.Error || error{ NoFonts, NoUsableLine };
 
+/// What the face a line is drawn in allows its text (chooseText).
+pub const Face = struct {
+	/// Monospaced: straight quotes only, as typewriters had no others.
+	typewriter: bool = false,
+	/// The face has a long s glyph (options.long_s applies).
+	long_s: bool = false,
+
+	pub fn of(font: *const render.Font) Face {
+		return .{ .typewriter = render.isMonospaced(font), .long_s = font.hasGlyph(0x17F) };
+	}
+};
+
 /// The text of one training line (caller owns): a book span (with optional
-/// hyphenated tail, typographic quotes and capitals) or a generated string.
-/// A `typewriter` face (monospaced) gets straight quotes only, as typewriters
-/// had no others.
-pub fn chooseText(allocator: Allocator, random: Random, source: Source, options: Options, typewriter: bool) Allocator.Error![]u8 {
+/// hyphenated tail, typographic quotes, capitals, ligatures and long s) or a
+/// generated string, as `face` allows.
+pub fn chooseText(allocator: Allocator, random: Random, source: Source, options: Options, face: Face) Allocator.Error![]u8 {
+	const typewriter = face.typewriter;
 	if (source.books.len > 0 and random.float(f32) < options.book_fraction) {
 		const body = source.books[random.uintLessThan(usize, source.books.len)];
 		const slice = text.sampleSpan(random, body, 3, 70);
@@ -181,6 +197,14 @@ pub fn chooseText(allocator: Allocator, random: Random, source: Source, options:
 			};
 			allocator.free(span);
 			span = tied;
+		}
+		if (options.long_s > 0 and random.float(f32) < options.long_s and face.long_s) {
+			const long = text.longS(allocator, span) catch |err| {
+				allocator.free(span);
+				return err;
+			};
+			allocator.free(span);
+			span = long;
 		}
 		return span;
 	}
@@ -258,7 +282,7 @@ fn compositeShifted(line: ocrz.image.Gray, neighbor: ocrz.image.Gray, offset: i6
 fn addNeighbors(allocator: Allocator, random: Random, source: Source, options: Options, font: *const render.Font, style: render.LineStyle, line: ocrz.image.Gray) Allocator.Error!void {
 	const body = line.height - @min(line.height, 2 * style.padding);
 	for ([_]bool{ true, false }) |above| {
-		const neighbor_text = try chooseText(allocator, random, source, options, render.isMonospaced(font));
+		const neighbor_text = try chooseText(allocator, random, source, options, Face.of(font));
 		defer allocator.free(neighbor_text);
 		const neighbor = render.renderLine(allocator, font, neighbor_text, style) catch |err| switch (err) {
 			error.OutOfMemory => return error.OutOfMemory,
@@ -302,7 +326,7 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 	for (0..attempts) |_| {
 		const font_index = random.uintLessThan(usize, source.fonts.len);
 		const font = &source.fonts[font_index];
-		var line_text = try chooseText(allocator, random, source, options, render.isMonospaced(font));
+		var line_text = try chooseText(allocator, random, source, options, Face.of(font));
 		var keep_text = false;
 		var runs_arena = std.heap.ArenaAllocator.init(allocator);
 		defer runs_arena.deinit();
@@ -362,7 +386,7 @@ pub fn make(allocator: Allocator, random: Random, source: Source, options: Optio
 		defer if (!keep_line) line.deinit(allocator);
 		if (random.float(f32) < options.neighbor_lines) try addNeighbors(allocator, random, source, options, font, style, line);
 
-		const verso_text = try chooseText(allocator, random, source, options, render.isMonospaced(font));
+		const verso_text = try chooseText(allocator, random, source, options, Face.of(font));
 		defer allocator.free(verso_text);
 		const verso = try renderVerso(allocator, font, verso_text, style, line.width, line.height);
 		defer if (verso) |v| v.deinit(allocator);
@@ -599,6 +623,30 @@ test "book lines get typographic quotes and hyphenated ends at the configured ra
 	}
 	try testing.expectEqual(@as(usize, 0), without);
 	try testing.expect(with >= 15);
+	// Long s: on that share of book lines in a face that has the glyph, never
+	// in one without it (the renderer would refuse the line), never without
+	// the option.
+	const essay: Source = .{ .fonts = plain.fonts, .books = &.{"The sister sees the vessel pass; this is the house and the mast, as is so."} };
+	var long_with: usize = 0;
+	var long_without: usize = 0;
+	var long_no_glyph: usize = 0;
+	for (0..20) |seed| {
+		var p0 = Random.DefaultPrng.init(seed);
+		const a = try chooseText(testing.allocator, p0.random(), essay, .{ .book_fraction = 1, .upper_fraction = 0, .hyphenated_end = 0, .smart_quotes = 0 }, .{ .long_s = true });
+		defer testing.allocator.free(a);
+		var p1 = Random.DefaultPrng.init(seed);
+		const b = try chooseText(testing.allocator, p1.random(), essay, .{ .book_fraction = 1, .upper_fraction = 0, .hyphenated_end = 0, .smart_quotes = 0, .long_s = 1 }, .{ .long_s = true });
+		defer testing.allocator.free(b);
+		var p2 = Random.DefaultPrng.init(seed);
+		const c = try chooseText(testing.allocator, p2.random(), essay, .{ .book_fraction = 1, .upper_fraction = 0, .hyphenated_end = 0, .smart_quotes = 0, .long_s = 1 }, .{ .long_s = false });
+		defer testing.allocator.free(c);
+		long_without += @intFromBool(std.mem.indexOf(u8, a, "ſ") != null);
+		long_with += @intFromBool(std.mem.indexOf(u8, b, "ſ") != null);
+		long_no_glyph += @intFromBool(std.mem.indexOf(u8, c, "ſ") != null);
+	}
+	try testing.expectEqual(@as(usize, 0), long_without);
+	try testing.expectEqual(@as(usize, 0), long_no_glyph);
+	try testing.expect(long_with >= 15);
 	// Typewriter strikes jitter only monospaced faces: a proportional face
 	// samples byte for byte as without them (no random draws), while a
 	// typewriter face keeps its text and changes its ink.

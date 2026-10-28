@@ -102,6 +102,24 @@ pub fn ligatured(allocator: Allocator, line: []const u8) Allocator.Error![]u8 {
 	return out.toOwnedSlice(allocator);
 }
 
+/// `line` with lowercase s set as long s (ſ) where older print did: inside
+/// and at the start of a word, but round s at its end (before anything but a
+/// letter: space, punctuation, an apostrophe, a line-end hyphen) and before
+/// f (transfer, misfortune). German print also set round s at the end of a
+/// syllable (Haustür), which needs morphology; a training line's image and
+/// label agree either way, and the LM reads ſ as s.
+pub fn longS(allocator: Allocator, line: []const u8) Allocator.Error![]u8 {
+	var out: std.ArrayList(u8) = .empty;
+	errdefer out.deinit(allocator);
+	for (line, 0..) |c, i| {
+		const next: u8 = if (i + 1 < line.len) line[i + 1] else 0;
+		// A letter follows: ASCII, or a Latin-1 or Extended-A letter's lead byte.
+		const letter_next = std.ascii.isAlphabetic(next) or (next >= 0xC3 and next <= 0xC5);
+		if (c == 's' and letter_next and next != 'f') try out.appendSlice(allocator, "ſ") else try out.append(allocator, c);
+	}
+	return out.toOwnedSlice(allocator);
+}
+
 /// Quotes as a typewriter prints them: every typographic single (‘ ’ ‚) and
 /// double (“ ” „) quote becomes ASCII ' or ", the inverse of smartQuotes up
 /// to its choice of opening and closing forms.
@@ -229,6 +247,22 @@ test "ligatured sets ae and oe as æ and œ where print did, and leaves English 
 	};
 	for (cases) |c| {
 		const out = try ligatured(testing.allocator, c[0]);
+		defer testing.allocator.free(out);
+		try testing.expectEqualStrings(c[1], out);
+	}
+}
+
+test "longS sets s as long s where old print did: not at a word's end, not before f" {
+	const cases = [_][2][]const u8{
+		.{ "sister's success, his ask", "ſiſter's ſucceſs, his aſk" },
+		// Round s before f (transfer, misfortune) and before a hyphen.
+		.{ "transfer of the Haus-", "transfer of the Haus-" },
+		.{ "Wachstube, ist; misfortune asks.", "Wachſtube, iſt; misfortune aſks." },
+		// Capitals have no long form.
+		.{ "Sister STOPS", "Siſter STOPS" },
+	};
+	for (cases) |c| {
+		const out = try longS(testing.allocator, c[0]);
 		defer testing.allocator.free(out);
 		try testing.expectEqualStrings(c[1], out);
 	}
