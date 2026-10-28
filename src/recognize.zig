@@ -171,6 +171,45 @@ pub const WordLayer = struct {
 const gap_frames = 16;
 const gap_beam: f32 = 2;
 
+/// The LM and lexicon as the beam search sees them: long s (ſ) is looked up as
+/// s, in the context and as the next letter. LMs are built from modern text,
+/// where ſ never occurs, so the image chooses between ſ and s and the LM
+/// judges only the spelling ("ſynthetic" is likely, "fynthetic" is not).
+const ModernSpelling = struct {
+	lm: *const lm_file.Model,
+
+	const long_s = charset.classOf(0x17F).?;
+	const s = charset.classOf('s').?;
+	/// Longest word looked up; longer letter runs are in no lexicon.
+	const max_word = 64;
+
+	fn spell(class: u32) u32 {
+		return if (class == long_s) s else class;
+	}
+
+	pub fn probability(self: *const ModernSpelling, context: []const u32, class: u32) f64 {
+		var buf: [lm_file.max_order]u32 = undefined;
+		const tail = context[context.len - @min(context.len, buf.len) ..];
+		for (tail, buf[0..tail.len]) |c, *b| b.* = spell(c);
+		return self.lm.probability(buf[0..tail.len], spell(class));
+	}
+
+	pub fn isLetter(self: *const ModernSpelling, class: u32) bool {
+		return self.lm.isLetter(spell(class));
+	}
+
+	pub fn trailingWord(self: *const ModernSpelling, labels: []const u32) []const u32 {
+		return beam.trailingLetters(self, labels);
+	}
+
+	pub fn containsWord(self: *const ModernSpelling, word: []const u32) bool {
+		if (word.len > max_word) return false;
+		var buf: [max_word]u32 = undefined;
+		for (word, buf[0..word.len]) |c, *b| b.* = spell(c);
+		return self.lm.containsWord(buf[0..word.len]);
+	}
+};
+
 /// Turn a line's logits into UTF-8 text (caller owns). Without a word layer:
 /// best-path CTC. With one: the layered handoff, a pruned lattice
 /// (lattice.build, merged single-class runs, scores rounded to the handoff
@@ -181,7 +220,8 @@ pub fn decodeLogits(allocator: Allocator, lg: Logits, word_layer: ?WordLayer) Re
 		const built = try lattice.buildWithGaps(allocator, lg.scores, lg.frames, lg.classes, layer.lattice_beam, true, layer.gap);
 		defer built.deinit(allocator);
 		built.quantize();
-		break :blk try beam.latticeSearch(allocator, built.slots(), lg.classes, @as(?*const lm_file.Model, layer.lm), @as(?*const lm_file.Model, layer.lm), layer.beam);
+		const spelled: ModernSpelling = .{ .lm = layer.lm };
+		break :blk try beam.latticeSearch(allocator, built.slots(), lg.classes, @as(?*const ModernSpelling, &spelled), @as(?*const ModernSpelling, &spelled), layer.beam);
 	} else try ctc.greedyDecode(allocator, f32, lg.scores, lg.frames, lg.classes);
 	defer allocator.free(labels);
 	return charset.decode(allocator, labels) catch |err| switch (err) {
@@ -1046,6 +1086,28 @@ test "without a word layer, decoding is best path; with one, the LM resolves a v
 	const guided = try decodeLogits(testing.allocator, lg, .{ .lm = &lm_model });
 	defer testing.allocator.free(guided);
 	try testing.expectEqualStrings("the", guided);
+}
+
+test "the LM scores long s as s, so context decides a worn long s against f" {
+	// A long s whose nub is worn reads a little more like f (0.53 against
+	// 0.45). The LM, built from modern text, has seen "so" and never ſ: scored
+	// as s, ſ is the likely letter; scored as itself it is as unseen as f.
+	const classes = charset.class_count;
+	const frames = 3;
+	const scores = try testing.allocator.alloc(f32, frames * classes);
+	defer testing.allocator.free(scores);
+	@memset(scores, @log(@as(f32, 1e-4)));
+	scores[charset.classOf(0x17F).?] = @log(@as(f32, 0.45));
+	scores[charset.classOf('f').?] = @log(@as(f32, 0.53));
+	scores[classes] = @log(@as(f32, 0.98));
+	scores[2 * classes + charset.classOf('o').?] = @log(@as(f32, 0.98));
+	const lg: Logits = .{ .scores = scores, .frames = frames, .classes = classes };
+	const bytes = try testLmFile(testing.allocator, "so it is so we go so on so", 3);
+	defer testing.allocator.free(bytes);
+	const lm_model = try lm_file.Model.load(bytes);
+	const guided = try decodeLogits(testing.allocator, lg, .{ .lm = &lm_model });
+	defer testing.allocator.free(guided);
+	try testing.expectEqualStrings("ſo", guided);
 }
 
 test "the word layer's defaults are the measured best decoder settings" {

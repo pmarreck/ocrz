@@ -896,3 +896,20 @@ fails the column test. Page 841 still reads two of its columns as one: its
 gutter (20 pixels clear, 26 with overhangs) is narrower than half its line
 height, and its word space goes unmeasured because the scanner border inks
 every row.
+
+## Input height 64 pixels (sweep profile, id 18, sw18-h64)
+
+Same a1220e5 trainer, recipe and seed as the 32- and 48-pixel runs;
+476-481 lines/s on the GPU (0.6x the 48-pixel speed). Against 48 pixels:
+
+| Set | 48 px | 64 px | 64 - 48 |
+|---|---|---|---|
+| BnL lines | 2.022% | 1.967% | -0.055 (p 0.32) |
+| NOD | 1.126% | 1.331% | +0.204 (p 0.0001) |
+| Tapuscorpus | 9.099% | 11.205% | +2.107 (p 0.0001) |
+| tuning UNLV (ISRI) | 2.903% | 3.266% | +0.363 (p 0.0001) |
+| historical tuning pages (MUFI-folded) | 21.75% | 27.18% | +5.43 (p 0.0001) |
+
+At 6,000 steps the 64-pixel model is worse everywhere but BnL; it may be
+undertrained for its larger input, but at 0.6x the speed it would need far
+more GPU time to show otherwise. The next full run uses 48 pixels.
