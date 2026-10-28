@@ -10,6 +10,7 @@
 # per-page results stay in $HOLDOUT_DIR/runs/NAME.tsv for paired comparisons
 # and are not to be read page by page. Every run is appended to
 # $HOLDOUT_DIR/ledger.tsv. A run name is used once.
+# OCRZ_READER reads with another ocrz build (scoring always uses $OCRZ_BIN_DIR).
 # Usage: tools/holdout-score NAME [--against NAME] [--tesseract] [OCRZ OPTION...]
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,7 +35,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/holdout-score.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 # One command line per zone, run in parallel; arguments stay quoted.
-if [[ $engine == ocrz ]]; then reader=("$BIN/ocrz" --threads 1 "$@" read-page)
+if [[ $engine == ocrz ]]; then reader=("${OCRZ_READER:-$BIN/ocrz}" --threads 1 "$@" read-page)
 else reader=(tesseract --psm 6 -l "${TESS_LANG:-eng}"); fi
 printf -v quoted '%q ' "${reader[@]}"
 (cd "$H/unlv/zones" && find . -name '*.pgm' -print0) | nice -n 19 xargs -0 -P "${JOBS:-32}" -I{} sh -c '
