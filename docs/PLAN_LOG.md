@@ -96,3 +96,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 ## Retired 2026-10-27
 
 - [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and cores…] Decoder: the LM is neutral between straight and typographic quotes (family probability; context folded): Tapuscorpus 10.888% -> 10.582% (context: docs/plan_context/experiments.md) (done 2026-10-24 01:50 EDT)
+- [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and cores…] UNLV scored as the ISRI accuracy tool does (`ocrz score --wildcard '~'`): ocrz 3.357% vs Tesseract best 1.409% (was 4.292% vs 2.362%) (context: docs/plan_context/experiments.md) (done 2026-10-24 03:00 EDT)

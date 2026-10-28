@@ -15,6 +15,7 @@ annotate=[
 	docs/plan_context/layered-pipeline.md = Design of the layered reading pipeline (lattice, word layer, joiner, dehyphenator, provenance)
 	docs/plan_context/pdf-lines.md = Method for born-digital PDF training lines (private track)
 	docs/plan_context/real-scan-accuracy.md = Real-scan eval sets, scoring correction, and accuracy by decoding method
+	docs/plan_context/speed.md = page-level speed vs Tesseract: method, results, caveats
 	docs/plan_context/synthetic-pages.md = Design: synthetic pages with exact ground truth and realistic damage
 	docs/synthetic-page-truth.md = Synthetic page truth format (ocrz-page-truth v1)
 	docs/training_sources.md = Ledger of every training source: license, duties, and which models used it

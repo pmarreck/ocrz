@@ -3,7 +3,6 @@
 
 - [ ] Experiment program (SCS, 2026-10-23): keep the GPU and cores busy; screen each idea as a matched 2,000-step fine-tune, combine the winners, then a full retrain with two seeds (context: docs/plan_context/experiments.md)
 	- [ ] Larger held-out sets: more BnL validation lines and NOD pages, rendered sets; record the smallest detectable difference per set
-	- [x] UNLV scored as the ISRI accuracy tool does (`ocrz score --wildcard '~'`): ocrz 3.357% vs Tesseract best 1.409% (was 4.292% vs 2.362%) (context: docs/plan_context/experiments.md) (done 2026-10-24 03:00 EDT)
 	- [x] Full-length 1.5x model (full-a13): Tapuscorpus -1.79, BnL -0.33, UNLV -0.10, BHL -0.18, NOD flat; 8.8 MB, about 1.5x slower (context: docs/plan_context/experiments.md) (done 2026-10-24 03:20 EDT)
 	- [ ] UNLV doe3 4.47% vs Tesseract 1.53%: 53 of 785 pages carry two thirds of the excess; single-spaced numeric tables read column by column, letter-spaced headings split, LM babble on unreadable figures (5170_020, 5095_019, 2093_061)
 		- [ ] Narrow numeric tables: when the widest gap is a table gap, read the region across (first try on branch wip/narrow-tables was n.s.; context: docs/plan_context/experiments.md)
@@ -35,7 +34,7 @@
 	- [x] Q8 weight storage: model format version 2 and ocrz-quantize; full-a13 8.8 MB -> 2.48 MB at no measured accuracy cost (context: docs/plan_context/experiments.md) (done 2026-10-24 04:20 EDT)
 	- [ ] Holdout finding: ocrz 4.73% vs Tesseract 1.77% on unseen modern print; the 2026-10-24 layout tuning did not carry over, the gap pruning did; find the main cause on the tuning sets (recognizer vs layout), e.g. read the tuning UNLV zones with Tesseract's line boxes (context: docs/plan_context/holdout.md)
 	- [ ] Sealed holdout (SCS, 2026-10-27): UNLV legal/rep/spn/doe2 (1,204 pages) scored only as totals by tools/holdout-score; first runs: Tesseract best, ocrz before and after the layout tuning; still needed: a historical-print holdout (OCR-D ground truth or similar; license to check) (context: docs/plan_context/holdout.md)
-	- [ ] Page-level speed benchmark against Tesseract (SCS, 2026-10-27): the 76 ms vs 128 ms per line figure timed one process per line, so it mixes startup and model loading with reading; measure whole pages and a warm process, startup separately, on an idle machine
+	- [x] Page-level speed against Tesseract: ocrz 2.1-3.6x faster a page on one core, 4-7x on 12; startup 60 ms vs 130-259 ms (context: docs/plan_context/speed.md) (done 2026-10-27 23:45 EDT)
 	- [x] Phantom one-letter words in blank gaps: a 2-nat lattice beam inside runs of 16+ blank frames; UNLV -0.188, NOD -0.033, BHL -0.048, BnL and Tapuscorpus unchanged (context: docs/plan_context/experiments.md) (done 2026-10-27 22:05 EDT)
 	- [ ] int8 arithmetic for speed (weights are dequantized to f32 at load today)
 	- [ ] Distillation: large teacher into the shipped size
@@ -43,7 +42,7 @@
 	- [ ] Font identification: a map of font name to probability for names above a threshold, empty when none clears it
 - [ ] Build layout conformance (cross-platform-project-build-arch skill, 2026-10-23 13:57 revision, with its verification-and-migration and canonical-implementations references); one implementation (Zig), so no CANONICAL_IMPL
 	- [ ] Inventory first: scripts, zig-out/{bin,debug,gpu,wasm}, tools/ and test callers of zig-out/bin, scratch scripts, current command resolutions; agree scope, target matrix and profiles with SCS before moving products
-	- [ ] Products under zig-out/<PF>/[<VARIANT>/]<profile>/ (ReleaseFast, ReleaseSafe, Debug; GPU tools as a declared variant or profile; wasm as its own target), so ./test no longer overwrites the ReleaseFast binaries in a shared zig-out/bin; compiler triples kept at the zig boundary; target and libc recorded in build metadata
+	- [ ] Products under zig-out/<PF>/[<VARIANT>/]<profile>/ (ReleaseFast, ReleaseSafe, Debug; this bit a measurement on 2026-10-27: the page benchmark timed ./test's ReleaseSafe ocrz from the shared zig-out/bin; GPU tools as a declared variant or profile; wasm as its own target), so ./test no longer overwrites the ReleaseFast binaries in a shared zig-out/bin; compiler triples kept at the zig boundary; target and libc recorded in build metadata
 	- [ ] bin/<PF>/ relative symlinks published by ./build only after a verified build (ELF/Mach-O/PE headers inspected, not just paths); previous selection kept on failure; serialized publication; cross targets never retarget the host entrypoint; generic bin/ for portable scripts only; narrow .gitignore rules
 	- [ ] ./build: optimized by default, explicit --debug/--test, Nix default plus --backend=direct with the native command documented; --all-plats/--all-platforms over the five Mecha platforms, unavailable builders reported as incomplete
 	- [ ] ./run (optional ./build-and-run alias): build the host product if stale, then run that exact CLI
