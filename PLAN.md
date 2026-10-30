@@ -6,7 +6,6 @@
 	- [ ] UNLV doe3 4.47% vs Tesseract 1.53%: 53 of 785 pages carry two thirds of the excess; single-spaced numeric tables read column by column, letter-spaced headings split, LM babble on unreadable figures (5170_020, 5095_019, 2093_061)
 		- [ ] Narrow numeric tables: when the widest gap is a table gap, read the region across (first try on branch wip/narrow-tables was n.s.; context: docs/plan_context/experiments.md)
 	- [ ] Deskew shear adds BHL -0.159 (p 0.18) over the other gutter fixes; timed in place it costs 26-62 ms a page (lean search 13-49 ms, row shift 13 ms, mostly paperLevel's histogram) against 28-34 ms for the skew estimate; decide on a larger curled-page set (context: docs/plan_context/experiments.md)
-	- [x] BHL scored with small capitals kept, as its transcriptions write them (NOD's lowercase them): BHL 6.60% -> 5.60% vs Tesseract 6.64%; Conchologia 8.15% vs 9.77% (context: docs/plan_context/experiments.md) (done 2026-10-24 09:45 EDT)
 	- [ ] BHL books still behind Tesseract (small caps kept): Piscium 15.61% vs 14.69%, Birds 3.76% vs 3.40%; Conchologia 0175 columns split by a shared blank band
 		- [ ] Index pages with dash leaders (Birds 0018): the page numbers are read as a column after the names; read leader rows across
 		- [ ] Captions set on a plate's background are dropped with the picture (Piscium 0045, 489 of 512 characters)
@@ -16,6 +15,7 @@
 	- [ ] Feedback latency: build-budget slot waits dominate small iterations (beam unit tests 7m35s wall for 53 s CPU, a build 4m02s for 8 s CPU, while the GPU sweep holds a slot); measure queue vs compile vs run per step and reuse one admitted build phase
 	- [ ] Typewriter spacing on Tapuscorpus (856 spacing edits vs Tesseract's 109): monospace weight 3 does not replicate; letter-spaced titles at 0.03 raise spacing edits but help BnL and NOD on both seeds (context: docs/plan_context/experiments.md); next: gaps inside words
 	- [ ] Full-length 1.5x model run (architecture 13, 16,500 steps; ocrz_training bound 5 h approved 2026-10-24 00:00 EDT; queued after the 2x sweep run; 6,000-step sweep: 1.5x NOD 1.19%, BnL 2.26% vs ft-expanded 1.30%, 2.18%)
+	- [ ] Next full run, awaiting SCS approval of its GPU budget: 1.5x at 48 px (architecture 17), recipe long_s 0.3 + letter_spaced 0.03 + upper_fraction 0.15; 48 px trains about 2.1x slower, so the 16,500-step profile needs about 10 h instead of the approved 5 h (context: docs/plan_context/experiments.md)
 	- [ ] Densely ruled tables without blank row bands read across (UNLV doe3 5373_008)
 	- [ ] Typewritten text recognition: doe3 pages without tables 4.11% vs Tesseract 1.82%
 		- [ ] Typewriter strikes (0a6fce5: keys off their cells, uneven ink) screened at 1.5x on two seeds (fa13-strk vs fa13-tw); if Tapuscorpus spacing improves, also page-score UNLV doe3 with it
@@ -35,7 +35,7 @@
 		- [x] --long-s keep|fold in the CLI (also /long-s) and C API (ocrz_read_options.long_s, OCRZ_LONG_S_*); ocrz has no ASCII output mode yet, which should fold when added (done 2026-10-30 11:50 EDT)
 		- [x] Fine-tune with long_s 0.3: historical tuning -1.85/-1.72 folded, holdout -2.14 (p 0.0001), Tapuscorpus +0.135 on one seed (context: docs/plan_context/experiments.md) (done 2026-10-30 11:40 EDT)
 		- [ ] More blackletter fonts with a real ſ glyph (5 of 12 have one); check each font file
-		- [ ] Include ſ in the recipe of the next full training run
+		- [x] ſ (long_s 0.3) is in the next full run's recipe (done 2026-10-30 12:20 EDT)
 	- [x] Narrow gutters in three-column gothic index pages (SETAF Bible index: lines read across columns, 74% vs Tesseract 25%, three tuning pages) (context: docs/plan_context/experiments.md) (done 2026-10-28 06:40 EDT)
 	- [ ] Scanner-bed strips beside the page are read as lines (SETAF index: 80 of 213 boxes on page 842); the earlier border rule erased letters touching the edge (context: docs/plan_context/experiments.md)
 	- [ ] Word space unmeasured when a scanner border inks every row (measureWordSpace finds one page-high band; SETAF index 841 keeps two columns joined) (context: docs/plan_context/experiments.md)

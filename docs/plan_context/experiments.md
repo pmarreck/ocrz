@@ -985,3 +985,9 @@ historical tuning 23.27% -> 22.99% (-0.277, CI -0.384 to -0.182, p 0.0001;
 236 -157), BHL, NOD, BnL and Tapuscorpus flat, UNLV +0.008 (p 0.81) with
 the same program listing (doe3 1788_229, +241): its line numbers include
 some with no code after them, so their ink does fall on blank rows.
+
+Combined fine-tunes, tuning UNLV (ISRI wildcard), all four read with
+a1220e5: fa13-combo 2.862% -> 2.799% (-0.064, CI -0.104 to -0.026,
+p 0.0013), fa13-combo-s32 2.831% -> 2.701% (-0.130, CI -0.183 to -0.085,
+p 0.0001). With BnL, NOD and Tapuscorpus flat or better, letter_spaced 0.03
+and upper_fraction 0.15 join the next full run's recipe.
