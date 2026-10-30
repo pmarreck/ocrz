@@ -94,6 +94,25 @@ pub fn encode(allocator: Allocator, text: []const u8) Error![]u32 {
 	return out.toOwnedSlice(allocator);
 }
 
+/// Long s (ſ, U+017F) as s, in place (UTF-8 bytes C5 BF become 's'); the
+/// new length. Readers that want modern spelling ask for it (--long-s fold);
+/// the default keeps long s as printed.
+pub fn foldLongS(text: []u8) usize {
+	var out: usize = 0;
+	var i: usize = 0;
+	while (i < text.len) {
+		if (text[i] == 0xC5 and i + 1 < text.len and text[i + 1] == 0xBF) {
+			text[out] = 's';
+			i += 2;
+		} else {
+			text[out] = text[i];
+			i += 1;
+		}
+		out += 1;
+	}
+	return out;
+}
+
 /// Class ids back to UTF-8 text.
 pub fn decode(allocator: Allocator, classes: []const u32) (Allocator.Error || error{Unsupported})![]u8 {
 	var out: std.ArrayList(u8) = .empty;
@@ -138,6 +157,17 @@ test "encode normalizes whitespace and ligatures, decode inverts it" {
 	const text = try decode(testing.allocator, classes);
 	defer testing.allocator.free(text);
 	try testing.expectEqualStrings("fine café “quoted”", text);
+}
+
+test "folding long s writes s in place, leaving every other character" {
+	var buf = "Wachſtube iſt ſo, ſſ; café ſ".*;
+	const n = foldLongS(&buf);
+	try testing.expectEqualStrings("Wachstube ist so, ss; café s", buf[0..n]);
+	var none = "plain text, é and ß".*;
+	try testing.expectEqual(none.len, foldLongS(&none));
+	try testing.expectEqualStrings("plain text, é and ß", &none);
+	var empty = [_]u8{};
+	try testing.expectEqual(@as(usize, 0), foldLongS(&empty));
 }
 
 test "encode rejects characters outside the alphabet and invalid UTF-8" {

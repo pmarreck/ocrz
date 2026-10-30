@@ -444,6 +444,17 @@ test "reading rejects decoding options outside their ranges" {
 	options.small_caps = 3;
 	try testing.expectEqual(Status.invalid_argument, ocrz_read_line_with(m.handle, &pixels, 60, 20, 60, &options, &text, &len));
 	try testing.expectEqual(Status.invalid_argument, ocrz_read_page_with(m.handle, &pixels, 60, 20, 60, &options, &text, &len));
+	// So is a long-s mode outside OCRZ_LONG_S_*; the default keeps long s.
+	options.small_caps = 0;
+	var defaults: ReadOptions = undefined;
+	ocrz_read_options_default(&defaults);
+	try testing.expectEqual(@as(u32, 0), defaults.long_s);
+	options.long_s = 2;
+	try testing.expectEqual(Status.invalid_argument, ocrz_read_line_with(m.handle, &pixels, 60, 20, 60, &options, &text, &len));
+	try testing.expectEqual(Status.invalid_argument, ocrz_read_page_with(m.handle, &pixels, 60, 20, 60, &options, &text, &len));
+	options.long_s = 1;
+	try testing.expectEqual(Status.ok, ocrz_read_line_with(m.handle, &pixels, 60, 20, 60, &options, &text, &len));
+	ocrz_text_free(text, len);
 }
 
 test "quote-folded scores through the C ABI" {

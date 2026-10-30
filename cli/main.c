@@ -63,6 +63,8 @@ static const char USAGE[] =
 	"               (as read, in capitals; default), lower (\"Charles Booth\", as\n"
 	"               answer keys often transcribe them) or tag (\"<sc>Charles\n"
 	"               Booth</sc>\", with & < > escaped as &amp; &lt; &gt;)\n"
+	"  --long-s MODE  Long s (ſ) in read-line and read-page: keep (as printed;\n"
+	"               default) or fold (written as s)\n"
 	"  --json       Machine-readable output (score)\n"
 	"  --no-json    Human-readable output (default)\n"
 	"  --fold-quotes     Score typographic and straight quotation marks as\n"
@@ -245,6 +247,7 @@ typedef struct {
 	float lattice_beam;
 	long threads; /* -1: the library default (one per CPU core) */
 	long small_caps; /* -1: the library default (OCRZ_SMALL_CAPS_KEEP) */
+	long long_s; /* -1: the library default (OCRZ_LONG_S_KEEP) */
 } decode_overrides;
 
 static int command_read(const char *model_path, const char *lm_path, decode_overrides overrides, const char *image_path, int whole_page) {
@@ -283,6 +286,7 @@ static int command_read(const char *model_path, const char *lm_path, decode_over
 	if (!isnan(overrides.lattice_beam)) options.lattice_beam = overrides.lattice_beam;
 	if (overrides.threads >= 0) options.threads = (uint32_t)overrides.threads;
 	if (overrides.small_caps >= 0) options.small_caps = (uint32_t)overrides.small_caps;
+	if (overrides.long_s >= 0) options.long_s = (uint32_t)overrides.long_s;
 	status = whole_page
 		? ocrz_read_page_with(model, image.pixels, image.width, image.height, image.width, &options, &text, &text_length)
 		: ocrz_read_line_with(model, image.pixels, image.width, image.height, image.width, &options, &text, &text_length);
@@ -317,7 +321,7 @@ int main(int argc, char **argv) {
 	long wildcard = -1;
 	const char *model_path = NULL;
 	const char *lm_path = NULL;
-	decode_overrides overrides = { NAN, NAN, NAN, -1, -1 };
+	decode_overrides overrides = { NAN, NAN, NAN, -1, -1, -1 };
 	const char *positionals[3];
 	int positional_count = 0;
 	for (int i = 1; i < argc; i++) {
@@ -390,6 +394,15 @@ int main(int argc, char **argv) {
 			}
 			i++;
 			overrides.threads = value;
+		} else if (!only_positionals && is_flag(arg, "--long-s", "/long-s")) {
+			const char *mode = i + 1 < argc ? argv[i + 1] : "";
+			if (strcmp(mode, "keep") == 0) overrides.long_s = OCRZ_LONG_S_KEEP;
+			else if (strcmp(mode, "fold") == 0) overrides.long_s = OCRZ_LONG_S_FOLD;
+			else {
+				fprintf(stderr, "ocrz: --long-s needs keep or fold\n");
+				return EXIT_USAGE;
+			}
+			i++;
 		} else if (!only_positionals && is_flag(arg, "--small-caps", "/small-caps")) {
 			const char *mode = i + 1 < argc ? argv[i + 1] : "";
 			if (strcmp(mode, "keep") == 0) overrides.small_caps = OCRZ_SMALL_CAPS_KEEP;

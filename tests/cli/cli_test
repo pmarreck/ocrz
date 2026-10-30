@@ -210,6 +210,17 @@ if "$RANDOM_MODEL_TOOL" "$model" 7; then
 		capture "$OCRZ" read-line --model "$model" /small-caps "$mode" "$work/line.pgm"
 		expect_eq "read-line /small-caps $mode exit" 0 "$rc"
 	done
+	capture "$OCRZ" read-page --model "$model" --long-s keep "$work/page.pgm"
+	expect_eq "read-page --long-s keep reads as the default" "$page_default" "$out"
+	capture "$OCRZ" read-page --model "$model" --long-s fold "$work/page.pgm"
+	expect_eq "read-page --long-s fold exit" 0 "$rc"
+	capture "$OCRZ" read-line --model "$model" /long-s fold "$work/line.pgm"
+	expect_eq "read-line /long-s fold exit" 0 "$rc"
+	capture "$OCRZ" read-page --model "$model" --long-s round "$work/page.pgm"
+	expect_eq "unknown --long-s mode is a usage error" 2 "$rc"
+	expect_match "unknown --long-s mode explains" "--long-s needs keep or fold" "$err"
+	capture "$OCRZ" --help
+	expect_match "--help documents --long-s" "--long-s MODE" "$out"
 	capture "$OCRZ" read-page --model "$model" --small-caps upper "$work/page.pgm"
 	expect_eq "unknown --small-caps mode is a usage error" 2 "$rc"
 	expect_match "unknown --small-caps mode explains" "--small-caps needs keep, lower or tag" "$err"

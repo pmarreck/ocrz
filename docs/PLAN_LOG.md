@@ -108,3 +108,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 
 - [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and cores…] Columns whose gutter drifts down the page (residual skew) are read column by column: BHL 8.30% -> 7.20%, Conchologia 16.6% -> 12.9%, UNLV +0.006 (context: docs/plan_context/experiments.md) (done 2026-10-24 07:15 EDT)
 - [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and cores…] Lines kept from the inverted pass are read where the line they replace was (NOD h011, UNLV -0.046) (context: docs/plan_context/experiments.md) (done 2026-10-24 04:45 EDT)
+- [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and cores…] Leaning gutters on curled pages (deskew shear), run-heads over the gutter, faint rule fragments bridged: BHL 7.20% -> 6.69% (p 0.003) (context: docs/plan_context/experiments.md) (done 2026-10-24 08:35 EDT)

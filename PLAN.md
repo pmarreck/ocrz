@@ -5,7 +5,6 @@
 	- [ ] Larger held-out sets: more BnL validation lines and NOD pages, rendered sets; record the smallest detectable difference per set
 	- [ ] UNLV doe3 4.47% vs Tesseract 1.53%: 53 of 785 pages carry two thirds of the excess; single-spaced numeric tables read column by column, letter-spaced headings split, LM babble on unreadable figures (5170_020, 5095_019, 2093_061)
 		- [ ] Narrow numeric tables: when the widest gap is a table gap, read the region across (first try on branch wip/narrow-tables was n.s.; context: docs/plan_context/experiments.md)
-	- [x] Leaning gutters on curled pages (deskew shear), run-heads over the gutter, faint rule fragments bridged: BHL 7.20% -> 6.69% (p 0.003) (context: docs/plan_context/experiments.md) (done 2026-10-24 08:35 EDT)
 	- [ ] Deskew shear adds BHL -0.159 (p 0.18) over the other gutter fixes; timed in place it costs 26-62 ms a page (lean search 13-49 ms, row shift 13 ms, mostly paperLevel's histogram) against 28-34 ms for the skew estimate; decide on a larger curled-page set (context: docs/plan_context/experiments.md)
 	- [x] Text columns whose few breaks line up are no longer read as a table (Conchologia 0127 -2,848 edits; UNLV and NOD unchanged) (context: docs/plan_context/experiments.md) (done 2026-10-24 09:35 EDT)
 	- [x] BHL scored with small capitals kept, as its transcriptions write them (NOD's lowercase them): BHL 6.60% -> 5.60% vs Tesseract 6.64%; Conchologia 8.15% vs 9.77% (context: docs/plan_context/experiments.md) (done 2026-10-24 09:45 EDT)
@@ -34,7 +33,7 @@
 		- [x] ſ is already a class (U+017F) but was untrained; the LM reads ſ as s (48d8085) (done 2026-10-28 08:57 EDT)
 		- [x] Training text with ſ placed by rule (text.longS: round s word-finally and before f) on options.long_s of book lines, only in faces with the glyph (Face.of checks the font) (done 2026-10-28 09:20 EDT)
 		- [ ] Public ground-truth lines with ſ (GT4HistOCR or similar): license, sources and no overlap with tuning or holdout collections checked and logged in docs/training_sources.md first
-		- [ ] --long-s keep|fold in the CLI and C API; ASCII output folds
+		- [x] --long-s keep|fold in the CLI (also /long-s) and C API (ocrz_read_options.long_s, OCRZ_LONG_S_*); ocrz has no ASCII output mode yet, which should fold when added (done 2026-10-30 11:50 EDT)
 		- [x] Fine-tune with long_s 0.3: historical tuning -1.85/-1.72 folded, holdout -2.14 (p 0.0001), Tapuscorpus +0.135 on one seed (context: docs/plan_context/experiments.md) (done 2026-10-30 11:40 EDT)
 		- [ ] More blackletter fonts with a real ſ glyph (5 of 12 have one); check each font file
 		- [ ] Include ſ in the recipe of the next full training run
