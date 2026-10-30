@@ -490,13 +490,41 @@ const Analyzer = struct {
 		return best;
 	}
 
-	/// A column beside a narrow gutter is a text column (narrow_column_lines
-	/// wide), or one reaching the block's edge that is no table's side
-	/// (tableSide: narrower than a line height, a rule or a page edge, or a
-	/// text column); not a table's column of figures, nor a picture's stripes
-	/// between other narrow gaps (NOD j013).
-	fn narrowGutterSide(self: *const Analyzer, side: Beside) bool {
-		return side.width >= self.line_height * narrow_column_lines or (side.edge and !self.tableSide(side.width));
+	/// A column beside the narrow gutter start..end of `r` (left of it, or
+	/// right) is a text column (narrow_column_lines wide), or one reaching the
+	/// block's edge that is a text column of `min_column_lines`, or narrower
+	/// but with its ink between the text rows across the gap (inkBetweenRows):
+	/// a strip of page edges or a rule (vd-sbb branchri 22), not line numbers
+	/// on the rows of their lines (UNLV doe3 1788_229). Not a table's column
+	/// of figures, nor a picture's stripes between other narrow gaps (NOD
+	/// j013).
+	fn narrowGutterSide(self: *const Analyzer, r: Region, start: u32, end: u32, left: bool) bool {
+		const side = self.columnBeside(r, start, end, left);
+		if (side.width >= self.line_height * narrow_column_lines) return true;
+		if (!side.edge) return false;
+		if (side.width >= self.line_height * min_column_lines) return true;
+		return if (left) self.inkBetweenRows(r, r.x0, start, end, r.x1) else self.inkBetweenRows(r, end, r.x1, r.x0, start);
+	}
+
+	/// Whether the ink in columns side_x0..side_x1 of `r` falls on rows blank
+	/// in far_x0..far_x1 at least half as often as rows do at large: ink
+	/// running down between the far side's text lines, as page edges and
+	/// rules do, rather than on their rows, as words do.
+	fn inkBetweenRows(self: *const Analyzer, r: Region, side_x0: u32, side_x1: u32, far_x0: u32, far_x1: u32) bool {
+		const w: usize = self.width;
+		var side_rows: u64 = 0;
+		var side_off: u64 = 0;
+		var far_blank: u64 = 0;
+		for (r.y0..r.y1) |y| {
+			const row = self.ink[y * w ..];
+			const far = countInk(row[far_x0..far_x1]) > 0;
+			const ink = countInk(row[side_x0..side_x1]) > 0;
+			far_blank += @intFromBool(!far);
+			side_rows += @intFromBool(ink);
+			side_off += @intFromBool(ink and !far);
+		}
+		if (side_rows == 0 or far_blank == 0) return false;
+		return side_off * 2 * (r.y1 - r.y0) >= far_blank * side_rows;
 	}
 
 	/// A column beside a gap (columnBeside): its width, and whether it reaches
@@ -800,8 +828,8 @@ const Analyzer = struct {
 		const wide = end - start >= wide_gutter_lines * self.line_height;
 		const flanked = self.flankedRows(r, start, end) * 2;
 		if (end - start < self.columnGap()) return flanked >= self.line_height * narrow_gutter_lines * 2 and
-			self.narrowGutterSide(self.columnBeside(r, start, end, true)) and
-			self.narrowGutterSide(self.columnBeside(r, start, end, false));
+			self.narrowGutterSide(r, start, end, true) and
+			self.narrowGutterSide(r, start, end, false);
 		if (flanked <= self.line_height * 3) return wide;
 		if (flanked < self.line_height * long_gutter_lines * 2 and (end - start) * 10 < self.word_space * short_gutter_word_space_tenths) return false;
 		const table = self.tableSide(start - r.x0) or self.tableSide(r.x1 - end);
@@ -1541,6 +1569,48 @@ test "a few marks beside a narrow gutter, before a column's indented text, do no
 	const r = analyzer.trim(.{ .x0 = 0, .y0 = 0, .x1 = page.width, .y1 = page.height }).?;
 	const gap = analyzer.widestGap(r, true, analyzer.narrowColumnGap()) orelse return error.TestExpectedGutter;
 	try testing.expect(gap.start >= 296 and gap.start <= 300 and gap.end == 314);
+}
+
+test "a page-edge strip beyond a speckled margin is cut off at the narrow gap before the text" {
+	// vd-sbb branchri 22: the stacked edges of the following leaves (0-123),
+	// a margin of paper specks (123-445, each column under a line height of
+	// ink, so no column empty), then empty columns up to the text. The side
+	// reaching the page's edge is the strip and its margin, nine line heights
+	// wide, not a table's column of words.
+	const page = try blankPage(testing.allocator, 460, 520);
+	defer page.deinit(testing.allocator);
+	var prng = std.Random.DefaultPrng.init(3);
+	const random = prng.random();
+	// The leaf edges: short strokes in every column, more ink than a line's.
+	var x: u32 = 0;
+	while (x < 30) : (x += 2) for (0..10) |_| fillBox(page, .{ .x = x, .y = random.uintLessThan(u32, 510), .width = 2, .height = 8 });
+	// The margin: two specks in every pair of columns, under a line's ink.
+	while (x < 140) : (x += 2) for (0..2) |_| fillBox(page, .{ .x = x, .y = random.uintLessThan(u32, 512), .width = 2, .height = 6 });
+	drawColumns(page, &[_]u32{154}, 280);
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	var text_lines: usize = 0;
+	for (lines) |l| {
+		if (l.x + l.width > 160) {
+			try testing.expect(l.x >= 150);
+			text_lines += 1;
+		}
+	}
+	try testing.expectEqual(@as(usize, 16), text_lines);
+}
+
+test "line numbers at the edge, on the text's rows, stay with their lines" {
+	// A program listing (UNLV doe3 1788_229): line numbers in a column at the
+	// left, a narrow gap, then the code. The numbers are part of the lines,
+	// read across with them; a page-edge strip's ink runs between the rows.
+	const page = try blankPage(testing.allocator, 400, 520);
+	defer page.deinit(testing.allocator);
+	for (0..16) |i| drawLine(page, .{ .x = 20, .y = @intCast(20 + 30 * i), .width = 14, .height = 20 });
+	drawColumns(page, &[_]u32{48}, 300);
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 16), lines.len);
+	for (lines) |l| try testing.expect(l.x <= 22 and l.width > 300);
 }
 
 test "a table of figures set in tight columns is read row by row" {

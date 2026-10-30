@@ -172,3 +172,11 @@ read with 946d947): 20.05% -> 17.92% (-2.14, CI -2.26 to -2.02, p 0.0001;
 cremma-lat 30.90, gallica-16e 11.37, gallica-17e 17.60, gallica-18e 7.03,
 ocrd-structure 28.06 (raw 18.74% all). Tesseract's script models: 16.38%.
 These are sweep fine-tunes, not the shipped model.
+
+Second look at the narrow-gutter question (ledger line 22, hist-ocrz-ng13,
+after the losses of line 19 were traced on tuning pages to edge strips):
+20.731% -> 20.529% (-0.202, CI -0.33 to -0.10, p 0.0001; 349 pages differ)
+against 23f8a97, and -0.22 against f6e398a. cremma-lat 31.61 and
+gallica-17e 20.85 recover part of their losses but stay above f6e398a's
+31.16 and 20.75; ocrd-structure 30.13. The holdout has now been looked at
+twice for this question, so it is spent for it.

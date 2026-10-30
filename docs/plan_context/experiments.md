@@ -970,3 +970,18 @@ The model writes long s 19,356 times on the tuning pages (transcriptions:
 far more often than the 5,644 errors counted before. Modern pages: 9 long
 s in the fa13-ls readings of NOD and BnL (control 0). Next full run's
 recipe includes long_s 0.3; blackletter fonts with the glyph are few.
+
+## Edge strips tell themselves from line numbers by their rows (ng13)
+
+The parked ng12 idea, done the other way round: a side reaching the
+region's edge and narrower than a text column (6 line heights) counts as
+a strip of page edges or a rule only when its ink falls on rows blank
+across the gap at least half as often as rows do at large
+(inkBetweenRows); line numbers sit on the rows of their lines. This also
+replaces the plain exemption of edge sides under a line height, which
+would cut one- and two-digit line numbers off. Against 23f8a97:
+historical tuning 23.27% -> 22.99% (-0.277, CI -0.384 to -0.182, p 0.0001;
+405 pages differ; durrgeda 4 -287, glauanno 38 -237, Chansons spirituelles
+236 -157), BHL, NOD, BnL and Tapuscorpus flat, UNLV +0.008 (p 0.81) with
+the same program listing (doe3 1788_229, +241): its line numbers include
+some with no code after them, so their ink does fall on blank rows.
