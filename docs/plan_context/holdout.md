@@ -165,3 +165,10 @@ Pradon and branchri pages (narrow gaps beside thin page-edge strips that
 f6e398a cut and the column test now refuses). Kept on the tuning evidence
 (BHL -0.064, p 0.004; UNLV and NOD flat) and for not splitting tables of
 figures; the holdout says the net effect on old print is nil.
+
+Long s (ledger lines 20-21, hist-fa13-tw and hist-fa13-ls, 1.5x fine-tunes
+read with 946d947): 20.05% -> 17.92% (-2.14, CI -2.26 to -2.02, p 0.0001;
+937 of 968 pages differ); every collection better: cremma-fra 18.93,
+cremma-lat 30.90, gallica-16e 11.37, gallica-17e 17.60, gallica-18e 7.03,
+ocrd-structure 28.06 (raw 18.74% all). Tesseract's script models: 16.38%.
+These are sweep fine-tunes, not the shipped model.

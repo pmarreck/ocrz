@@ -949,3 +949,24 @@ cannot tell a page-edge strip from a column of line numbers; whether the
 side's ink lies on the text rows beside it (numbers do, page edges run
 between them) could. Parked in git stash "edge sides measured from the
 gap (ng12)".
+
+## Long s trained (fa13-ls, eddcbe7 trainer, long_s 0.3)
+
+Fine-tunes of full-a13 with long s set by rule on 0.3 of book lines in
+faces that have the glyph (2,374 of 6,709 selected fonts; 5 of 12
+blackletter), against fa13-tw / fa13-tw-s32, all read with the 946d947
+reader (LM scores long s as s):
+
+| Set | seed 1 | seed 32 |
+|---|---|---|
+| historical tuning, folded | 21.64 -> 19.79 (-1.85, p 0.0001) | 21.37 -> 19.66 (-1.72, p 0.0001) |
+| historical tuning, raw | 24.79 -> 23.39 (-1.40) | 24.57 -> 23.35 (-1.22) |
+| BnL | -0.007 (p 0.86) | -0.010 (p 0.80) |
+| NOD | +0.029 (p 0.59) | -0.061 (p 0.09) |
+| Tapuscorpus | +0.023 (p 0.57) | +0.135 (p 0.0007) |
+
+The model writes long s 19,356 times on the tuning pages (transcriptions:
+21,940) and f 19,329 times instead of 36,084: long s had been read as f
+far more often than the 5,644 errors counted before. Modern pages: 9 long
+s in the fa13-ls readings of NOD and BnL (control 0). Next full run's
+recipe includes long_s 0.3; blackletter fonts with the glyph are few.

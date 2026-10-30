@@ -5,7 +5,6 @@
 	- [ ] Larger held-out sets: more BnL validation lines and NOD pages, rendered sets; record the smallest detectable difference per set
 	- [ ] UNLV doe3 4.47% vs Tesseract 1.53%: 53 of 785 pages carry two thirds of the excess; single-spaced numeric tables read column by column, letter-spaced headings split, LM babble on unreadable figures (5170_020, 5095_019, 2093_061)
 		- [ ] Narrow numeric tables: when the widest gap is a table gap, read the region across (first try on branch wip/narrow-tables was n.s.; context: docs/plan_context/experiments.md)
-	- [x] Columns whose gutter drifts down the page (residual skew) are read column by column: BHL 8.30% -> 7.20%, Conchologia 16.6% -> 12.9%, UNLV +0.006 (context: docs/plan_context/experiments.md) (done 2026-10-24 07:15 EDT)
 	- [x] Leaning gutters on curled pages (deskew shear), run-heads over the gutter, faint rule fragments bridged: BHL 7.20% -> 6.69% (p 0.003) (context: docs/plan_context/experiments.md) (done 2026-10-24 08:35 EDT)
 	- [ ] Deskew shear adds BHL -0.159 (p 0.18) over the other gutter fixes; timed in place it costs 26-62 ms a page (lean search 13-49 ms, row shift 13 ms, mostly paperLevel's histogram) against 28-34 ms for the skew estimate; decide on a larger curled-page set (context: docs/plan_context/experiments.md)
 	- [x] Text columns whose few breaks line up are no longer read as a table (Conchologia 0127 -2,848 edits; UNLV and NOD unchanged) (context: docs/plan_context/experiments.md) (done 2026-10-24 09:35 EDT)
@@ -17,7 +16,6 @@
 	- [ ] Tables whose header and row blocks show overlapping gutters read row by row again (UNLV doe3 5680_016, +73 edits since the drifting-gutter cut)
 	- [ ] Decoder: the LM rewrites elided French (m'a-t'entendu) (BHL B. -> 1. not reproduced: 1,983 digit-dot words read vs 2,004 in truth, 2026-10-24)
 	- [ ] Feedback latency: build-budget slot waits dominate small iterations (beam unit tests 7m35s wall for 53 s CPU, a build 4m02s for 8 s CPU, while the GPU sweep holds a slot); measure queue vs compile vs run per step and reuse one admitted build phase
-	- [x] Lines kept from the inverted pass are read where the line they replace was (NOD h011, UNLV -0.046) (context: docs/plan_context/experiments.md) (done 2026-10-24 04:45 EDT)
 	- [ ] Typewriter spacing on Tapuscorpus (856 spacing edits vs Tesseract's 109): monospace weight 3 does not replicate; letter-spaced titles at 0.03 raise spacing edits but help BnL and NOD on both seeds (context: docs/plan_context/experiments.md); next: gaps inside words
 	- [ ] Full-length 1.5x model run (architecture 13, 16,500 steps; ocrz_training bound 5 h approved 2026-10-24 00:00 EDT; queued after the 2x sweep run; 6,000-step sweep: 1.5x NOD 1.19%, BnL 2.26% vs ft-expanded 1.30%, 2.18%)
 	- [ ] Densely ruled tables without blank row bands read across (UNLV doe3 5373_008)
@@ -33,11 +31,12 @@
 	- [ ] Sealed holdout (SCS, 2026-10-27): UNLV legal/rep/spn/doe2 (1,204 pages) scored only as totals by tools/holdout-score; first runs: Tesseract best, ocrz before and after the layout tuning; still needed: a historical-print holdout before repeating the BHL lead (5.60% vs 6.64% is a tuning-set figure); cover the hard content (Fraktur, early modern, degraded scans, multilingual) as well as antiqua books, each against the fitting Tesseract model (SCS, 2026-10-28); license check under way (context: docs/plan_context/holdout.md); historical holdout built (968 pages, 6 collections): ocrz 24.83% vs Tesseract 16.38% (script models), behind everywhere
 	- [ ] Historical print: tuning pages built (1,009 pages, outside the holdout); fixed paper-grain line height (9487607, holdout -2.46) and dropped tight-line blocks (a1b96db, holdout -1.39); ocrz 20.98% vs Tesseract 16.38% on the holdout; next: long s read as f (the charset has no long s), the SETAF index pages, recognition of Fraktur (context: docs/plan_context/holdout.md)
 	- [ ] Long s (ſ) as its own class (5,644 long s read as f on the tuning pages, 0.5 points); SCS decided 2026-10-28: output ſ as printed, --long-s fold for s, folded in ASCII output, no tag mode (context: docs/plan_context/experiments.md)
-		- [ ] ſ is already a class (Latin Extended-A, U+017F) but untrained (0 in current readings); the character LM scores ſ as s, so the image picks the form and the LM judges the spelling ("ſynthetic" reads as synthetic, not fynthetic)
+		- [x] ſ is already a class (U+017F) but was untrained; the LM reads ſ as s (48d8085) (done 2026-10-28 08:57 EDT)
 		- [x] Training text with ſ placed by rule (text.longS: round s word-finally and before f) on options.long_s of book lines, only in faces with the glyph (Face.of checks the font) (done 2026-10-28 09:20 EDT)
 		- [ ] Public ground-truth lines with ſ (GT4HistOCR or similar): license, sources and no overlap with tuning or holdout collections checked and logged in docs/training_sources.md first
 		- [ ] --long-s keep|fold in the CLI and C API; ASCII output folds
-		- [ ] Fine-tune the current model with the ſ class now; score raw and folded on the historical tuning pages and the modern sets
+		- [x] Fine-tune with long_s 0.3: historical tuning -1.85/-1.72 folded, holdout -2.14 (p 0.0001), Tapuscorpus +0.135 on one seed (context: docs/plan_context/experiments.md) (done 2026-10-30 11:40 EDT)
+		- [ ] More blackletter fonts with a real ſ glyph (5 of 12 have one); check each font file
 		- [ ] Include ſ in the recipe of the next full training run
 	- [x] Narrow gutters in three-column gothic index pages (SETAF Bible index: lines read across columns, 74% vs Tesseract 25%, three tuning pages) (context: docs/plan_context/experiments.md) (done 2026-10-28 06:40 EDT)
 	- [ ] Scanner-bed strips beside the page are read as lines (SETAF index: 80 of 213 boxes on page 842); the earlier border rule erased letters touching the edge (context: docs/plan_context/experiments.md)
