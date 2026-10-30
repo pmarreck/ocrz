@@ -932,3 +932,20 @@ Against fa13-tw / fa13-tw-s32: seed 1 BnL +0.046 (p 0.23), NOD -0.057
 -0.136 (p 0.0001), Tapuscorpus -0.099 (p 0.03). UNLV, the set the two
 options aim at, not yet scored: rescore all four with one reader
 (unlveval.sh u2-NAME with evalbin/ocrz-a1220e5) before deciding.
+
+## Edge sides measured from the gap (ng12, parked)
+
+After 23f8a97 the column test measures a side that reaches the region's
+edge from the end of the skip over sparse columns, so a speckled margin
+before a strip of page edges (vd-sbb branchri 22) leaves a 123-pixel
+"column" (a table's side) and the gutter before the text is refused.
+Measured from the gap itself (as f6e398a measured sides), against 23f8a97:
+historical tuning -0.042 (CI -0.067 to -0.020, p 0.0001; branchri -82,
+durrgeda 16 -38), BHL, NOD, BnL and Tapuscorpus flat, UNLV +0.008 (n.s.)
+but all of it one zone: a program listing (doe3 1788_229, +241) whose
+line numbers, of varying length, leave sparse columns before the code, so
+the number column now measures wide and is cut off from its lines. Width
+cannot tell a page-edge strip from a column of line numbers; whether the
+side's ink lies on the text rows beside it (numbers do, page edges run
+between them) could. Parked in git stash "edge sides measured from the
+gap (ng12)".
