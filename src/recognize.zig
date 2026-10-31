@@ -374,8 +374,12 @@ const deskew = @import("deskew.zig");
 pub const PageOptions = struct {
 	/// Lines whose lineConfidence falls below this are dropped: pictures and
 	/// ornaments that layout analysis mistook for text read as confident-looking
-	/// junk otherwise. Real BnL newspaper lines: 1st percentile 0.78.
-	min_confidence: f64 = 0.6,
+	/// junk otherwise. Real BnL newspaper lines: 1st percentile 0.78. Against
+	/// 0.6 with fa13-gt4w2, 0.7 read historical tuning pages 0.41 points
+	/// better (emblem woodcuts and engravings, page edges), NOD 0.20, BHL 0.02,
+	/// UNLV 0.01; 0.75 and up dropped short table cells (UNLV +0.05 at 0.75).
+	/// Confidence depends on the model, so a new model needs this rechecked.
+	min_confidence: f64 = 0.7,
 	/// Decode each line with this word layer (decodeLogits); null reads best path.
 	word_layer: ?WordLayer = null,
 	/// How small capitals reach the text, measured in the line image

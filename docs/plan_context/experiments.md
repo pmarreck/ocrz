@@ -1314,3 +1314,58 @@ Without the junk the median is 68, the bound 109, and the pairs at 93 to
 
 Sealed historical holdout (first look): 13.334% -> 13.243% (-0.091, CI
 -0.113 to -0.071, p 0.0001); every collection better.
+
+## Engraving hatching (rejected)
+
+Montenay 1567 and Sceve 1544 (fondue16) print emblems above their verses.
+The pictures are cut into bands a line height tall, each read as junk: about
+800 inserted characters, the largest share of fondue16's insertions. A
+Montenay engraving's sky and ground are long horizontal hatching strokes;
+on text lines, runs at least a line height long hold 0 to 1% of the ink,
+on the picture's bands 15 to 53%. A band was taken for hatching when over
+a fifth of its ink lay in runs at least a line height and the band's own
+height long (the band's height keeps large capitals, whose bars outrun a
+body line height). Against eabcd61 (ocrz-narrow):
+
+| Set | narrow | hatch | hatch2 (also over half the rows) |
+|---|---|---|---|
+| historical tuning (folded) | 13.135% | 13.150% (+0.015, p 0.75) | 13.113% (-0.022, p 0.0001) |
+| BHL | 4.990% | 5.067% (+0.077, p 0.0001) | 4.989% (-0.001, p 0.07) |
+| tuning UNLV (ISRI) | 2.918% | 2.997% (+0.079, p 0.0001) | 2.935% (+0.016, p 0.04) |
+| NOD clean pages | 1.207% | 1.166% (-0.041, p 0.27) | 1.185% (-0.022, p 0.75) |
+
+The share alone dropped short lines that are mostly a dash (BHL Das
+Chitinskelett "Mk. 18.—") and UNLV body lines whose serifs touch along the
+baseline. Requiring long runs on over half the band's rows kept those, but
+still dropped magazine headings, which looked like white type on a black
+bar (UNLV mag 8052 "WHAT To look", 8075 "RANCHO MIRAGE, CALIFORNIA"; the
+zones were not viewed), and a table header. It recovered only part of the
+engravings, and none of Sceve's woodcuts, whose thick black strokes are
+not hatching. Not kept: the gain is small and it costs real lines. The
+diff is not in the repository; the rule is easy to rebuild from this
+description.
+
+## Page-reading confidence floor
+
+readPage drops a line whose mean best-class probability (lineConfidence)
+falls under PageOptions.min_confidence, set at 0.6 before fa13-gt4w2.
+Picture junk the layout rules could not catch (Sceve's woodcuts, the rest
+of Montenay's engravings) mostly reads between 0.6 and 0.7. Scratch readers
+on eabcd61, against it (0.6), fa13-gt4w2:
+
+| Floor | historical tuning | BHL | tuning UNLV | NOD clean |
+|---|---|---|---|---|
+| 0.65 | -0.239 | -0.019 | -0.017 | -0.144 |
+| 0.70 | -0.405 (p 0.0001) | -0.023 (p 0.02) | -0.011 (p 0.49) | -0.201 (p 0.0001) |
+| 0.75 | -0.445 | -0.013 | +0.049 (p 0.09) | -0.224 |
+| 0.80 | -0.239 | +0.015 | +0.210 (p 0.0002) | -0.231 |
+
+0.7 is never worse and close to the best on each set. At 0.7 every
+historical collection improves (fondue16 10.52 -> 9.43, setaf-romain 12.28
+-> 11.50, vd-sbb 11.40 -> 11.16). Its losses: UNLV short numeric table cells
+(doe3 5830 049) and vd-sbb Fraktur lines read half right, which cost less
+kept than dropped. Above 0.7 the table cells go first. Read speed is
+unchanged. Confidence depends on the model; full-a17 needs this rechecked.
+
+Sealed historical holdout (first look): 13.243% -> 12.721% (-0.523, CI
+-0.664 to -0.401, p 0.0001); every collection better.
