@@ -1447,6 +1447,17 @@ same. A gain needs margin-note blocks found and placed after the paragraph
 beside them. That conflicts with the rule that keeps an index's page-number
 column with its names, which a note column must be told apart from (notes
 are in smaller type and their lines do not line up with the body's rows).
+Geometry on berirev 50 (layout overlay, reader 0aaae06): the notes stand
+in a column about 4 line heights wide left of the body, separated from it
+by 10 to 45 pixels, less than a word space on some rows, so no gutter rule
+sees them; and the dark scan border beyond them is ink, so the column does
+not reach the block's edge (columnBeside's `edge`) either. Every body box
+starts at the border (x 1 to 47) and takes the notes in. A rule needs to
+find the note column from rows rather than columns: ink beside the body's
+left margin on rows that are offset from the body's rows, in smaller type,
+then place each note block after the paragraph it stands beside (here
+"Corall. Corallina." after the paragraph ending "safft.", the rest at the
+page's end).
 
 ## Accented letters composed before scoring (4cf8d5a)
 
