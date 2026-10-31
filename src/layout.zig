@@ -1211,13 +1211,16 @@ const Analyzer = struct {
 
 	/// Lines twice the usual height whose gap long strokes cross (italic long
 	/// s and f, BHL Piscium Querelae) survive the band valleys. With at least
-	/// `pitch_min_lines` lines, a box over `pitch_split_tenths` / 10 of their
-	/// median height is cut at its lowest row within its middle half when that
+	/// `pitch_min_lines` lines, a box over `pitch_split_tenths` / 10 of the
+	/// usual height is cut at its lowest row within its middle half when that
 	/// row holds at most half the ink of the densest row on each side and each
 	/// side has a dense body (consecutive rows with half its peak) at least half
 	/// a line height tall, or a third across a clean valley (lineCut); a cut
 	/// through tall capitals leaves only short serif and bar runs on each side,
-	/// so a large heading stays whole.
+	/// so a large heading stays whole. The usual height is the box height at
+	/// 1/`usual_height_rank` from the shortest, not the median: tall single
+	/// lines with ascenders and descenders and the joined pairs themselves
+	/// raised the median past the pairs (vd-sbb betrdrzwt 61).
 	fn splitTallLines(self: *Analyzer) Allocator.Error!void {
 		const lines = &self.lines;
 		if (lines.items.len < pitch_min_lines) return;
@@ -1225,7 +1228,7 @@ const Analyzer = struct {
 		defer self.allocator.free(heights);
 		for (lines.items, heights) |l, *h| h.* = l.height;
 		std.mem.sort(u32, heights, {}, std.sort.asc(u32));
-		const usual = heights[heights.len / 2];
+		const usual = heights[heights.len / usual_height_rank];
 		var k: usize = 0;
 		while (k < lines.items.len) {
 			const l = lines.items[k];
@@ -1356,6 +1359,7 @@ const Analyzer = struct {
 
 	const pitch_min_lines = 4;
 	const pitch_split_tenths = 16;
+	const usual_height_rank = 3;
 	const clean_valley_ratio = 8;
 
 	const max_valley_fraction = 0.3;
@@ -2141,6 +2145,47 @@ test "two lines joined by long strokes are still cut at the line pitch" {
 	defer testing.allocator.free(lines);
 	try testing.expectEqual(@as(usize, 6), lines.len);
 	for (lines) |l| try testing.expect(l.height < 45);
+}
+
+test "joined pairs are split though tall single lines raise the median box height" {
+	// vd-sbb betrdrzwt 61: 7 of 29 boxes are two lines joined by long
+	// strokes, 93 to 106 px against single lines of 44 to 85 px, many of them
+	// tall with ascenders and descenders. The median box (68) put the split
+	// bound at 109, so the pairs stayed whole and read as one garbled line.
+	// Here: plain lines 20 px tall, lines with sparse ascender and descender
+	// strokes 32 px tall (most of the boxes), and pairs 50 px tall.
+	const page = try blankPage(testing.allocator, 520, 840);
+	defer page.deinit(testing.allocator);
+	const kinds = "SAAPSAAPSAAPSASAS";
+	var y: u32 = 10;
+	var pairs: usize = 0;
+	for (kinds) |kind| {
+		switch (kind) {
+			'S' => drawLine(page, .{ .x = 20, .y = y, .width = 480, .height = 20 }),
+			'A' => {
+				drawLine(page, .{ .x = 20, .y = y + 6, .width = 480, .height = 20 });
+				var x: u32 = 20;
+				while (x < 500) : (x += 24) for ([_]u32{ y, y + 26 }) |y0| fillBox(page, .{ .x = x, .y = y0, .width = 2, .height = 6 });
+			},
+			else => {
+				drawLine(page, .{ .x = 20, .y = y, .width = 480, .height = 20 });
+				drawLine(page, .{ .x = 20, .y = y + 30, .width = 480, .height = 20 });
+				// Long letters cross the gap on every 2nd stroke.
+				var x: u32 = 20;
+				while (x < 500) : (x += 12) fillBox(page, .{ .x = x, .y = y + 20, .width = 2, .height = 10 });
+				pairs += 1;
+			},
+		}
+		y += @as(u32, switch (kind) {
+			'S' => 20,
+			'A' => 32,
+			else => 50,
+		}) + 16;
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(kinds.len + pairs, lines.len);
+	for (lines) |l| try testing.expect(l.height <= 34);
 }
 
 test "joined lines with a small x-height are cut although their dense band is a third of the pitch" {

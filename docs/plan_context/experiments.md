@@ -1369,3 +1369,28 @@ unchanged. Confidence depends on the model; full-a17 needs this rechecked.
 
 Sealed historical holdout (first look): 13.243% -> 12.721% (-0.523, CI
 -0.664 to -0.401, p 0.0001); every collection better.
+
+## Usual box height for splitting joined lines
+
+splitTallLines cut boxes taller than 1.6 times the median box height. On
+vd-sbb betrdrzwt 61, 7 of 29 boxes are joined pairs (93 to 106 px) and many
+single lines are tall with ascenders and descenders (44 to 85 px), so the
+median was 68 and the bound 109: the pairs stayed whole. The narrow-box
+rule removed short junk boxes that had held the median down there, which is
+why that page lost 154 edits. The usual height is now the box at a third
+from the shortest. A box over the bound is still cut only where lineCut
+finds a dense body on each side, so tall single lines stay whole. Against
+a95269c (ocrz-conf7), fa13-gt4w2:
+
+| Set | a95269c | third | change |
+|---|---|---|---|
+| historical tuning (folded) | 12.730% | 12.686% | -0.044 (p 0.04; 21 pages differ) |
+| BHL | 4.967% | 4.967% | 0.000 (p 0.58) |
+| tuning UNLV (ISRI) | 2.907% | 2.908% | 0.000 (p 0.31) |
+| NOD clean pages | 1.006% | 1.006% | 0.000 (1 page differs) |
+
+betrdrzwt 61 -189 edits, Scudery 1641 0042 -120, Scudery 1639 0018 -97;
+the nine pages that lose lose at most 10 edits each.
+
+Sealed historical holdout (first look): 12.721% -> 12.493% (-0.228, CI
+-0.434 to -0.069, p 0.0002; 29 pages differ).

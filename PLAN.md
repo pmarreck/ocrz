@@ -19,7 +19,6 @@
 		- [ ] When full-a17 ends: send Mechatron Prime its terminal result so the 18,000 s ceiling can be restored
 	- [ ] Densely ruled tables without blank row bands read across (UNLV doe3 5373_008)
 	- [ ] Typewritten text recognition: doe3 pages without tables 4.11% vs Tesseract 1.82%
-		- [x] Typewriter strikes (0a6fce5): page-level UNLV -0.019 and -0.035 (doe3 -0.034, -0.067) on two seeds, so typewriter_strikes 0.5 joins the full run (done 2026-10-31 03:15 EDT)
 	- [x] Heavy blur: NOD color blur now 9.42% vs Tesseract 22.86% (fa13-gt4w2); bilevel blur 53.0% vs 51.7% is mostly pages blurred and thresholded beyond reading by eye (124 of 322 nearly empty for both engines) (context: docs/plan_context/experiments.md) (done 2026-10-31 06:45 EDT)
 	- [ ] Final phase: anneal on data closest to real scans (real_fraction 0.3, heavier damage) vs the matched control
 	- [ ] Mix frequency: category shares at real frequency to a power (0.3, 0.5, 0.7) vs current weights
@@ -38,7 +37,7 @@
 		- [x] Engraving hatching cut into line-height bands read as junk (Montenay 1567, Sceve 1544 emblems: about 800 inserted characters); a long-run hatching rule was rejected: historical tuning -0.022 but UNLV +0.016, dropping reverse-type headings; Sceve woodcuts untouched (context: docs/plan_context/experiments.md) (done 2026-10-31 12:40 EDT)
 		- [x] Picture junk by confidence: page-reading floor 0.7 instead of 0.6: historical tuning -0.405, BHL -0.023, UNLV -0.011, NOD -0.201; holdout 13.243 -> 12.721 (p 0.0001); 0.75 and 0.8 drop UNLV table cells (context: docs/plan_context/experiments.md) (done 2026-10-31 13:40 EDT)
 		- [ ] Recheck the page-reading confidence floor for full-a17 (0.65 to 0.8): confidence depends on the model
-		- [ ] splitTallLines' reference is the median box height, which merged pairs push up (betrdrzwt 61: 7 of 29 boxes are pairs, bound 109 px against pairs of 93 to 106); try the lower third (scratch reader ocrz-third, scoring paused to keep the trainer fed)
+		- [x] splitTallLines' reference is the median box height, which merged pairs push up (betrdrzwt 61: 7 of 29 boxes are pairs, bound 109 px against pairs of 93 to 106); the lower third: historical tuning -0.044 (p 0.04), others flat; holdout 12.721 -> 12.493 (p 0.0002) (context: docs/plan_context/experiments.md) (done 2026-10-31 14:05 EDT)
 	- [ ] Word space unmeasured when a scanner border inks every row (measureWordSpace finds one page-high band; SETAF index 841 keeps two columns joined) (context: docs/plan_context/experiments.md)
 	- [x] Combined recipe checked from scratch on the 48 px sweep profile instead of as a fine-tune (sw17-r2 vs sw17-h48): historical tuning -7.37, UNLV -0.116, NOD -0.085, Tapuscorpus -0.478, BnL -0.048 (n.s.); nothing loses (context: docs/plan_context/experiments.md) (done 2026-10-31 05:45 EDT)
 	- [ ] int8 arithmetic for speed (weights are dequantized to f32 at load today)
