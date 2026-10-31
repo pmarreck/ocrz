@@ -832,12 +832,28 @@ const Analyzer = struct {
 			self.narrowGutterSide(r, start, end, false);
 		if (flanked <= self.line_height * 3) return wide;
 		if (flanked < self.line_height * long_gutter_lines * 2 and (end - start) * 10 < self.word_space * short_gutter_word_space_tenths) return false;
-		const table = self.tableSide(start - r.x0) or self.tableSide(r.x1 - end);
+		const table = (self.tableSide(start - r.x0) and !self.pageEdgeStrip(r, r.x0, start, end, r.x1)) or
+			(self.tableSide(r.x1 - end) and !self.pageEdgeStrip(r, end, r.x1, r.x0, start));
 		// A side under a line height is a rule or bar beside the gap, not words.
 		const bar = start - r.x0 < self.line_height or r.x1 - end < self.line_height;
 		if (flanked <= self.line_height * 5 and !bar) return wide and !table;
 		return !table;
 	}
+
+	/// Whether columns side_x0..side_x1 of `r`, as narrow as a table's column
+	/// beside a wide gap, are a strip of stacked page edges: ink on nearly
+	/// every row (strip_row_coverage_tenths / 10), as edges running the page's
+	/// height have and a column of words or figures, inked on its text rows
+	/// only, has not (BHL Birds 0334: about half), and falling between the
+	/// text rows across the gap (inkBetweenRows). OCR17 Pradon 0038: 99%.
+	fn pageEdgeStrip(self: *const Analyzer, r: Region, side_x0: u32, side_x1: u32, far_x0: u32, far_x1: u32) bool {
+		var inked: u64 = 0;
+		for (r.y0..r.y1) |y| inked += @intFromBool(countInk(self.ink[y * @as(usize, self.width) ..][side_x0..side_x1]) > 0);
+		if (inked * 10 < @as(u64, r.y1 - r.y0) * strip_row_coverage_tenths) return false;
+		return self.inkBetweenRows(r, side_x0, side_x1, far_x0, far_x1);
+	}
+
+	const strip_row_coverage_tenths = 9;
 
 	/// Text-column sides narrower than this many line heights make a table.
 	const min_column_lines = 6;
@@ -1606,6 +1622,58 @@ test "a page-edge strip beyond a speckled margin is cut off at the narrow gap be
 		}
 	}
 	try testing.expectEqual(@as(usize, 16), text_lines);
+}
+
+test "a page-edge strip a few line heights wide is cut off at a wide gap before the text" {
+	// OCR17 Pradon 1697 0038: the stacked edges of the following leaves, about
+	// two line heights wide at the page's left edge, then five line heights
+	// of paper before the text. The gap is wide, but its left side was taken
+	// for a table's column (between one and six line heights), so no column
+	// was cut and every line box ran from the strip: half the lines had no
+	// box of their own. The strip's ink runs between the text rows.
+	const page = try blankPage(testing.allocator, 520, 520);
+	defer page.deinit(testing.allocator);
+	var prng = std.Random.DefaultPrng.init(5);
+	const random = prng.random();
+	var x: u32 = 0;
+	while (x < 60) : (x += 2) for (0..12) |_| fillBox(page, .{ .x = x, .y = random.uintLessThan(u32, 510), .width = 2, .height = 8 });
+	drawColumns(page, &[_]u32{140}, 360);
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	var text_lines: usize = 0;
+	for (lines) |l| {
+		if (l.x + l.width > 160) {
+			try testing.expect(l.x >= 135);
+			text_lines += 1;
+		}
+	}
+	try testing.expectEqual(@as(usize, 16), text_lines);
+}
+
+test "an index's page-number column beside a wide gap stays with its names" {
+	// BHL Birds of Great Britain 0334: names, a wide gap, then a narrow column
+	// of volume and page numbers, some on rows the names leave blank (a
+	// heading, marks between entries), so its ink falls between the rows
+	// almost as often as at large. It has ink on about half the rows, where a
+	// strip of page edges has ink on nearly all of them; read as a strip, the
+	// numbers were cut off from their names.
+	const page = try blankPage(testing.allocator, 460, 520);
+	defer page.deinit(testing.allocator);
+	for (0..16) |i| {
+		const y: u32 = @intCast(20 + 30 * i);
+		drawLine(page, .{ .x = 20, .y = y, .width = 280, .height = 20 });
+		if (i % 8 < 5) drawLine(page, .{ .x = 380, .y = y, .width = 40, .height = 20 });
+		// Marks between entries without numbers (rows 5-7, 13-15).
+		if (i == 5 or i == 6 or i == 13 or i == 14) fillBox(page, .{ .x = 390, .y = y + 20, .width = 20, .height = 10 });
+	}
+	fillBox(page, .{ .x = 380, .y = 4, .width = 40, .height = 12 }); // a heading above the numbers
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	var across: usize = 0;
+	for (lines) |l| across += @intFromBool(l.x <= 22 and l.x + l.width >= 415);
+	// Of the ten rows with numbers, the one under the heading and one past
+	// the last marks can form blocks of their own; the rest read across.
+	try testing.expect(across >= 8);
 }
 
 test "line numbers at the edge, on the text's rows, stay with their lines" {

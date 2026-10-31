@@ -1183,3 +1183,42 @@ are found (e009: every text line has its box); the lines themselves are
 unreadable by eye at full resolution. No layout or training change is
 indicated for 09; 63 pages lose 30-95% and may hold something, at low
 priority.
+
+## Page-edge strips beside a wide gap (pageEdgeStrip)
+
+With the italic cut in place, the class where ocrz still trailed
+Tesseract's script models on every historical collection was omitted text
+(ocr17 +1.91 points, vd-sbb +1.07, setaf-romain +0.77, setaf-vingle +0.49).
+On OCR17 Pradon 1697 0038 the stacked edges of the following leaves stand
+at the page's left edge, about two line heights wide, then five line
+heights of paper before the text. The gap is wide, but gutterQualifies
+took the strip for a table's column (a side between one and six line
+heights), so no column was cut, every line box ran from the strip into the
+text, and half the lines had no box of their own. ng13 had taught the
+narrow-gutter path to tell page edges by ink between the text rows; the
+wide-gutter path had no such exemption.
+
+Exempting an edge side whose ink falls between the rows (inkBetweenRows
+alone), against dee5f6e: historical tuning -0.584 (p 0.0001, 534 pages
+differ) but BHL +0.055 (p 0.002) and UNLV +0.012 (p 0.049): index and table
+columns of figures with a heading or marks on rows their names leave blank
+pass that test (Birds 0334: 0.30 against 0.33 at large) and were cut off
+from their names. Row coverage separates them: the Pradon strip has ink on
+99% of the region's rows, the index columns on 45-58%. A side now counts as
+page edges only with ink on nine tenths of the rows as well (ocrz-strip2):
+
+| Set | dee5f6e | strip2 | change |
+|---|---|---|---|
+| historical tuning (folded) | 14.106% | 13.651% | -0.455 (p 0.0001; 210 pages differ) |
+| historical tuning (raw) | 18.581% | 18.167% | -0.415 (p 0.0001) |
+| BHL | 5.001% | 5.002% | +0.001 (p 0.31) |
+| tuning UNLV (ISRI) | 2.923% | 2.923% | 0.000 (p 0.86) |
+| NOD clean pages | 1.206% | 1.207% | +0.001 (p 0.50) |
+
+Every historical collection gains: setaf-romain 14.66 -> 13.09, setaf-vingle
+-0.34, vd-sbb -0.34, ocr17 -0.31, fondue16 -0.28. Strips inked on fewer
+rows (the unguarded version's further 0.13) are left for later.
+
+Sealed historical holdout (first look at this rule, fa13-gt4w2): 14.207% ->
+13.836% (-0.371, CI -0.624 to -0.159, p 0.0004); gallica-17e +0.011, every
+other collection better (Tesseract's script models: 16.38%).
