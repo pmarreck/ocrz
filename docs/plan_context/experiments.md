@@ -1509,3 +1509,11 @@ costs BHL +0.065 (p 0.0001); BHL plates with a weighted median four or
 more times the plain one got worse (+2,013 edits). Neither that ratio, the
 short runs' share of rows nor page size (154 other pages are 6,000 px or
 more and read well) tells Balzac apart. Not changed.
+
+The real training lines cannot teach these marks either:
+tools/prepare-gt4histocr refuses lines with characters outside the class
+set, so the GT4HistOCR sample (39,657 files, 872,923 label characters) has
+none. Adding classes would let it keep those lines on the next preparation,
+besides needing synthetic fonts with the glyphs; it is a new architecture
+(every model's output layer changes) and a new full run, which needs its
+own GPU approval.
