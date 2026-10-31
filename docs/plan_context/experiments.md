@@ -1517,3 +1517,46 @@ none. Adding classes would let it keep those lines on the next preparation,
 besides needing synthetic fonts with the glyphs; it is a new architecture
 (every model's output layer changes) and a new full run, which needs its
 own GPU approval.
+
+## Height alone at 16,500 steps (full-a17 against full-a13r)
+
+full-a13r repeats full-a17 exactly (from scratch, 16,500 steps, batch 800,
+the same recipe, trainer, seed and data) at architecture 13, the 32-pixel
+input. It trained in 2 h 29 min (17 h 55 min CPU, 9.7 GiB peak, about
+1,700 lines/s, half full-a17's time); final held-out CER 5.42% against
+full-a17's 4.87%. Both read by the reader at 0aaae06 with the o7m10q4l16
+language model, scored with composition (4cf8d5a):
+
+| Set | full-a17 (48 px) | full-a13r (32 px) | 32 px costs | at 6,000 steps |
+|---|---|---|---|---|
+| historical tuning (folded) | 10.796% | 11.354% | +0.558 (p 0.0001) | +1.060 |
+| historical tuning (raw) | 15.741% | 16.016% | +0.275 (p 0.0001) | |
+| BHL | 4.838% | 5.020% | +0.183 (p 0.0001) | |
+| tuning UNLV (ISRI) | 2.763% | 2.760% | -0.003 (p 0.97) | |
+| NOD clean pages | 0.928% | 0.962% | +0.035 (p 0.60) | |
+| BnL lines (reader a1220e5) | 1.782% | 1.928% | +0.146 (p 0.006) | +0.281 |
+| NOD lines (reader a1220e5) | 1.012% | 1.032% | +0.019 (p 0.81) | +0.066 |
+| Tapuscorpus lines (reader a1220e5) | 8.325% | 8.339% | +0.014 (p 0.89) | +0.536 |
+
+Longer training closes most of the gap: clean modern print and typescript
+no longer gain from the taller input, while historical print, BHL and BnL
+still do.
+
+Sealed historical holdout, one look at this question. The full-a17 run of
+14:50 was scored before composition, so both models were read again with
+the same reader and scoring: full-a17 11.311%, full-a13r 11.487% (32 px
+costs +0.176, CI 0.079 to 0.271, p 0.0003). The holdout gain is a third of
+the tuning gain: 1.5% fewer errors.
+
+Against fa13-gt4w2, the 32-pixel fine-tune it would replace, full-a13r
+reads historical tuning pages -0.899 (12.253 -> 11.354), UNLV -0.148 and
+NOD -0.043 better, BHL +0.053 and BnL lines +0.122 worse, at the same
+speed and size.
+
+Decision: the 48-pixel input does not pay for itself. On unseen
+historical pages it removes 1.5% of errors for 1.72 times the reading time
+on one core, twice the training time and a 10.3 MB model past the 8 to 10
+MB ceiling. full-a13r becomes the reference model and architecture 13 the
+architecture for the next full runs; full-a17 is kept as the more accurate,
+slower option. Models are not shipped yet, so this is easy to reverse if a
+mode that trades speed for accuracy is wanted.
