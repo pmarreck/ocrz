@@ -1191,8 +1191,9 @@ const Analyzer = struct {
 	/// median height is cut at its lowest row within its middle half when that
 	/// row holds at most half the ink of the densest row on each side and each
 	/// side has a dense body (consecutive rows with half its peak) at least half
-	/// a line height tall; a cut through tall capitals leaves only short serif
-	/// and bar runs on each side, so a large heading stays whole.
+	/// a line height tall, or a third across a clean valley (lineCut); a cut
+	/// through tall capitals leaves only short serif and bar runs on each side,
+	/// so a large heading stays whole.
 	fn splitTallLines(self: *Analyzer) Allocator.Error!void {
 		const lines = &self.lines;
 		if (lines.items.len < pitch_min_lines) return;
@@ -1231,9 +1232,14 @@ const Analyzer = struct {
 
 	/// The row to cut `r` at between two lines: its lowest row within its middle
 	/// half, when that row holds at most half the ink of the densest row on each
-	/// side and each side has a line's dense body (x-height band) at least half a
-	/// line height tall, not the few serif or bar rows a cut through tall
-	/// capitals leaves; null when there is no such row.
+	/// side and each side has a line's dense body (x-height band) at least half
+	/// a line height tall, not the few serif or bar rows a cut through tall
+	/// capitals leaves; null when there is no such row. Across a clean valley
+	/// (at most 1/`clean_valley_ratio` of that ink) a third of a line height
+	/// is enough: in tightly set italic the line-height estimate is near the
+	/// pitch and the x-height band under half of it (Corneille 1664, desRoches
+	/// 1585 valleys under a twelfth), while a line with marks above it or plate
+	/// labels leave a fifth to a half.
 	fn lineCut(self: *const Analyzer, r: Region) ?u32 {
 		const height = r.y1 - r.y0;
 		const lo = r.y0 + height / 4;
@@ -1246,8 +1252,10 @@ const Analyzer = struct {
 		for (r.y0..best) |y| peak_above = @max(peak_above, self.rowCount(r, @intCast(y)));
 		var peak_below: u32 = 0;
 		for (best..r.y1) |y| peak_below = @max(peak_below, self.rowCount(r, @intCast(y)));
-		const body = @max(1, self.line_height / 2);
-		if (self.rowCount(r, best) * 2 > @min(peak_above, peak_below) or
+		const valley = self.rowCount(r, best);
+		const peak = @min(peak_above, peak_below);
+		const body = @max(1, if (valley * clean_valley_ratio <= peak) self.line_height / 3 else self.line_height / 2);
+		if (valley * 2 > peak or
 			self.denseRows(r, r.y0, best, peak_above) < body or self.denseRows(r, best, r.y1, peak_below) < body) return null;
 		return best;
 	}
@@ -1267,6 +1275,7 @@ const Analyzer = struct {
 
 	const pitch_min_lines = 4;
 	const pitch_split_tenths = 16;
+	const clean_valley_ratio = 8;
 
 	const max_valley_fraction = 0.3;
 
@@ -1970,6 +1979,39 @@ test "two lines joined by long strokes are still cut at the line pitch" {
 	for (lines) |l| try testing.expect(l.height < 45);
 }
 
+test "joined lines with a small x-height are cut although their dense band is a third of the pitch" {
+	// Corneille 1664 Examen (ocr17), tightly set italic: the x-height band
+	// is about 42 rows of a 120-row pitch, and long s, f and p reach almost
+	// from line to line, so the line-height estimate is near the pitch. Joined
+	// pairs and triples were kept whole because each side's dense band was
+	// under half that estimate (46-48 rows against 48 on page 0040); read as
+	// one line, they lost the other lines (4,500 omitted characters over six
+	// pages). Six lines at a 36 px pitch: a 12 px x-height band, ascenders and
+	// descenders of 10 px on every 3rd stroke (under half the band's ink, so
+	// not part of the dense band, but counted in the line height), 4 rows
+	// between lines that every 8th stroke crosses, and every 9th between
+	// lines 3 and 4 (the valley is a ninth of the band's ink there).
+	const page = try blankPage(testing.allocator, 520, 260);
+	defer page.deinit(testing.allocator);
+	for (0..6) |k| {
+		const y0: u32 = @intCast(30 + 36 * k);
+		drawLine(page, .{ .x = 20, .y = y0, .width = 480, .height = 12 });
+		var j: u32 = 0;
+		while (20 + 6 * j < 500) : (j += 1) {
+			const x = 20 + 6 * j;
+			const rise: u32 = if (j % 3 == 0) 10 else 0;
+			const cross: u32 = if (k == 2) 9 else 8;
+			const fall: u32 = if (k < 5 and j % cross == 0) 24 else if (j % 3 == 0) 10 else 0;
+			for (y0 - rise..y0) |y| @memset(page.pixels[y * page.width + x ..][0..2], 30);
+			for (y0 + 12..y0 + 12 + fall) |y| @memset(page.pixels[y * page.width + x ..][0..2], 30);
+		}
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(@as(usize, 6), lines.len);
+	for (lines) |l| try testing.expect(l.height < 50);
+}
+
 test "a large capital heading is not cut through its stems" {
 	// NOD d015 "THE CHILD OF THE": capitals twice the body height are dense
 	// in their serif and bar rows and sparse along the stems between, which
@@ -2448,6 +2490,30 @@ test "a large heading whose ascender rows are sparse stays one line" {
 	try expectNear(heading, lines[0], 5);
 	for (body, lines[1..]) |b, l| try expectNear(b, l, 5);
 }
+test "a short dense body is cut off only across a clean valley" {
+	// Two dense bodies of 12 and 14 rows at line height 30 (more than a third,
+	// less than half) joined by eight rows of valley. Lines joined by long
+	// strokes leave a valley of at most a twelfth of their ink (Corneille 1664,
+	// desRoches 1585); a line with marks above it (BHL Trudy 0158) or plate
+	// labels leave a fifth to a half, and cutting them splits one line in two.
+	const w: u32 = 400;
+	const h: u32 = 44;
+	const ink = try testing.allocator.alloc(bool, w * h);
+	defer testing.allocator.free(ink);
+	var analyzer: Analyzer = .{ .allocator = testing.allocator, .width = w, .ink = ink, .line_height = 30 };
+	const r: Region = .{ .x0 = 0, .y0 = 5, .x1 = w, .y1 = 39 };
+	for ([_]u32{ 20, 60 }) |valley_period| {
+		@memset(ink, false);
+		for (5..39) |y| for (20..380) |x| {
+			const period: usize = if (y >= 17 and y < 25) valley_period else 6;
+			if (x % period < 2) ink[y * w + x] = true;
+		};
+		const cut = analyzer.lineCut(r);
+		// 36 of 120 ink pixels in the valley rows: kept whole; 12 of 120: cut.
+		if (valley_period == 20) try testing.expectEqual(@as(?u32, null), cut) else try testing.expect(cut != null and cut.? >= 17 and cut.? < 25);
+	}
+}
+
 test "line height is measured from text rows, not from the many short runs of picture hatching" {
 	// Eighteen text lines 24 rows tall beside a picture of horizontal hatching: 4-row
 	// strokes 3 rows apart, which make far more row runs than the text does

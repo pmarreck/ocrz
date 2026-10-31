@@ -1130,3 +1130,43 @@ October 24 reader that cannot load architecture 17, and the scoring scripts
 discard the reader's stderr, so every reading came back empty. The local
 experiment runner now reads one line before scoring and stops when the
 reading is empty.
+
+## French antiqua: italic lines kept joined (lineCut's dense body)
+
+Against Tesseract's script models, fa13-gt4w2 read French antiqua with
+fewer errors in every recognition class (letters -0.99 and -1.85 points,
+punctuation -0.62 and -0.68 on fondue16 and ocr17) and still lost overall,
+all of it on omitted text: 3.17 against 0.92 points on fondue16, 4.81
+against 0.27 on ocr17 (tools/error-breakdown on the folded readings). Half
+the ocr17 omissions were six pages of Corneille 1664 (tightly set italic
+Examen pages), most of fondue16's desRoches 1585 (italic verse).
+
+On those pages two and three lines joined by long s, f and p were kept as
+one box and read as one line. splitTallLines offered them to lineCut, which
+found a clean valley (4 to 8% of the smaller side's peak) but refused the
+cut because each side's dense band (rows with at least half the peak, the
+x-height band) was under half the line-height estimate: 46-48 rows against
+48 on Corneille 0040, 31-33 against 33 on desRoches 58. In this italic the
+x-height band is a third of the pitch and the estimate is near the pitch.
+
+A third everywhere (ocrz-body3 against ocrz-body2, same tree, fa13-gt4w2):
+historical tuning -0.744 (p 0.0001) but BHL +0.006 (p 0.045), from false
+cuts on plate labels and on a line with marks above it (Trudy 0158), whose
+valleys hold a fifth to a half of the peak. A third only across a valley of
+at most an eighth of the smaller peak, half otherwise (ocrz-bodyg):
+
+| Set | half | gated third | change |
+|---|---|---|---|
+| historical tuning (folded) | 14.844% | 14.106% | -0.737 (p 0.0001; 45 pages differ) |
+| historical tuning (raw) | 19.319% | 18.581% | -0.737 (p 0.0001) |
+| BHL | 5.001% | 5.001% | -0.000 (p 0.86; 7 pages differ) |
+| tuning UNLV (ISRI) | 2.923% | 2.923% | -0.000 (1 page differs) |
+
+Per collection: ocr17 11.96 -> 9.13, fondue16 13.61 -> 11.28, setaf-romain
+-0.20, vd-sbb -0.03, setaf-vingle +0.01. French antiqua now passes
+Tesseract's script models (fondue16 13.18, ocr17 10.67).
+
+Sealed historical holdout (first look at this rule, tools/holdout-score
+pages suite, fa13-gt4w2 with the LM): half 14.686%, gated third 14.207%
+(-0.479, CI -0.709 to -0.280, p 0.0001; no collection worse). Tesseract's
+script models read the same holdout at 16.38%.
