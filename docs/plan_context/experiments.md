@@ -1491,3 +1491,21 @@ before composition (4cf8d5a), which shifts both alike:
 
 At this length the taller input pays on every set. Whether it still does
 after 16,500 steps is full-a13r's question.
+
+## Very large type: Balzac 1624 (ocr17)
+
+Balzac's Lettres (ocr17, 26 pages, scans 4267 by 6848) hold about 20 lines
+a page in type about 170 px tall, and read as fragments ("e tIO", "n On";
+681 of ocr17's garbled edits with full-a17). Read at half size, the same
+page comes out clean. The first line-height estimate, the plain median of
+row runs in 16 strips, is 31 px there (60 at half size), from many short
+runs that cover few rows (7% of the inked rows). It sets the cap for
+removing large components (4 times it, so letters taller than 124 px are
+erased) and for the refined estimate (117 against about 168). Taking the
+larger of the plain and the region-capped weighted median for the first
+estimate always (ocrz-lhmax, with full-a17) fixes Balzac (-1,362 edits,
+11 pages better, none worse) but moves 485 tuning pages either way and
+costs BHL +0.065 (p 0.0001); BHL plates with a weighted median four or
+more times the plain one got worse (+2,013 edits). Neither that ratio, the
+short runs' share of rows nor page size (154 other pages are 6,000 px or
+more and read well) tells Balzac apart. Not changed.
