@@ -1255,7 +1255,10 @@ const Analyzer = struct {
 	/// is enough: in tightly set italic the line-height estimate is near the
 	/// pitch and the x-height band under half of it (Corneille 1664, desRoches
 	/// 1585 valleys under a twelfth), while a line with marks above it or plate
-	/// labels leave a fifth to a half.
+	/// labels leave a fifth to a half. Across a clean valley the dense body is
+	/// also measured against each side's typical heavy row (heavyRows) rather
+	/// than its single heaviest; elsewhere the heaviest row keeps pictures'
+	/// hatching from being cut into lines (NOD d014, a086, j033).
 	fn lineCut(self: *const Analyzer, r: Region) ?u32 {
 		const height = r.y1 - r.y0;
 		const lo = r.y0 + height / 4;
@@ -1270,10 +1273,35 @@ const Analyzer = struct {
 		for (best..r.y1) |y| peak_below = @max(peak_below, self.rowCount(r, @intCast(y)));
 		const valley = self.rowCount(r, best);
 		const peak = @min(peak_above, peak_below);
-		const body = @max(1, if (valley * clean_valley_ratio <= peak) self.line_height / 3 else self.line_height / 2);
+		const clean = valley * clean_valley_ratio <= peak;
+		const body = @max(1, if (clean) self.line_height / 3 else self.line_height / 2);
 		if (valley * 2 > peak or
-			self.denseRows(r, r.y0, best, peak_above) < body or self.denseRows(r, best, r.y1, peak_below) < body) return null;
+			self.denseRows(r, r.y0, best, if (clean) self.heavyRows(r, r.y0, best) else peak_above) < body or
+			self.denseRows(r, best, r.y1, if (clean) self.heavyRows(r, best, r.y1) else peak_below) < body) return null;
 		return best;
+	}
+
+	/// The ink of a typical heavy row of `r` in [y0, y1): the mean of the rows
+	/// holding at least the mean. A line's x-height band holds most of its
+	/// ink, so this is its typical row, where the single heaviest row (a
+	/// baseline of serifs) can be twice as heavy (Racine 1676 0049: 1,626
+	/// against 520-1,150), and half the heaviest row broke the band into short
+	/// runs. Capitals' serif and bar rows still stand out from their stems.
+	/// Used across clean valleys only (lineCut).
+	fn heavyRows(self: *const Analyzer, r: Region, y0: u32, y1: u32) u32 {
+		var total: u64 = 0;
+		for (y0..y1) |y| total += self.rowCount(r, @intCast(y));
+		const rows: u64 = y1 - y0;
+		if (rows == 0) return 0;
+		var heavy: u64 = 0;
+		var count: u64 = 0;
+		for (y0..y1) |y| {
+			const c = self.rowCount(r, @intCast(y));
+			if (@as(u64, c) * rows < total) continue;
+			heavy += c;
+			count += 1;
+		}
+		return @intCast(heavy / @max(count, 1));
 	}
 
 	/// The longest run of consecutive rows of `r` in [y0, y1) holding at least
@@ -2580,6 +2608,29 @@ test "a short dense body is cut off only across a clean valley" {
 		// 36 of 120 ink pixels in the valley rows: kept whole; 12 of 120: cut.
 		if (valley_period == 20) try testing.expectEqual(@as(?u32, null), cut) else try testing.expect(cut != null and cut.? >= 17 and cut.? < 25);
 	}
+}
+
+test "a dense body is measured against its typical rows, not one heavy row" {
+	// Racine 1676 0049: below a clean valley, each line's x-height band holds
+	// 520-1,150 ink pixels a row but one row 1,626, so rows with half that
+	// peak made only short runs at the band's top and bottom and the band
+	// (three lines, too tall for one) was dropped as a picture. Two bodies of
+	// 16 rows at line height 30, every 3rd column inked, each with one row
+	// inked throughout, and six rows of sparse ascenders above the first and
+	// descenders below the second.
+	const w: u32 = 400;
+	const h: u32 = 52;
+	const ink = try testing.allocator.alloc(bool, w * h);
+	defer testing.allocator.free(ink);
+	@memset(ink, false);
+	var analyzer: Analyzer = .{ .allocator = testing.allocator, .width = w, .ink = ink, .line_height = 30 };
+	for (2..50) |y| for (20..380) |x| {
+		const body = (y >= 8 and y < 24) or (y >= 28 and y < 44);
+		const heavy = y == 22 or y == 42;
+		if (if (body) x % 3 == 0 or heavy else (y < 8 or y >= 44) and x % 12 == 0) ink[y * w + x] = true;
+	};
+	const cut = analyzer.lineCut(.{ .x0 = 0, .y0 = 2, .x1 = w, .y1 = 50 });
+	try testing.expect(cut != null and cut.? >= 24 and cut.? <= 28);
 }
 
 test "line height is measured from text rows, not from the many short runs of picture hatching" {

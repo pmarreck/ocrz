@@ -1222,3 +1222,37 @@ rows (the unguarded version's further 0.13) are left for later.
 Sealed historical holdout (first look at this rule, fa13-gt4w2): 14.207% ->
 13.836% (-0.371, CI -0.624 to -0.159, p 0.0004); gallica-17e +0.011, every
 other collection better (Tesseract's script models: 16.38%).
+
+## Dense bands measured against typical rows (heavyRows)
+
+After the strip rule, ocr17 still omitted 1.92 points against Tesseract's
+0.27. On Racine 1676 0049 three lines formed one band 504 rows tall (4.3
+line heights of 117), too tall for one line, and lineCut refused to cut it
+across a clean valley (100 against peaks of 1,249 and 1,626): below the cut
+the dense band was 30 rows against the 39 required. Each x-height band
+there holds 520-1,150 ink pixels a row with one row of 1,626, so rows with
+half of that heaviest row made only short runs at the band's top and
+bottom, and the band was dropped as a picture.
+
+The dense band is now measured against each side's typical heavy row (the
+mean of its rows holding at least the side's mean). Everywhere, against
+5c4cedd: historical tuning -0.422 (p 0.0001; ocr17 8.82 -> 6.99), BHL and
+UNLV flat, but NOD clean pages +0.052 (p 0.0001): pictures whose hatching
+had failed the cut were now cut into line-shaped pieces and read as
+garbage (d014, a086, j033). Only across a clean valley, as for the third of
+a line height (ocrz-heavyg):
+
+| Set | 5c4cedd | heavyg | change |
+|---|---|---|---|
+| historical tuning (folded) | 13.651% | 13.266% | -0.385 (p 0.0001; 73 pages differ) |
+| historical tuning (raw) | 18.167% | 17.779% | -0.387 (p 0.0001) |
+| BHL | 5.002% | 4.991% | -0.011 (p 0.09) |
+| tuning UNLV (ISRI) | 2.923% | 2.923% | 0.000 (1 page differs) |
+| NOD clean pages | 1.207% | 1.218% | +0.011 (p 0.13; 4 pages differ) |
+
+Per collection: ocr17 8.82 -> 6.97, setaf-romain 13.09 -> 12.50, fondue16
+-0.19, vd-sbb -0.07, setaf-vingle +0.01.
+
+Sealed historical holdout (first look, fa13-gt4w2): 13.836% -> 13.348%
+(-0.488, CI -0.640 to -0.350, p 0.0001); ocrd-structure +0.008, every other
+collection better.
