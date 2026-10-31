@@ -1425,3 +1425,8 @@ show that 48 pixels pay for themselves: sw13-r2 (6,000 steps) and full-a13r
 Sealed historical holdout (first look, reader 0aaae06): fa13-gt4w2 12.493%
 -> full-a17 11.394% (-1.099, CI -1.228 to -0.976, p 0.0001); Tesseract's
 script models 16.38%.
+
+Confidence floor rechecked for full-a17 (scratch readers on 0aaae06,
+against 0.7): 0.65 is worse (historical tuning +0.119, UNLV +0.028, NOD
++0.045, BHL 0.000); 0.75 is mixed (historical -0.030, NOD -0.032, BHL
++0.013, UNLV +0.037, p 0.18). 0.7 stays.
