@@ -17,4 +17,11 @@ check "collapses runs of spaces, tabs and blank lines" $'a  \t b\n\n\nc' "a b c"
 check "trims both ends" $'  \n lead and trail \n\n' "lead and trail"
 check "keeps a dash inside a line" $'pool—birds - here' "pool—birds - here"
 check "empty input stays empty" "" ""
+# Answer keys store some accented letters decomposed (e and a combining acute)
+# where readers print the precomposed letter; canonical composition makes
+# them equal. A mark over a letter without a precomposed form (q and a
+# combining tilde, an abbreviation) stays as it is.
+check "composes a letter and a combining mark" $'ce\u0301le\u0300bre bo\u0303s a\u0303o' "célèbre bõs ão"
+check "leaves a mark without a precomposed letter" $'q\u0303 p\u0303' $'q\u0303 p\u0303'
+check "composes stacked marks in order" $'a\u0302\u0301' "ấ"
 [[ $failures -eq 0 ]]

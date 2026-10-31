@@ -105,6 +105,7 @@ annotate=[
 	tools/holdout-add-pages = imports ground-truth pages (XML + image) into the sealed holdout as pages/COLL/ID.pgm and ID.gt.txt, counts only
 	tools/holdout-score = score a run on the sealed holdout: collection totals only, per-page results sealed, ledger of runs
 	tools/instance-fonts = Pin variable-font weight instances with hb-subset (stb_truetype draws only the default instance)
+	tools/latin_compositions.txt = Canonical compositions of Latin letters (base, mark, precomposed) from the Unicode Character Database, used by normalize-page-text
 	tools/lattice.zig = Lattice oracles (fewest-edit reading, oracle CER) over the core lattice it re-exports
 	tools/layout_dump.zig = ocrz-layout: line boxes read-page finds on a page (TSV), --overlay writes a PPM with boxes outlined
 	tools/letters.zig = Letter and lowercase-fold tables per recognizer class, stored in LM files

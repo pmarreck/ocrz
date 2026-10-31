@@ -4,7 +4,47 @@
 -- lowercase continuation, kept before a capital or digit, as in Anglo-Saxon
 -- or 1860-1870), other line breaks become spaces, whitespace runs collapse
 -- to one space, and both ends are trimmed. Reads stdin, writes stdout.
-local text = io.read("*a")
+-- Accented letters are composed canonically, as Unicode NFC does: answer keys
+-- store some of them decomposed (e and a combining acute), readers print them
+-- precomposed, and without composition each correctly read letter cost two
+-- edits. Pairs come from tools/latin_compositions.txt (Latin letters only);
+-- a mark is composed with the character just before it, in written order.
+local bit = require("bit")
+local dir = arg[0]:match("^(.*)/") or "."
+local compose = {}
+for line in io.lines(dir .. "/latin_compositions.txt") do
+	local base, mark, letter = line:match("^(%x+) (%x+) (%x+)$")
+	if base then compose[tonumber(base, 16) * 0x110000 + tonumber(mark, 16)] = tonumber(letter, 16) end
+end
+
+local function decode(ch)
+	local b = ch:byte(1)
+	if b < 0x80 then return b end
+	local n = b >= 0xF0 and 4 or b >= 0xE0 and 3 or 2
+	local cp = bit.band(b, bit.rshift(0x7F, n))
+	for i = 2, n do cp = cp * 64 + bit.band(ch:byte(i), 0x3F) end
+	return cp
+end
+
+local function encode(cp)
+	if cp < 0x800 then return string.char(0xC0 + bit.rshift(cp, 6), 0x80 + bit.band(cp, 0x3F)) end
+	return string.char(0xE0 + bit.rshift(cp, 12), 0x80 + bit.band(bit.rshift(cp, 6), 0x3F), 0x80 + bit.band(cp, 0x3F))
+end
+
+local function composeMarks(s)
+	repeat
+		local changed = false
+		s = s:gsub("([\1-\127\194-\244][\128-\191]*)([\204\205][\128-\191])", function(base, mark)
+			local letter = compose[decode(base) * 0x110000 + decode(mark)]
+			if not letter then return nil end
+			changed = true
+			return encode(letter)
+		end)
+	until not changed
+	return s
+end
+
+local text = composeMarks(io.read("*a"))
 text = text:gsub("\r\n?", "\n")
 text = text:gsub("%-[ \t]*\n[ \t\n]*(%S)", function(next_char)
 	if next_char:match("^[%u%d]$") then return "-" .. next_char end
