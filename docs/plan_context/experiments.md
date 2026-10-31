@@ -1475,3 +1475,19 @@ all: ẽ (1,073), the Tironian et ⁊ (965), a combining tilde over a letter
 without a precomposed form (q̃, p̃: 660), ɇ (269), superscript i and r (400)
 and ꝰ (131), most of them on setaf-vingle. Adding them is a class-set and
 training change.
+
+## Height alone at 6,000 steps (sw17-r2 against sw13-r2)
+
+Both from scratch with the full-a17 recipe, the same trainer, seed and
+reader, differing only in architecture (17: 48-pixel input; 13: 32). Scored
+before composition (4cf8d5a), which shifts both alike:
+
+| Set | sw17-r2 (48 px) | sw13-r2 (32 px) | 32 px costs |
+|---|---|---|---|
+| historical tuning (reader 0aaae06) | 11.720% | 12.780% | +1.060 (p 0.0001) |
+| BnL lines | 1.974% | 2.255% | +0.281 (p 0.0001) |
+| NOD lines | 1.041% | 1.107% | +0.066 (p 0.04) |
+| Tapuscorpus lines | 8.621% | 9.156% | +0.536 (p 0.0001) |
+
+At this length the taller input pays on every set. Whether it still does
+after 16,500 steps is full-a13r's question.
