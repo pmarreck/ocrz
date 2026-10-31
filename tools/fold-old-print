@@ -7,6 +7,8 @@
 -- abbreviation forms of q and p to q and p, and the private-use ligatures
 -- and letters of early-modern transcriptions (below) likewise. Everything
 -- else, including æ, œ and ß, is left as it is. Reads stdin, writes stdout.
+-- --keep-long-s leaves long s as it is (for training labels: ocrz has a long s
+-- class).
 local map = {
 	["ſ"] = "s", ["ꝛ"] = "r", ["⸗"] = "-", ["¬"] = "-",
 	["ﬀ"] = "ff", ["ﬁ"] = "fi", ["ﬂ"] = "fl", ["ﬃ"] = "ffi", ["ﬄ"] = "ffl", ["ﬅ"] = "st", ["ﬆ"] = "st",
@@ -27,6 +29,7 @@ local function utf8char(c)
 	return string.char(0xE0 + math.floor(c / 4096), 0x80 + math.floor(c / 64) % 64, 0x80 + c % 64)
 end
 for cp, s in pairs(private) do map[utf8char(cp)] = s end
+if arg[1] == "--keep-long-s" then map["ſ"] = nil end
 local umlaut = { a = "ä", o = "ö", u = "ü", A = "Ä", O = "Ö", U = "Ü" }
 local e_above = "\205\164" -- U+0364 combining Latin small letter e
 local text = io.read("*a")

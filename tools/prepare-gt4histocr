@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Usage: tools/prepare-gt4histocr GT4HistOCR.tar OUT PER_BOOK SEED
+# Writes a real-line training directory for ocrz-train --real from the
+# GT4HistOCR release (zenodo.org/records/1344132): at most PER_BOOK lines of
+# each book, chosen by a seeded hash so the same SEED gives the same sample,
+# as OUT/NNNNN.pgm (shrunk to 96 pixels tall when taller) and OUT/NNNNN.txt
+# (tools/gt4histocr-label), plus OUT/manifest.tsv (id, sub-corpus/book, line).
+# Lines outside the ocrz charset are refused. Books by authors of the sealed
+# historical holdout (ocrd-structure) are excluded even though the works
+# differ (docs/training_sources.md). OUT must not exist.
+set -u
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+tarball=$1 out=$2 per_book=$3 seed=$4
+excluded="dta19/1827-clauren_liebe dta19/1879-vischer_auch02"
+max_height=96
+[[ -e $out ]] && { echo "prepare-gt4histocr: $out exists" >&2; exit 1; }
+work="$(mktemp -d "${TMPDIR:-/tmp}/prepare-gt4histocr.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/x" "$out.partial" || exit 1
+for member in $(tar tf "$tarball" | grep -E '^corpus/[^/]+\.tar\.bz2$'); do
+	tar xOf "$tarball" "$member" | bzip2 -dc | tar t > "$work/list" || exit 1
+	# Per book, keep the PER_BOOK transcriptions with the smallest FNV-1a hash of SEED:path.
+	luajit - "$work/list" "$per_book" "$seed" "$excluded" > "$work/pick" << 'EOF' || exit 1
+local list, per_book, seed, excluded = arg[1], tonumber(arg[2]), arg[3], arg[4]
+local skip = {}
+for b in excluded:gmatch("%S+") do skip[b] = true end
+local function fnv(s)
+	local h = 2166136261
+	for i = 1, #s do h = bit.tobit(bit.bxor(h, s:byte(i)) * 16777619) end
+	return bit.tohex(h)
+end
+local images, books, order = {}, {}, {}
+for path in io.lines(list) do
+	local stem = path:match("^(.+)%.[bn][ir][nm]%.png$")
+	if stem then images[stem] = path end
+	local book, line = path:match("^([^/]+/[^/]+)/([^/]+)%.gt%.txt$")
+	if book then
+		if not books[book] then books[book] = {}; order[#order + 1] = book end
+		table.insert(books[book], { key = fnv(seed .. ":" .. path), stem = book .. "/" .. line })
+	end
+end
+table.sort(order)
+for _, book in ipairs(order) do
+	if skip[book] then print("excluded\t" .. book) else
+		local lines = books[book]
+		table.sort(lines, function(a, b) return a.key < b.key end)
+		local chosen = {}
+		for i = 1, math.min(per_book, #lines) do if images[lines[i].stem] then chosen[#chosen + 1] = lines[i].stem end end
+		table.sort(chosen)
+		for _, stem in ipairs(chosen) do print("line\t" .. book .. "\t" .. stem .. ".gt.txt\t" .. images[stem]) end
+	end
+end
+EOF
+	cat "$work/pick" >> "$work/picked"
+	awk -F'\t' '$1 == "line" {print $3; print $4}' "$work/pick" > "$work/files"
+	[[ -s $work/files ]] && { tar xOf "$tarball" "$member" | bzip2 -dc | tar x -C "$work/x" -T "$work/files" || exit 1; }
+done
+n=0 refused=0
+: > "$out.partial/manifest.tsv"
+while IFS=$'\t' read -r kind book gt image; do
+	[[ $kind == line ]] || continue
+	id=$(printf '%05d' "$n")
+	if label=$("$here/gt4histocr-label" < "$work/x/$gt"); then
+		printf '%s' "$label" > "$out.partial/$id.txt"
+		magick "$work/x/$image" -colorspace Gray -resize "x$max_height>" "PGM:$out.partial/$id.pgm" || exit 1
+		printf '%s\t%s\t%s\n' "$id" "$book" "$(basename "${gt%.gt.txt}")" >> "$out.partial/manifest.tsv"
+		n=$((n + 1))
+	else
+		refused=$((refused + 1))
+	fi
+done < "$work/picked"
+mv "$out.partial" "$out" || exit 1
+books=$(cut -f2 "$out/manifest.tsv" | sort -u | wc -l)
+echo "$n lines from $books books; refused outside the charset: $refused; books excluded: $(grep -c "^excluded" "$work/picked")"

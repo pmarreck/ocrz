@@ -18,4 +18,6 @@ expect "private-use letters with e above are umlauts" "$(fold $'\uE72Bber \uE42C
 expect "other private-use code points are left" "$(fold $'\uF50E \uF2E8')" $'\uF50E \uF2E8'
 expect "other text unchanged" "$(fold 'Daß Æsop œuvre café Hello, 1603 —')" "Daß Æsop œuvre café Hello, 1603 —"
 expect "line breaks kept" "$(printf 'a\nſ\n' | "$ROOT/tools/fold-old-print" | od -An -c | tr -s ' ')" " a \n s \n"
+keep() { printf '%s' "$1" | "$ROOT/tools/fold-old-print" --keep-long-s; }
+expect "--keep-long-s keeps long s and folds the rest" "$(keep 'ſie oꝛdnung uͤber Wort⸗')" "ſie ordnung über Wort-"
 [[ $failures -eq 0 ]]

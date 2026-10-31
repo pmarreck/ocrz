@@ -991,3 +991,41 @@ a1220e5: fa13-combo 2.862% -> 2.799% (-0.064, CI -0.104 to -0.026,
 p 0.0013), fa13-combo-s32 2.831% -> 2.701% (-0.130, CI -0.183 to -0.085,
 p 0.0001). With BnL, NOD and Tapuscorpus flat or better, letter_spaced 0.03
 and upper_fraction 0.15 join the next full run's recipe.
+
+## Fraktur faces with long s, and a heavier blackletter share (fa13-fk, fa13-fkw)
+
+Long s helped German Fraktur (vd-sbb) about half as much as roman type
+(-1.2/-1.1 against -2.4 to -2.8 on the French collections), and blackletter
+was 0.24% of training lines (12 faces at weight 2 among about 7,000), only
+5 of them with the glyph. Five OFL faces with long s from the Freie Fraktur
+collection were added (Frankendeutsch, Koch Fette Deutsche Schrift,
+Offenbacher and Renata Schwabacher, UnifrakturCook Light; a sixth,
+UnifrakturMaguntia16, fails the trainer's basic-Latin probe). Fine-tunes of
+full-a13 with long_s 0.3 on the eddcbe7 trainer, against fa13-ls (seed 1),
+historical tuning pages read with the 946d947 reader:
+
+| Set | fa13-fk (faces added) | fa13-fkw (also blackletter weight 20, about 2.4% of lines) |
+|---|---|---|
+| historical tuning, folded | -0.096 (p 0.0005) | -0.843 (CI -0.918 to -0.769, p 0.0001) |
+| vd-sbb (Fraktur) | 18.14 -> 18.01 | 18.14 -> 16.87 |
+| setaf-vingle (gothic index) | 34.04 -> 33.95 | 34.04 -> 32.59 |
+| NOD | -0.011 (p 0.52) | -0.064 (p 0.31) |
+| BnL | -0.031 (p 0.30) | +0.017 (p 0.64) |
+| Tapuscorpus | -0.148 (p 0.0004) | -0.198 (p 0.0001) |
+
+The faces alone barely register at weight 2; the share of blackletter lines
+is what mattered.
+
+The cost: tuning UNLV (ISRI wildcard, a1220e5 reader) 2.838% -> 2.883%
+for fa13-fkw against fa13-ls (+0.045, CI +0.024 to +0.068, p 0.0002),
+since a heavier blackletter share takes lines from modern faces.
+
+Replicated on seed 32 (fa13-fkw-s32 against fa13-ls-s32): historical tuning
+19.655% -> 18.895% (-0.760, CI -0.841 to -0.682, p 0.0001; vd-sbb 17.03,
+setaf-vingle 31.73), Tapuscorpus -0.127 (p 0.006), NOD -0.022 and BnL
++0.022 (n.s.), UNLV +0.137 (CI +0.088 to +0.195, p 0.0001). The UNLV cost
+is all doe3 (+0.281 points of that set on seed 32, +0.098 on seed 1; bus,
+mag and news within 0.03 either way). About a third is table-of-contents
+leaders read as spaced dots (". . . ." where the page's leaders, counted by
+the truth's wildcards, are unspaced: 110 such runs against 53); the rest is
+spread over the typewritten text. Weight 10 is tried next for a middle point.

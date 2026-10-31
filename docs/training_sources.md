@@ -19,6 +19,7 @@ unsettled; the ledger exists so that what any model saw can be answered later.
 | Freie Fraktur collection (gin.g-node.org/TheChymera/freie-fraktur, fetched 2026-10-30), six faces that have long s: Frankendeutsch, Koch Fette Deutsche Schrift, Offenbacher Schwabacher, Renata Schwabacher (Peter Wiegel), UnifrakturCook Light, UnifrakturMaguntia16 (16th-century umlauts as a small e above); sha256 in corpus/cache/models/fonts/freie-fraktur-ls.tsv | Fraktur and Schwabacher glyphs with long s | OFL-1.1 (license documents in the collection; the Wiegel fonts' name tables say GPL and OFL) | As above | Fine-tunes fa13-fk and fa13-fkw (2026-10-30) |
 | Project Gutenberg books in `tools/text_corpus.manifest`: 45 mostly English books | Text of synthetic lines; character language model; label priors | US public domain | Strip Gutenberg headers and the trademark name (src/synth/text.zig does); public domain status outside the US is not guaranteed by Gutenberg | All models so far |
 | Project Gutenberg, 72 books added 2026-10-21 (12 each German, French, Dutch, Spanish, Italian, Portuguese; commit 042bcf6) | As above, multilingual | US public domain | As above | Models started after commit 042bcf6 (2026-10-21 09:33) |
+| GT4HistOCR (zenodo.org/records/1344132, GT4HistOCR.tar, 4,025,354,240 bytes; 313,173 lines in 5 sub-corpora: dta19 39 books, RIDGES-Fraktur 20, EarlyModernLatin 12, Kallimachos 9, RefCorpus-ENHG-Incunabula 9); sampled by tools/prepare-gt4histocr (at most 250 lines a book, seed 1) into corpus/cache/real/gt4histocr-250 | Real scanned Fraktur, Schwabacher, incunabula and Latin lines with diplomatic transcriptions (long s kept; other old forms folded by tools/gt4histocr-label; lines with abbreviation marks outside the charset left out) | CC-BY-4.0 per the Zenodo record, CC-BY-SA-4.0 per the README inside the release; ShareAlike's reach to a trained model is unsettled, so the stricter reading is recorded | Attribution: Springmann, Reul, Dipper, Baiter (2018), Ground Truth for training OCR engines on historical documents in German Fraktur and Early Modern Latin | Experiments from 2026-10-31 |
 | BnL ground truth newspapers before 1878, antiqua lines outside the test and validation residues (17,252 lines; `tools/prepare-bnl-eval SPLIT=train`) | Real scanned training lines | CC0-1.0 | None | Run 6b and later |
 | Generated reader marks on transparent backgrounds (224 so far, 2026-10-21); generator, terms and cost in the untracked docs/private/ notes | Highlighter, pen and pencil marks and short handwritten notes laid over synthetic pages | See the private notes | Generated images are not committed; each batch is vetted by SCS before use; handwritten text in a mark is a label only after vetting | None yet |
 | Every font on the two development machines (Linux: fontconfig's fonts, mostly nixpkgs `google-fonts` and `noto-fonts`; macOS: system, supplemental, downloaded and user-installed fonts), inventoried 2026-10-21; see "Font inventory" below | Glyph shapes for synthetic lines | Each font's own terms, recorded per face; 5,722 faces open, 881 unclear, none forbidding training | Per SCS's font decision (INTENT.md): fonts are used for training only, never committed or shipped; an explicit no-training term would exclude a font | Models trained with `--font-list` (ft-expanded on) |
@@ -111,6 +112,15 @@ handwriting 508, monospace 605, blackletter 12. Two families in
 `training-fonts` would fail the selection (EB Garamond SC, small capitals;
 Linux Biolinum Keyboard O, key-cap symbols), so run6b and earlier trained on
 them.
+
+GT4HistOCR overlap check (2026-10-30): no GT4HistOCR book is one of the 69
+OCR-D gt_structure_text works of the sealed historical holdout (work names
+from the upstream tree at commit 379f597, not from the holdout pages), of
+the CREMMA Latin works (Alciati 1581, Aneau 1564, Vigiliae Rhetorum 1681,
+Zoologia Danica 1779, More 1520, Historia de duobus amantibus), or of the
+VD-SBB tuning works; GT4HistOCR has no French. Two holdout authors also
+have a different, later book in dta19 (Clauren, Liebe 1827; Vischer, Auch
+einer 1879); tools/prepare-gt4histocr leaves both books out.
 
 ## Evaluation only (never trained on)
 

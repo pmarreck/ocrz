@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# tools/prepare-gt4histocr: a bounded, deterministic sample of GT4HistOCR
+# lines per book becomes an ocrz real-line directory (NNNNN.pgm + NNNNN.txt)
+# with a manifest; excluded books and lines outside the charset are left out.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/prepare-gt4histocr-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+# The release layout: GT4HistOCR.tar holds corpus/SUB.tar.bz2, each holding SUB/BOOK/NNNNN.{bin,nrm}.png + NNNNN.gt.txt.
+src="$work/src"
+mkdir -p "$src/dta19/1827-clauren_liebe" "$src/dta19/1880-spyri_heidi" "$src/RIDGES-Fraktur/1543-NewKreüterbuch-Fuchs" "$work/tar/corpus"
+for i in 00001 00002 00003 00004; do
+	magick -size 300x40 xc:white "$src/dta19/1880-spyri_heidi/$i.nrm.png"
+	printf 'Heidi ſchlief %s\n' "$i" > "$src/dta19/1880-spyri_heidi/$i.gt.txt"
+done
+magick -size 30x10 xc:white "$src/dta19/1827-clauren_liebe/00001.nrm.png"
+printf 'excluded\n' > "$src/dta19/1827-clauren_liebe/00001.gt.txt"
+magick -size 400x200 xc:white "$src/RIDGES-Fraktur/1543-NewKreüterbuch-Fuchs/00001.bin.png"
+printf 'Die krafft vnd würckung.\n' > "$src/RIDGES-Fraktur/1543-NewKreüterbuch-Fuchs/00001.gt.txt"
+magick -size 40x10 xc:white "$src/RIDGES-Fraktur/1543-NewKreüterbuch-Fuchs/00002.bin.png"
+printf 'vñ ẽ\n' > "$src/RIDGES-Fraktur/1543-NewKreüterbuch-Fuchs/00002.gt.txt"
+for c in dta19 RIDGES-Fraktur; do tar -cjf "$work/tar/corpus/$c.tar.bz2" -C "$src" "$c"; done
+tar -cf "$work/GT4HistOCR.tar" -C "$work/tar" corpus
+out="$work/out dir"
+msg="$("$ROOT/tools/prepare-gt4histocr" "$work/GT4HistOCR.tar" "$out" 3 7 2> "$work/err")"
+expect "exit status" "$?" "0"
+expect "silent on stderr" "$(cat "$work/err")" ""
+expect "summary" "$msg" "4 lines from 2 books; refused outside the charset: 1; books excluded: 1"
+expect "numbered pairs" "$(cd "$out" && ls | tr '\n' ' ')" "00000.pgm 00000.txt 00001.pgm 00001.txt 00002.pgm 00002.txt 00003.pgm 00003.txt manifest.tsv "
+expect "at most 3 lines per book" "$(cut -f2 "$out/manifest.tsv" | LC_ALL=C sort | uniq -c | awk '{print $1, $2}' | tr '\n' ';')" "1 RIDGES-Fraktur/1543-NewKreüterbuch-Fuchs;3 dta19/1880-spyri_heidi;"
+expect "the excluded book is left out" "$(grep -c clauren "$out/manifest.tsv")" "0"
+id=$(awk -F'\t' '$2 ~ /Fuchs/ {print $1}' "$out/manifest.tsv")
+expect "label from the transcription" "$(cat "$out/$id.txt")" "Die krafft vnd würckung."
+expect "tall lines shrunk to 96 pixels, as PGM" "$(magick identify -format '%m %wx%h' "$out/$id.pgm")" "PGM 192x96"
+short=$(awk -F"\t" '$2 ~ /heidi/ {print $1; exit}' "$out/manifest.tsv")
+expect "short lines kept at their size" "$(magick identify -format "%wx%h" "$out/$short.pgm")" "300x40"
+again="$work/again"
+"$ROOT/tools/prepare-gt4histocr" "$work/GT4HistOCR.tar" "$again" 3 7 > /dev/null 2>&1
+expect "same seed, same sample" "$(cut -f2- "$again/manifest.tsv" | md5sum)" "$(cut -f2- "$out/manifest.tsv" | md5sum)"
+"$ROOT/tools/prepare-gt4histocr" "$work/GT4HistOCR.tar" "$out" 3 7 > /dev/null 2> "$work/err2"
+expect "refuses to overwrite an existing directory" "$?:$(cat "$work/err2")" "1:prepare-gt4histocr: $out exists"
+[[ $failures -eq 0 ]]

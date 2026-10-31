@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# tools/gt4histocr-label: a GT4HistOCR diplomatic transcription becomes a
+# training label in the ocrz charset (old letter forms folded as
+# tools/fold-old-print does, long s kept, ʒ as z), or the line is refused.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+label() { printf '%s' "$1" | "$ROOT/tools/gt4histocr-label"; echo " status $?"; }
+expect "folds old forms and keeps long s" "$(label 'erweychts widerumb. Alles auch das verſtopfft vnd dick iſt / das eroͤffnets')" "erweychts widerumb. Alles auch das verſtopfft vnd dick iſt / das eröffnets status 0"
+expect "r rotunda, double hyphen and ezh" "$(label 'oꝛdnung Geſetʒ⸗')" "ordnung Geſetz- status 0"
+expect "trailing newline and surrounding space dropped" "$(printf ' Die krafft \n' | "$ROOT/tools/gt4histocr-label"; echo " status $?")" "Die krafft status 0"
+# Classifier over a set: every line holding a character outside the charset is refused.
+refused=0
+for line in 'vñ eroͤffnets ẽ' 'quoꝰ' 'α und ω' 'ꝝ' 'dñs ᷣ' 'ↄ' ''; do
+	out=$(printf '%s' "$line" | "$ROOT/tools/gt4histocr-label" 2>/dev/null); s=$?
+	[[ $s -eq 1 && -z $out ]] && refused=$((refused + 1)) || echo "FAIL not refused: [$line] -> [$out] status $s"
+done
+expect "lines outside the charset (and empty lines) are refused" "$refused" 7
+accepted=0
+for line in 'Daß Æsop œuvre café' 'Hello, 1603 — “quoted”' 'vñ dz' 'Uͤbel ſ ß ſt'; do
+	printf '%s' "$line" | "$ROOT/tools/gt4histocr-label" > /dev/null 2>&1 && accepted=$((accepted + 1)) || echo "FAIL refused: [$line]"
+done
+expect "lines inside the charset are accepted" "$accepted" 4
+[[ $failures -eq 0 ]]
