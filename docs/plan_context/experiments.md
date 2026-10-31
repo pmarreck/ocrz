@@ -1256,3 +1256,29 @@ Per collection: ocr17 8.82 -> 6.97, setaf-romain 13.09 -> 12.50, fondue16
 Sealed historical holdout (first look, fa13-gt4w2): 13.836% -> 13.348%
 (-0.488, CI -0.640 to -0.350, p 0.0001); ocrd-structure +0.008, every other
 collection better.
+
+## Further cut candidates where a band would be dropped
+
+vd-sbb durrgeda 51 lost its running head and first four lines: one band
+too tall for a line, and lineCut tested only the lowest row of its middle
+half, which lay in the gap under the short head (195 against the head's
+peak of 268) and failed, though the gaps between the text lines would have
+passed. lineCut now tries up to six candidates, each the lowest row at
+least half a line height from those tried. With the extra candidates on
+both paths (ocrz-cands), against 4f0c557: historical tuning -0.129
+(p 0.001; vd-sbb -0.26) but BHL +0.004 (p 0.006), the second choice
+splitting a line with marks above it (Trudy 0158) in splitTallLines, where
+a box left whole is still read. Only in emitText, where a band left whole
+is dropped (ocrz-cands2):
+
+| Set | 4f0c557 | cands2 | change |
+|---|---|---|---|
+| historical tuning (folded) | 13.266% | 13.211% | -0.055 (p 0.03; 29 pages differ) |
+| BHL | 4.991% | 4.992% | +0.001 (p 0.13) |
+| tuning UNLV (ISRI) | 2.923% | 2.923% | 0.000 (no page differs) |
+| NOD clean pages | 1.218% | 1.229% | +0.010 (p 0.25; 3 pages) |
+
+Sealed historical holdout (first look): 13.348% -> 13.334% (-0.013, CI
+-0.043 to +0.015, p 0.37): not confirmed. Kept because it only acts where
+the alternative is to drop a band of text and costs nothing measured;
+its gain is small and rests on the tuning pages.

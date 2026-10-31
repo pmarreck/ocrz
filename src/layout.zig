@@ -1226,7 +1226,7 @@ const Analyzer = struct {
 				continue;
 			}
 			const r: Region = .{ .x0 = l.x, .y0 = l.y, .x1 = l.x + l.width, .y1 = l.y + l.height };
-			const best = self.lineCut(r) orelse {
+			const best = self.lineCut(r, 1) orelse {
 				k += 1;
 				continue;
 			};
@@ -1259,14 +1259,43 @@ const Analyzer = struct {
 	/// also measured against each side's typical heavy row (heavyRows) rather
 	/// than its single heaviest; elsewhere the heaviest row keeps pictures'
 	/// hatching from being cut into lines (NOD d014, a086, j033).
-	fn lineCut(self: *const Analyzer, r: Region) ?u32 {
+	/// When the lowest row fails (it can lie in the gap under a short line,
+	/// whose own peak is low: vd-sbb durrgeda 51), the next lowest at least
+	/// half a line height from every row tried is tested, up to `tries` rows.
+	/// emitText tries `max_cut_candidates`, since a band too tall for a line
+	/// that is not cut is dropped; splitTallLines tries one, since a box not
+	/// cut is still read, and a second choice there split lines with marks
+	/// above them (BHL Trudy 0158).
+	fn lineCut(self: *const Analyzer, r: Region, tries: usize) ?u32 {
 		const height = r.y1 - r.y0;
 		const lo = r.y0 + height / 4;
 		const hi = r.y1 - height / 4;
-		var best = lo;
-		for (lo..hi) |y| {
-			if (self.rowCount(r, @intCast(y)) < self.rowCount(r, best)) best = @intCast(y);
+		if (hi <= lo) return null;
+		const apart = @max(1, self.line_height / 2);
+		var tried: [max_cut_candidates]u32 = undefined;
+		var n: usize = 0;
+		while (n < @min(tries, max_cut_candidates)) {
+			var best: ?u32 = null;
+			for (lo..hi) |y| {
+				const row: u32 = @intCast(y);
+				const near = for (tried[0..n]) |t| {
+					if ((if (row > t) row - t else t - row) < apart) break true;
+				} else false;
+				if (near) continue;
+				if (best == null or self.rowCount(r, row) < self.rowCount(r, best.?)) best = row;
+			}
+			const candidate = best orelse return null;
+			if (self.cutQualifies(r, candidate)) return candidate;
+			tried[n] = candidate;
+			n += 1;
 		}
+		return null;
+	}
+
+	const max_cut_candidates = 6;
+
+	/// Whether `r` may be cut at row `best` (lineCut's test).
+	fn cutQualifies(self: *const Analyzer, r: Region, best: u32) bool {
 		var peak_above: u32 = 0;
 		for (r.y0..best) |y| peak_above = @max(peak_above, self.rowCount(r, @intCast(y)));
 		var peak_below: u32 = 0;
@@ -1277,8 +1306,8 @@ const Analyzer = struct {
 		const body = @max(1, if (clean) self.line_height / 3 else self.line_height / 2);
 		if (valley * 2 > peak or
 			self.denseRows(r, r.y0, best, if (clean) self.heavyRows(r, r.y0, best) else peak_above) < body or
-			self.denseRows(r, best, r.y1, if (clean) self.heavyRows(r, best, r.y1) else peak_below) < body) return null;
-		return best;
+			self.denseRows(r, best, r.y1, if (clean) self.heavyRows(r, best, r.y1) else peak_below) < body) return false;
+		return true;
 	}
 
 	/// The ink of a typical heavy row of `r` in [y0, y1): the mean of the rows
@@ -1329,7 +1358,7 @@ const Analyzer = struct {
 		// set lines whose gaps strokes cross (dense italic), not a picture.
 		// Cut it between two lines and judge each part.
 		if (band.y1 - band.y0 > max_line_multiple * self.line_height and self.printDensity(band)) {
-			if (self.lineCut(band)) |y| {
+			if (self.lineCut(band, max_cut_candidates)) |y| {
 				try self.emitText(.{ .x0 = band.x0, .y0 = band.y0, .x1 = band.x1, .y1 = y });
 				try self.emitText(.{ .x0 = band.x0, .y0 = y, .x1 = band.x1, .y1 = band.y1 });
 				return;
@@ -2604,7 +2633,7 @@ test "a short dense body is cut off only across a clean valley" {
 			const period: usize = if (y >= 17 and y < 25) valley_period else 6;
 			if (x % period < 2) ink[y * w + x] = true;
 		};
-		const cut = analyzer.lineCut(r);
+		const cut = analyzer.lineCut(r, 1);
 		// 36 of 120 ink pixels in the valley rows: kept whole; 12 of 120: cut.
 		if (valley_period == 20) try testing.expectEqual(@as(?u32, null), cut) else try testing.expect(cut != null and cut.? >= 17 and cut.? < 25);
 	}
@@ -2629,8 +2658,32 @@ test "a dense body is measured against its typical rows, not one heavy row" {
 		const heavy = y == 22 or y == 42;
 		if (if (body) x % 3 == 0 or heavy else (y < 8 or y >= 44) and x % 12 == 0) ink[y * w + x] = true;
 	};
-	const cut = analyzer.lineCut(.{ .x0 = 0, .y0 = 2, .x1 = w, .y1 = 50 });
+	const cut = analyzer.lineCut(.{ .x0 = 0, .y0 = 2, .x1 = w, .y1 = 50 }, 1);
 	try testing.expect(cut != null and cut.? >= 24 and cut.? <= 28);
+}
+
+test "a band is cut at a line gap when its lowest row lies under a short line" {
+	// vd-sbb durrgeda 51: a running head, a short line, then four lines of
+	// dense Fraktur in one band too tall for a line. Its lowest row within the
+	// middle half was in the gap under the head, which holds more than half
+	// the head's ink, so the band was refused a cut and dropped; the gaps
+	// between the text lines would have qualified. A narrow head (20 ink
+	// pixels a row), 12 pixels in the gap under it, two lines of 120 with 40
+	// between them, at line height 30.
+	const w: u32 = 400;
+	const h: u32 = 64;
+	const ink = try testing.allocator.alloc(bool, w * h);
+	defer testing.allocator.free(ink);
+	@memset(ink, false);
+	var analyzer: Analyzer = .{ .allocator = testing.allocator, .width = w, .ink = ink, .line_height = 30 };
+	for (0..h) |y| for (20..380) |x| {
+		const on = if (y < 12) x >= 180 and x < 240 and x % 3 == 0 else if (y < 18) x % 30 == 0 else if (y >= 40 and y < 44) x % 9 == 0 else x % 3 == 0;
+		if (on) ink[y * w + x] = true;
+	};
+	const cut = analyzer.lineCut(.{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, Analyzer.max_cut_candidates);
+	// One try (splitTallLines) keeps the box whole.
+	try testing.expectEqual(@as(?u32, null), analyzer.lineCut(.{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, 1));
+	try testing.expect(cut != null and cut.? >= 40 and cut.? < 44);
 }
 
 test "line height is measured from text rows, not from the many short runs of picture hatching" {
