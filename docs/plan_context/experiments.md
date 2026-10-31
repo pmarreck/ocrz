@@ -1394,3 +1394,34 @@ the nine pages that lose lose at most 10 edits each.
 
 Sealed historical holdout (first look): 12.721% -> 12.493% (-0.228, CI
 -0.434 to -0.069, p 0.0002; 29 pages differ).
+
+## The full 48-pixel run (full-a17)
+
+Architecture 17 (1.5x width, 48-pixel input), from scratch, 16,500 steps,
+batch 800, with the sw17-r2 recipe: long_s 0.3, letter_spaced 0.03,
+upper_fraction 0.15, typewriter_strikes 0.5, the five Freie Fraktur faces,
+and the GT4HistOCR sample as a --real directory. It trained in 5 h 10 min
+(22 h CPU, 10.8 GiB peak, about 800 lines/s); final held-out CER 4.87%.
+Against fa13-gt4w2, the 32-pixel fine-tune it would replace, both read by
+the reader at 0aaae06 with the o7m10q4l16 language model:
+
+| Set | fa13-gt4w2 | full-a17 | change |
+|---|---|---|---|
+| historical tuning (folded) | 12.686% | 11.173% | -1.513 (p 0.0001) |
+| BHL | 4.967% | 4.838% | -0.130 (p 0.0001) |
+| tuning UNLV (ISRI) | 2.908% | 2.763% | -0.145 (p 0.0001) |
+| NOD clean pages | 1.006% | 0.928% | -0.078 (p 0.05) |
+| BnL lines (reader a1220e5) | 1.806% | 1.782% | -0.024 (p 0.67) |
+| Tapuscorpus lines (reader a1220e5) | 8.307% | 8.325% | +0.019 (p 0.85) |
+
+Its costs: page reading 1.72 times slower on one core (2.55 -> 4.40 s per
+historical page with the language model) and 1.31 times slower in wall
+time on 12 cores (1.81 times the CPU); the model file grows from 8.8 to
+10.3 MB, past the 8 to 10 MB ceiling the scaling sweep names. This
+comparison changes the recipe as well as the input height, so it does not
+show that 48 pixels pay for themselves: sw13-r2 (6,000 steps) and full-a13r
+(16,500 steps), both 32 pixels with this recipe, decide that.
+
+Sealed historical holdout (first look, reader 0aaae06): fa13-gt4w2 12.493%
+-> full-a17 11.394% (-1.099, CI -1.228 to -0.976, p 0.0001); Tesseract's
+script models 16.38%.
