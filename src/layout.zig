@@ -1090,11 +1090,19 @@ const Analyzer = struct {
 
 	/// Pictures are not text: a halftone or photo makes one band as tall as the
 	/// picture, and solid areas cover far more of their box than print does.
-	/// Headlines up to `max_line_multiple` body lines tall still qualify.
+	/// Headlines up to `max_line_multiple` body lines tall still qualify. Nor
+	/// is a box under `min_line_width_fifths` of a line height wide: it holds
+	/// one narrow glyph at most (i, l, 1, a stop), which read alone is a stroke
+	/// (recognize.isStrokeNoise) or a stray mark; hairline page edges broken
+	/// into pieces make such boxes (Guillet 1546: a column of them, each read
+	/// as "Ill").
 	fn looksLikeText(self: *const Analyzer, band: Region) bool {
 		if (band.y1 - band.y0 > max_line_multiple * self.line_height) return false;
+		if ((band.x1 - band.x0) * 5 < self.line_height * min_line_width_fifths) return false;
 		return self.printDensity(band);
 	}
+
+	const min_line_width_fifths = 2;
 
 	/// Whether ink covers no more of `band` than print does (max_text_density);
 	/// solid areas and photos cover more.
@@ -1705,6 +1713,37 @@ test "a page-edge strip a few line heights wide is cut off at a wide gap before 
 		}
 	}
 	try testing.expectEqual(@as(usize, 16), text_lines);
+}
+
+test "hairline page edges broken into short pieces make no line boxes" {
+	// Guillet 1546 (fondue16): the edges of the following leaves, two or
+	// three parallel hairlines down the left margin, broken into pieces too
+	// short to be erased as rules. Each piece, a quarter of a line height
+	// wide, became a line box and read as "Ill" or "ll".
+	const page = try blankPage(testing.allocator, 520, 520);
+	defer page.deinit(testing.allocator);
+	var prng = std.Random.DefaultPrng.init(9);
+	const random = prng.random();
+	for ([_]u32{ 12, 14, 16 }) |x| {
+		var y: u32 = random.uintLessThan(u32, 12);
+		while (y < 500) {
+			const length = @min(random.intRangeAtMost(u32, 8, 36), 500 - y);
+			fillBox(page, .{ .x = x, .y = y, .width = 1, .height = length });
+			y += length + random.intRangeAtMost(u32, 3, 12);
+		}
+	}
+	drawColumns(page, &[_]u32{100}, 360);
+	// A margin column of two-digit verse numbers stays.
+	for ([_]u32{ 4, 9, 14 }) |i| drawLine(page, .{ .x = 496, .y = @intCast(20 + 30 * i), .width = 14, .height = 20 });
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	var numbers: usize = 0;
+	for (lines) |l| {
+		try testing.expect(l.x >= 95);
+		if (l.x >= 490) numbers += 1;
+	}
+	try testing.expectEqual(@as(usize, 16 + 3), lines.len);
+	try testing.expectEqual(@as(usize, 3), numbers);
 }
 
 test "an index's page-number column beside a wide gap stays with its names" {

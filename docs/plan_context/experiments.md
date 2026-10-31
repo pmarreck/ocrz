@@ -1282,3 +1282,35 @@ Sealed historical holdout (first look): 13.348% -> 13.334% (-0.013, CI
 -0.043 to +0.015, p 0.37): not confirmed. Kept because it only acts where
 the alternative is to drop a band of text and costs nothing measured;
 its gain is small and rests on the tuning pages.
+
+## Boxes narrower than a glyph
+
+Guillet 1546 (fondue16) has the edges of the following leaves down its
+left margin: two or three parallel hairlines, broken into pieces 11 to 67
+rows long, too short for the rule eraser (runs over six strokes or a
+twelfth of the page). Each piece became its own line box, 6 to 14 px wide
+against a line-height estimate of 39 to 46, and read as "Ill", "ll" or
+"Il": about 300 inserted characters on seven pages. looksLikeText now
+rejects a box under 2/5 of a line height wide. Such a box holds one narrow
+glyph at most (i, l, 1, a stop), and a lone stroke reading was already
+dropped (recognize.isStrokeNoise). A two-digit margin number, about 0.7 of
+a line height, stays. Against c1ab4eb (ocrz-cands2), fa13-gt4w2:
+
+| Set | cands2 | narrow | change |
+|---|---|---|---|
+| historical tuning (folded) | 13.211% | 13.135% | -0.076 (p 0.0001; 273 pages differ) |
+| BHL | 4.992% | 4.990% | -0.002 (p 0.0002) |
+| tuning UNLV (ISRI) | 2.923% | 2.918% | -0.005 (p 0.0001) |
+| NOD clean pages | 1.229% | 1.207% | -0.022 (p 0.0001) |
+
+Every historical collection improves (fondue16 10.81 -> 10.52, setaf-romain
+12.42 -> 12.28). Two pages lose: vd-sbb betrdrzwt 61 (+154 edits) and ocr17
+Scudery 1639 0018 (+93). Neither lost a narrow box of text. splitTallLines
+splits a box taller than 1.6 times the median box height, and the narrow
+junk boxes had held that median down. On betrdrzwt 61, 7 of 29 boxes are
+two merged lines (93 to 135 px against 44 to 85 px for single lines).
+Without the junk the median is 68, the bound 109, and the pairs at 93 to
+106 px stay whole and read as one garbled line.
+
+Sealed historical holdout (first look): 13.334% -> 13.243% (-0.091, CI
+-0.113 to -0.071, p 0.0001); every collection better.
