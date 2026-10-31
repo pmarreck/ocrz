@@ -18,7 +18,7 @@
 	- [ ] Densely ruled tables without blank row bands read across (UNLV doe3 5373_008)
 	- [ ] Typewritten text recognition: doe3 pages without tables 4.11% vs Tesseract 1.82%
 		- [x] Typewriter strikes (0a6fce5): page-level UNLV -0.019 and -0.035 (doe3 -0.034, -0.067) on two seeds, so typewriter_strikes 0.5 joins the full run (done 2026-10-31 03:15 EDT)
-	- [ ] Heavy blur: NOD color blur 45.2% vs Tesseract 22.9%
+	- [x] Heavy blur: NOD color blur now 9.42% vs Tesseract 22.86% (fa13-gt4w2); bilevel blur 53.0% vs 51.7% is mostly pages blurred and thresholded beyond reading by eye (124 of 322 nearly empty for both engines) (context: docs/plan_context/experiments.md) (done 2026-10-31 06:45 EDT)
 	- [ ] Final phase: anneal on data closest to real scans (real_fraction 0.3, heavier damage) vs the matched control
 	- [ ] Mix frequency: category shares at real frequency to a power (0.3, 0.5, 0.7) vs current weights
 	- [ ] Curriculum: easy-to-hard damage ramp in a full run vs shuffled
@@ -31,7 +31,6 @@
 		- [x] GT4HistOCR checked and logged in docs/training_sources.md: CC-BY-4.0 (Zenodo) or CC-BY-SA-4.0 (README), no overlap with holdout or tuning works, two same-author books excluded; tools/gt4histocr-label and tools/prepare-gt4histocr (done 2026-10-31 00:00 EDT)
 		- [x] Fine-tune with the GT4HistOCR sample as a second --real directory (fa13-gt4): historical tuning 18.95% -> 15.00% (Tesseract script models 16.92%), vd-sbb 16.87 -> 12.10, NOD -0.08, UNLV +0.056 (context: docs/plan_context/experiments.md) (done 2026-10-31 00:55 EDT)
 		- [x] fa13-gt4 replicated on seed 32 (-3.84); with real lines blackletter weight 2 is as good as 20 (historical +0.06, Tapuscorpus -0.11), so the full run takes weight 2, the Freie Fraktur faces and the GT4HistOCR sample (done 2026-10-31 02:00 EDT)
-		- [x] --long-s keep|fold in the CLI (also /long-s) and C API (ocrz_read_options.long_s, OCRZ_LONG_S_*); ocrz has no ASCII output mode yet, which should fold when added (done 2026-10-30 11:50 EDT)
 		- [x] More blackletter fonts with a real ſ glyph: the five Freie Fraktur faces with ſ load (Maguntia16 is rejected for no basic Latin); faces at weight 20 gave historical tuning -0.84/-0.76 on two seeds, but with GT4HistOCR real lines weight 2 is as good, so the full run takes the faces at weight 2 (context: docs/plan_context/experiments.md) (done 2026-10-31 02:00 EDT)
 		- [x] ſ (long_s 0.3) is in the next full run's recipe (done 2026-10-30 12:20 EDT)
 	- [ ] Scanner-bed strips beside the page are read as lines (SETAF index: 80 of 213 boxes on page 842); the earlier border rule erased letters touching the edge (context: docs/plan_context/experiments.md)

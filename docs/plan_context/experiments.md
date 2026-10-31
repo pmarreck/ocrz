@@ -1170,3 +1170,16 @@ Sealed historical holdout (first look at this rule, tools/holdout-score
 pages suite, fa13-gt4w2 with the LM): half 14.686%, gated third 14.207%
 (-0.479, CI -0.709 to -0.280, p 0.0001; no collection worse). Tesseract's
 script models read the same holdout at 16.38%.
+
+## Heavy blur on NOD, revisited (fa13-gt4w2, dee5f6e reader)
+
+The NOD color blur variant (03) that ft-expanded read at 45.2% against
+Tesseract's 22.9% now reads at 9.421% with fa13-gt4w2, Tesseract best still
+22.858%. The bilevel blur variant (09) reads at 53.045% against 51.650%,
+and for both engines nearly all of it is omitted text (47.6 and 38.9
+points): on 124 of the 322 pages almost nothing is read because blurring
+and then thresholding left only fragments of each stroke. The line boxes
+are found (e009: every text line has its box); the lines themselves are
+unreadable by eye at full resolution. No layout or training change is
+indicated for 09; 63 pages lose 30-95% and may hold something, at low
+priority.
