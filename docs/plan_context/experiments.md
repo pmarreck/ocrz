@@ -1077,3 +1077,15 @@ fa13-gt4w2 is historical tuning -4.728, Tapuscorpus -0.406, NOD -0.104, BnL
 -0.106, UNLV +0.110 (p 0.0003): the real lines cost about a tenth of a point
 on UNLV, which letter_spaced and upper_fraction (-0.064, -0.130 on their
 own) roughly win back.
+
+real_fraction 0.2 with the GT4HistOCR sample (fa13-gt4rf2, weight 2, seed
+1) against fa13-gt4w2 (0.1): historical tuning 15.062% -> 14.590% (-0.472,
+p 0.0001; vd-sbb 11.78), UNLV -0.037 (p 0.002), BnL -0.098 (p 0.0002),
+Tapuscorpus -0.017 (n.s.), NOD +0.069 (CI -0.002 to +0.168, p 0.13): NOD
+leans the same way as with more BnL lines before. Seed 32 is being run
+before adopting it.
+Seed 32 (fa13-gt4rf2-s32 against fa13-gt4-s32, both weight 20): historical
+tuning -0.388 (p 0.0001; vd-sbb 11.99), but Tapuscorpus +0.410 (CI +0.329 to
++0.492, p 0.0001), BnL +0.098 (p 0.004), NOD +0.039 (n.s.), UNLV +0.017
+(n.s.). The modern sets disagree across seeds and one cost is large, so
+real_fraction stays 0.1 in the full run.
