@@ -1029,3 +1029,51 @@ mag and news within 0.03 either way). About a third is table-of-contents
 leaders read as spaced dots (". . . ." where the page's leaders, counted by
 the truth's wildcards, are unspaced: 110 such runs against 53); the rest is
 spread over the typewritten text. Weight 10 is tried next for a middle point.
+
+Weight 10 (fa13-fkw10-s32, seed 32): historical tuning -0.419 against
+fa13-ls-s32 (vd-sbb 17.19), UNLV +0.086, Tapuscorpus -0.157; against weight
+20 it gives back +0.341 on historical pages to win -0.051 on UNLV. The gain
+and the cost both scale with the blackletter share.
+
+## Real lines: GT4HistOCR (fa13-gt4)
+
+The fa13-fkw recipe (seed 1) plus corpus/cache/real/gt4histocr-250 (19,828
+lines from 87 books, tools/prepare-gt4histocr) as a second --real
+directory: 37,016 real lines, drawn uniformly at real_fraction 0.1, so about
+half the real draws are GT4HistOCR. Against fa13-fkw:
+
+| Set | fa13-fkw -> fa13-gt4 |
+|---|---|
+| historical tuning, folded | 18.947% -> 15.000% (-3.947, CI -4.154 to -3.743, p 0.0001) |
+| historical tuning, raw | 22.596% -> 19.451% |
+| vd-sbb (Fraktur) | 16.87 -> 12.10 |
+| setaf-vingle (gothic index) | 32.59 -> 25.56 |
+| NOD | -0.082 (p 0.0001) |
+| BnL | -0.070 (p 0.054) |
+| Tapuscorpus | -0.099 (p 0.014) |
+| UNLV | +0.056 (CI +0.007 to +0.108, p 0.029) |
+
+No GT4HistOCR book is a tuning or holdout work (docs/training_sources.md),
+so this is not memorized pages; the sealed holdout will say how much of it
+carries over.
+
+Against Tesseract with the Fraktur and Latin script models on the same
+tuning pages (16.921%): fa13-gt4 15.00% overall; vd-sbb 12.10 vs 14.56,
+setaf-vingle 25.56 vs 30.31, setaf-romain 15.80 vs 18.07, but fondue16
+13.56 vs 13.18 and ocr17 12.09 vs 10.67 (French antiqua) still behind.
+
+Replicated on seed 32 (fa13-gt4-s32 against fa13-fkw-s32): historical tuning
+18.895% -> 15.057% (-3.837, p 0.0001; vd-sbb 12.33), NOD -0.120
+(p 0.0001), BnL -0.060 (p 0.11), Tapuscorpus +0.097 (p 0.014), UNLV +0.060
+(p 0.025).
+
+With real Fraktur lines the synthetic blackletter share hardly matters:
+fa13-gt4w2 (weight 2, seed 1) against fa13-gt4 (weight 20): historical
+tuning +0.062 (p 0.008), UNLV +0.010 (p 0.24), Tapuscorpus -0.109 (p 0.010),
+BnL -0.053 (p 0.065), NOD +0.042 (p 0.97). The full run takes weight 2 (the
+two seeds without real lines charged weight 20 on doe3) with the Freie
+Fraktur faces and the GT4HistOCR sample. Against the long-s fine-tune alone,
+fa13-gt4w2 is historical tuning -4.728, Tapuscorpus -0.406, NOD -0.104, BnL
+-0.106, UNLV +0.110 (p 0.0003): the real lines cost about a tenth of a point
+on UNLV, which letter_spaced and upper_fraction (-0.064, -0.130 on their
+own) roughly win back.

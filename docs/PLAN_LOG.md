@@ -112,3 +112,8 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and cores…] Text columns whose few breaks line up are no longer read as a table (Conchologia 0127 -2,848 edits; UNLV and NOD unchanged) (context: docs/plan_context/experiments.md) (done 2026-10-24 09:35 EDT)
 - [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and cores…] BHL scored with small capitals kept, as its transcriptions write them (NOD's lowercase them): BHL 6.60% -> 5.60% vs Tesseract 6.64%; Conchologia 8.15% vs 9.77% (context: docs/plan_context/experiments.md) (done 2026-10-24 09:45 EDT)
 - [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and cores…] Phantom one-letter words in blank gaps: a 2-nat lattice beam inside runs of 16+ blank frames; UNLV -0.188, NOD -0.033, BHL -0.048, BnL and Tapuscorpus unchanged (context: docs/plan_context/experiments.md) (done 2026-10-27 22:05 EDT)
+
+## Retired 2026-10-31
+
+- [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and cores…] Page-level speed against Tesseract: ocrz 2.1-3.6x faster a page on one core, 4-7x on 12; startup 60 ms vs 130-259 ms (context: docs/plan_context/speed.md) (done 2026-10-27 23:45 EDT)
+- [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and cores…] Narrow gutters in three-column gothic index pages (SETAF Bible index: lines read across columns, 74% vs Tesseract 25%, three tuning pages) (context: docs/plan_context/experiments.md) (done 2026-10-28 06:40 EDT)
