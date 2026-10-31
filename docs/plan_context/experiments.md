@@ -1089,3 +1089,9 @@ tuning -0.388 (p 0.0001; vd-sbb 11.99), but Tapuscorpus +0.410 (CI +0.329 to
 +0.492, p 0.0001), BnL +0.098 (p 0.004), NOD +0.039 (n.s.), UNLV +0.017
 (n.s.). The modern sets disagree across seeds and one cost is large, so
 real_fraction stays 0.1 in the full run.
+
+Typewriter strikes, page-level UNLV (open since the line screen): fa13-strk
+against fa13-tw -0.019 (p 0.13; doe3 -0.034 points), seed 32 -0.035
+(CI -0.051 to -0.019, p 0.0001; doe3 -0.067). Small but on both seeds, with
+no consistent harm on the line sets, so typewriter_strikes 0.5 joins the
+full run's recipe (not screened together with the other options).
