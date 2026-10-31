@@ -1095,3 +1095,38 @@ against fa13-tw -0.019 (p 0.13; doe3 -0.034 points), seed 32 -0.035
 (CI -0.051 to -0.019, p 0.0001; doe3 -0.067). Small but on both seeds, with
 no consistent harm on the line sets, so typewriter_strikes 0.5 joins the
 full run's recipe (not screened together with the other options).
+
+## The full run's recipe from scratch on the sweep profile (sw17-r2)
+
+Before the 16,500-step run, its whole recipe was trained once on the
+6,000-step sweep profile at 48 pixels (id 17, BASE none, seed 31): long_s
+0.3, letter_spaced 0.03, upper_fraction 0.15, typewriter_strikes 0.5, the
+five Freie Fraktur faces at blackletter weight 2 and the GT4HistOCR sample.
+The options had been screened one by one as fine-tunes of the 32-pixel
+model, never together and never from scratch. Against sw17-h48 (the same
+profile with the old recipe), both read by the same readers (946d947 for
+the historical pages, a1220e5 for the rest):
+
+| Set | sw17-h48 | sw17-r2 | r2 - h48 |
+|---|---|---|---|
+| historical tuning (folded) | 21.082% | 13.713% | -7.369 (p 0.0001) |
+| historical tuning (raw) | 24.314% | 18.322% | -5.992 (p 0.0001) |
+| tuning UNLV (ISRI) | 2.936% | 2.820% | -0.116 (p 0.0001) |
+| NOD | 1.126% | 1.041% | -0.085 (p 0.0002) |
+| BnL lines | 2.022% | 1.974% | -0.048 (p 0.38) |
+| Tapuscorpus | 9.099% | 8.621% | -0.478 (p 0.0001) |
+
+Nothing loses. Per collection (folded, h48 -> r2): vd-sbb 18.78 -> 11.07,
+setaf-vingle 35.72 -> 24.39, setaf-romain 19.10 -> 14.22, fondue16 17.23
+-> 11.47, ocr17 15.60 -> 10.79. A 6,000-step model from scratch now beats
+the 18,500-step fine-tune fa13-gt4w2 (15.062%) and Tesseract's script models
+(16.921%) overall and on every collection but ocr17 (10.79 vs 10.67).
+(The 24.160% for sw17-h48 in the 48-pixel section was read by an older
+reader before the private-use and layout changes; 21.082% is the matched
+figure.)
+
+The first scoring of sw17-r2 gave 100% on every set: its OCRZ_BIN was an
+October 24 reader that cannot load architecture 17, and the scoring scripts
+discard the reader's stderr, so every reading came back empty. The local
+experiment runner now reads one line before scoring and stops when the
+reading is empty.
