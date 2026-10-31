@@ -20,7 +20,6 @@
 		- [x] When full-a17 ends: send Mechatron Prime its terminal result so the 18,000 s ceiling can be restored: finished normally, 16,500 steps in 5 h 10 min, 10.8 GiB peak; sent 14:12 (done 2026-10-31 14:12 EDT)
 	- [ ] Densely ruled tables without blank row bands read across (UNLV doe3 5373_008)
 	- [ ] Typewritten text recognition: doe3 pages without tables 4.11% vs Tesseract 1.82%
-	- [x] Heavy blur: NOD color blur now 9.42% vs Tesseract 22.86% (fa13-gt4w2); bilevel blur 53.0% vs 51.7% is mostly pages blurred and thresholded beyond reading by eye (124 of 322 nearly empty for both engines) (context: docs/plan_context/experiments.md) (done 2026-10-31 06:45 EDT)
 	- [ ] Final phase: anneal on data closest to real scans (real_fraction 0.3, heavier damage) vs the matched control
 	- [ ] Mix frequency: category shares at real frequency to a power (0.3, 0.5, 0.7) vs current weights
 	- [ ] Curriculum: easy-to-hard damage ramp in a full run vs shuffled
@@ -39,6 +38,9 @@
 		- [x] Recheck the page-reading confidence floor for full-a17: 0.65 worse on three sets, 0.75 mixed (historical -0.03, UNLV +0.04), so 0.7 stays (context: docs/plan_context/experiments.md) (done 2026-10-31 15:42 EDT)
 		- [x] splitTallLines' reference is the median box height, which merged pairs push up (betrdrzwt 61: 7 of 29 boxes are pairs, bound 109 px against pairs of 93 to 106); the lower third: historical tuning -0.044 (p 0.04), others flat; holdout 12.721 -> 12.493 (p 0.0002) (context: docs/plan_context/experiments.md) (done 2026-10-31 14:05 EDT)
 	- [ ] Word space unmeasured when a scanner border inks every row (measureWordSpace finds one page-high band; SETAF index 841 keeps two columns joined) (context: docs/plan_context/experiments.md)
+	- [ ] Margin notes and initial-letter regions: vd-sbb omissions (1.72 against Tesseract's 1.03) are mostly notes read inline and text beside large initials, which the answer keys place after their paragraph; needs note-column detection told apart from index number columns, and placement after the paragraph (context: docs/plan_context/experiments.md)
+	- [x] Scoring composed nothing: answer keys store about 3,500 accented letters decomposed, so each correct é, à, õ, ã cost two edits; normalize-page-text composes Latin letters canonically (4cf8d5a); Tesseract 16.92 -> 16.54, fa13-gt4w2 12.69 -> 12.25, full-a17 11.17 -> 10.80 (context: docs/plan_context/experiments.md) (done 2026-10-31 16:05 EDT)
+	- [ ] Class set: 0.39% of the historical answer keys' characters cannot be read at all (ẽ 1,073, ⁊ 965, q̃ and p̃ 660, ɇ 269, superscript i and r 400, ꝰ 131; setaf-vingle most); adding classes changes every model's output layer and needs fonts or real lines with them (context: docs/plan_context/experiments.md)
 	- [ ] int8 arithmetic for speed (weights are dequantized to f32 at load today)
 	- [ ] Distillation: large teacher into the shipped size
 	- [ ] Style outputs beyond bold/italic: serif/sans, fixed/proportional, double-story a/g

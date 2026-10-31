@@ -1430,3 +1430,48 @@ Confidence floor rechecked for full-a17 (scratch readers on 0aaae06,
 against 0.7): 0.65 is worse (historical tuning +0.119, UNLV +0.028, NOD
 +0.045, BHL 0.000); 0.75 is mixed (historical -0.030, NOD -0.032, BHL
 +0.013, UNLV +0.037, p 0.18). 0.7 stays.
+
+## Where vd-sbb's omissions come from (full-a17)
+
+With full-a17 and 0aaae06, vd-sbb omissions cost 1.72 points against
+Tesseract's 1.03. Most of the large regions are reading order, not lost
+text. On durrgeda 35 the eight lines beside a large initial are their own
+PAGE region, placed after the body text in the answer key; ocrz reads them
+in place. On durrgeda 13 and berirev 50 the margin notes ("II. Petr.",
+"Corall.") are merged into the body lines' boxes and read inline, where the
+answer key puts each paragraph's notes after it (berirev 50: 56 lines
+against 33 read). Page CER is plain edit distance, so text in the wrong
+place costs about twice its length wherever it lands: splitting the notes
+into their own column, read before or after the body, would cost about the
+same. A gain needs margin-note blocks found and placed after the paragraph
+beside them. That conflicts with the rule that keeps an index's page-number
+column with its names, which a note column must be told apart from (notes
+are in smaller type and their lines do not line up with the body's rows).
+
+## Accented letters composed before scoring (4cf8d5a)
+
+The historical answer keys store about 3,500 accented letters decomposed:
+é, à, ù as e, a, u and a combining acute or grave (1,386), õ, ã as o, a and
+a combining tilde (2,123). ocrz and Tesseract print the precomposed letter,
+so plain edit distance charged each correct one two edits; the error
+classes showed them as "diacritics é -> é". normalize-page-text now
+composes Latin letters canonically. On the folded historical answer keys
+it matches ICU's NFC on 1,008 of 1,009 pages (the other differs only in a
+Greek accent outside the Latin table). Rescored from the same readings,
+folded historical tuning:
+
+| Engine | before | after |
+|---|---|---|
+| Tesseract script models | 16.921% | 16.542% |
+| ocrz fa13-gt4w2, reader 0aaae06 | 12.686% | 12.253% |
+| ocrz full-a17, reader 0aaae06 | 11.173% | 10.796% |
+
+All three drop by 0.38 to 0.43 points, so comparisons made before this fix
+stand; only their absolute levels were too high. Every number above this
+section was scored without composition. After composition, 4,382
+characters (0.39%) of the folded, normalized
+historical answer keys are outside the class set and cannot be read at
+all: ẽ (1,073), the Tironian et ⁊ (965), a combining tilde over a letter
+without a precomposed form (q̃, p̃: 660), ɇ (269), superscript i and r (400)
+and ꝰ (131), most of them on setaf-vingle. Adding them is a class-set and
+training change.
