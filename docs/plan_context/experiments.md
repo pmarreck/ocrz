@@ -1346,6 +1346,33 @@ holdout look spent. Telling a printed numeral from a speck would need the
 box's surroundings (a dark border or gutter beside it, text above or
 below), and three cases are too few to tune that on.
 
+### Pairs half again as tall as a line (not adopted)
+
+On tightly set pages a box of two joined lines is only about 1.55 times
+the usual height, because single-line boxes already carry ascenders and
+descenders: Bruyere 1688 0020 has single lines of 222 to 319 px, a usual
+height of 255 and a pair of 395 px; desAutels 1550 22 has 118 px against
+76. Both stay under the 1.6 bound. A bound of 1.5 (ocrz-split15, full-a13r,
+against ocrz-0aaae06):
+
+| Set | 0aaae06 | split15 | change |
+|---|---|---|---|
+| historical tuning (folded) | 11.354% | 11.335% | -0.019 (p 0.12; 4 pages differ) |
+| BHL | 5.020% | 5.021% | +0.000 (p 0.50) |
+| tuning UNLV (ISRI) | 2.760% | 2.760% | 0.000 |
+| NOD clean pages | 0.962% | 0.962% | 0.000 |
+
+The four historical pages all improve (Scudery 1641 0042 -119 edits,
+glauanno 16 -49, desAutels 22 -27, Bruyere 0020 -14). The losses: a figure
+label row in BHL Daschitinskelett 0042 split in two (+5), Conchologia 0538
+(+2), and UNLV mag 8094_052 (+6), where the display heading HAIRSTYLING was
+cut through and read as "AIS IT LINU": lineCut's guard against cutting
+tall capitals did not hold for it. Holdout (one look): 11.487% -> 11.479%
+(-0.008, CI -0.026 to 0.002, p 0.50; 3 lines differ). Same direction, not
+confirmed, and the failure mode is likely commoner in magazines and
+newspapers than here. Parked; the next step is to find why the heading's
+cut qualified, then try the lower bound with that fixed as a new question.
+
 ## Engraving hatching (rejected)
 
 Montenay 1567 and Sceve 1544 (fondue16) print emblems above their verses.
