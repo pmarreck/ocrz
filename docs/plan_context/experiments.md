@@ -1373,6 +1373,28 @@ confirmed, and the failure mode is likely commoner in magazines and
 newspapers than here. Parked; the next step is to find why the heading's
 cut qualified, then try the lower bound with that fixed as a new question.
 
+Why the heading's cut qualified: in the ink mask, condensed bold capitals
+count as roughly their outlines, and their top and foot bars make dense
+rows (121 and 94 pixels) with only stems between (47 at the cut row), the
+profile of two joined lines. A cut row of a pair is crossed only by long
+letters, a row through capitals by every stem, so a guard on ink runs was
+tried: refuse a cut whose row has more than half the runs of the busiest
+row of the box. On the five pages traced it separated cleanly (heading 14
+runs against 22; joined pairs 1 to 7 against 40 to 80). On all four
+tuning sets it did not. Asked of every cut (cutQualifies) it blocked
+emitBand's cuts of dense columns, and asked only in splitTallLines it
+still blocked real pairs in dense Fraktur and italic, where long letters
+cross nearly every gap: durrgeda 51 +316 edits, herrkurt 13 +129, Piscium
+Querelae 0045 +41; historical +0.038 at the 1.6 bound and +0.019 at 1.5.
+Traced, those pairs' cut rows carry 0.38 to 0.58 of the busiest row's
+runs (durrgeda 49 of 91, Piscium 55 of 109) against the heading's 0.64, too
+close for a threshold. The guard did help a few pages (NOD j015 -24, UNLV
+news 8251_005 -13, Guillet 1546 20 -8), where it blocked cuts through
+letters at the 1.6 bound. Parked in a stash. Something other than stroke
+count has to tell display capitals from joined lines: the heading is the
+only box of its kind in its zone and its halves would be 23 and 42 rows,
+far from equal, but one case is too few to choose on.
+
 ## Engraving hatching (rejected)
 
 Montenay 1567 and Sceve 1544 (fondue16) print emblems above their verses.
