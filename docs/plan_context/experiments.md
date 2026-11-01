@@ -1315,6 +1315,37 @@ Without the junk the median is 68, the bound 109, and the pairs at 93 to
 Sealed historical holdout (first look): 13.334% -> 13.243% (-0.091, CI
 -0.113 to -0.071, p 0.0001); every collection better.
 
+### Small numbers under the cutoff (not adopted)
+
+The cutoff is 2/5 of the page's line height, and larger type on a page
+inflates that estimate, so small single digits fall under it too. Between
+cands2 and narrow, 14 lone-digit lines were lost on the four tuning sets;
+3 were real (UNLV doe3 6279_028 line number 7 at 0.39 of a line height,
+Conchologia 0626 plate number 2 at 0.25, desRoches 1585 ode number 3 at
+0.27) and 11 were specks. The width-to-height ratio of the box does not
+separate them: Guillet's hairline pieces are often as squat as a digit
+(page 20: 15 of 23 at 0.4 or more).
+
+Dropping narrow boxes only when they read as strokes would have brought
+back about 350 other junk readings on the historical set ("f", "à", "a",
+"E"), so the test was the converse: layout marks such boxes narrow and the
+recognizer keeps a narrow box only when it reads as a number
+(ocrz-nrwdig2, full-a13r, against ocrz-0aaae06). A first version let the
+kept pieces into splitTallLines' usual height, where they outnumber the
+lines on some pages and lowered it; that split real joined pairs (Bruyere
+1688 0020, betrdrzwt 61, 852691769 512, desAutels 1550 22), which shows the
+lower-third reference still misses pairs there, but by accident. With
+narrow boxes left out of that statistic the only differences on all four
+sets were 10 lone numbers: historical +0.001 (p 0.28), BHL, UNLV and NOD
+unchanged. Three are in the answer keys and real (desRoches 8 "3",
+Conchologia 0626 and 0638 "2"). The rest are a dithered page edge, a
+fore-edge strip, gutter shadows, show-through, a shell drawing and a speck,
+read at confidence 0.73 to 0.95, against 0.83 and 0.84 for the real ones,
+so neither confidence nor box size separates them. Parked in a stash; no
+holdout look spent. Telling a printed numeral from a speck would need the
+box's surroundings (a dark border or gutter beside it, text above or
+below), and three cases are too few to tune that on.
+
 ## Engraving hatching (rejected)
 
 Montenay 1567 and Sceve 1544 (fondue16) print emblems above their verses.
