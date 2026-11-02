@@ -1699,3 +1699,36 @@ Holdout (one look, reader at 0af6f7c): hp-a13r-comp 11.487 -> 11.415
 (-0.073, CI -0.166 to 0.031, p 0.15), the same direction and size as on
 tuning but not significant alone; kept. Later layout changes are judged
 against this reader (hp-dcenc4).
+
+## Escalating low-confidence lines from 32 to 48 pixels (measured, not built)
+
+A scratch reader (not committed) printed every line box's confidence (the
+mean top-class probability over non-blank frames, which read-page drops
+below 0.7), stroke-noise flag, width and reading; historical tuning was
+read with full-a13r (32 px) and full-a17 (48 px) through the 0af6f7c
+layout, and pages were composed taking the 48 px line wherever the 32 px
+confidence was under a threshold (drop rules applied to whichever line is
+kept). All 32 px reproduces the shipped reading (11.290%); all 48 px is
+10.747%.
+
+| Threshold | 48 px share of line width | CER |
+|---|---|---|
+| 0.80 | 14.2% | 11.177% |
+| 0.85 | 17.0% | 11.144% |
+| 0.90 | 26.3% | 11.056% |
+| 0.93 | 44.3% | 10.907% |
+| 0.95 | 67.9% | 10.804% |
+| 0.97 | 91.9% | 10.730% |
+| 0.98 | 97.6% | 10.735% |
+
+Single-thread time on 21 sample pages: layout and loading 20.4 s, 32 px
+page reading 37.3 s (16.9 s recognition), 48 px 60.7 s (40.3 s, 2.4x). A
+cascade costs the whole 32 px pass plus 48 px on the escalated share, so
+at each threshold it lands on or just below the straight line between the
+two models (14%: 42.9 s for 11.177% against 11.160% on the line; 26%:
+47.9 s for 11.056% against 11.044%), and past about 58% it costs more than
+reading everything at 48 px. Taking whichever line is read more
+confidently gives 10.787%, worse than 48 px alone. Line confidence does not
+find the lines where 48 px helps; the gain is spread across lines. A
+cheaper first pass (24 px) would need a better escalation signal to be
+worth training.
