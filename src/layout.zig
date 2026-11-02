@@ -302,18 +302,139 @@ fn componentBounds(allocator: Allocator, c: Components, width: u32) Allocator.Er
 	return bounds;
 }
 
+/// A large component is solid (a woodcut initial, an engraving), not a frame
+/// around other things, when its own ink covers at least this many tenths of
+/// the middle half of its box.
+const min_solid_center_tenths = 1;
+/// A solid component's contents are erased with it only when it encloses at
+/// least this many smaller components (a decorated initial's cut-apart
+/// filigree: hundreds; a display capital: a few letters set in its opening)
+/// and its box is clear of the page edge by `solid_edge_margin` pixels (scan
+/// shadows and borders reach the edge and take in nearby text).
+const min_solid_pieces = 20;
+const min_enclosed_sides = 3;
+const solid_edge_margin = 3;
+
+/// The middle half of a box, in each direction.
+fn centerHalf(b: Bounds) Bounds {
+	const qw = (b.x1 - b.x0) / 4;
+	const qh = (b.y1 - b.y0) / 4;
+	return .{ .x0 = b.x0 + qw, .y0 = b.y0 + qh, .x1 = b.x1 - qw, .y1 = b.y1 - qh, .area = (b.x1 - b.x0 - 2 * qw) * (b.y1 - b.y0 - 2 * qh) };
+}
+
+fn contains(outer: Bounds, inner: Bounds) bool {
+	return outer.x0 <= inner.x0 and inner.x1 <= outer.x1 and outer.y0 <= inner.y0 and inner.y1 <= outer.y1;
+}
+
+/// The extent of one component's ink along each row and column of its box,
+/// to tell what it encloses from what merely lies inside its box (text in
+/// the bay of an L-shaped picture, letters in a capital's opening).
+const Hull = struct {
+	b: Bounds,
+	/// First and one-past-last column of ink on each row of the box: row_x[2r], row_x[2r+1].
+	row_x: []u32,
+	/// First and one-past-last row of ink on each column of the box: col_y[2c], col_y[2c+1].
+	col_y: []u32,
+
+	fn init(allocator: Allocator, labels: []const u32, width: u32, b: Bounds, label: u32) Allocator.Error!Hull {
+		const row_x = try allocator.alloc(u32, 2 * (b.y1 - b.y0));
+		errdefer allocator.free(row_x);
+		const col_y = try allocator.alloc(u32, 2 * (b.x1 - b.x0));
+		for (0..row_x.len / 2) |r| row_x[2 * r ..][0..2].* = .{ std.math.maxInt(u32), 0 };
+		for (0..col_y.len / 2) |k| col_y[2 * k ..][0..2].* = .{ std.math.maxInt(u32), 0 };
+		for (b.y0..b.y1) |y| for (b.x0..b.x1) |x| {
+			if (labels[y * width + x] != label) continue;
+			const r = 2 * (y - b.y0);
+			const k = 2 * (x - b.x0);
+			row_x[r] = @min(row_x[r], @as(u32, @intCast(x)));
+			row_x[r + 1] = @max(row_x[r + 1], @as(u32, @intCast(x + 1)));
+			col_y[k] = @min(col_y[k], @as(u32, @intCast(y)));
+			col_y[k + 1] = @max(col_y[k + 1], @as(u32, @intCast(y + 1)));
+		};
+		return .{ .b = b, .row_x = row_x, .col_y = col_y };
+	}
+
+	fn deinit(self: Hull, allocator: Allocator) void {
+		allocator.free(self.row_x);
+		allocator.free(self.col_y);
+	}
+
+	/// Whether the component's ink stands beyond `p` on at least
+	/// `min_enclosed_sides` of its four sides, looking along p's middle row
+	/// and middle column: the leaves of an ornamental border stand out past
+	/// the frame on one side, text in the bay of an L-shaped picture has ink
+	/// on two.
+	fn encloses(self: Hull, p: Bounds) bool {
+		if (!contains(self.b, p)) return false;
+		const r = 2 * ((p.y0 + p.y1) / 2 - self.b.y0);
+		const k = 2 * ((p.x0 + p.x1) / 2 - self.b.x0);
+		const sides = @as(u32, @intFromBool(self.row_x[r] < p.x0)) + @intFromBool(p.x1 < self.row_x[r + 1]) + @intFromBool(self.col_y[k] < p.y0) + @intFromBool(p.y1 < self.col_y[k + 1]);
+		return sides >= min_enclosed_sides;
+	}
+};
+
 /// Erases ink components far larger than a text line: picture frames,
 /// engravings whose hatching connects, large solid shapes, which otherwise
-/// hide the gutters between pictures and text.
+/// hide the gutters between pictures and text. The small components a solid
+/// one (ink through the middle of its box, unlike a frame) encloses go too:
+/// the filigree a decorated initial's outline cuts apart, crumbs of
+/// hatching, which would otherwise join the lines beside it.
 fn removeLargeComponents(allocator: Allocator, ink: []bool, width: u32, height: u32, line_height: u32) Allocator.Error!void {
 	const c = try labelComponents(allocator, ink, width, height);
 	defer allocator.free(c.labels);
 	const bounds = try componentBounds(allocator, c, width);
 	defer allocator.free(bounds);
+	const large = struct {
+		// Labels merged away by union-find have no pixels and no box.
+		fn is(b: Bounds, lh: u32) bool {
+			return b.area > 0 and (b.y1 - b.y0 > max_component_line_multiple * lh or b.x1 - b.x0 > max_component_width_line_multiple * lh);
+		}
+	}.is;
+	// Each large component's ink in the middle half of its box.
+	const center = try allocator.alloc(u32, c.count);
+	defer allocator.free(center);
+	@memset(center, 0);
+	for (c.labels, 0..) |l, i| {
+		if (l == 0 or !large(bounds[l], line_height)) continue;
+		const m = centerHalf(bounds[l]);
+		const x: u32 = @intCast(i % width);
+		const y: u32 = @intCast(i / width);
+		if (x >= m.x0 and x < m.x1 and y >= m.y0 and y < m.y1) center[l] += 1;
+	}
+	var solid: std.ArrayList(Hull) = .empty;
+	defer {
+		for (solid.items) |h| h.deinit(allocator);
+		solid.deinit(allocator);
+	}
+	for (bounds[1..], center[1..], 1..) |b, n, l| {
+		const inside_page = b.x0 >= solid_edge_margin and b.y0 >= solid_edge_margin and b.x1 + solid_edge_margin <= width and b.y1 + solid_edge_margin <= height;
+		if (!inside_page or !large(b, line_height) or @as(u64, n) * 10 < @as(u64, min_solid_center_tenths) * centerHalf(b).area) continue;
+		const hull = try Hull.init(allocator, c.labels, width, b, @intCast(l));
+		var pieces: u32 = 0;
+		for (bounds[1..]) |p| {
+			if (p.area > 0 and !large(p, line_height) and hull.encloses(p)) pieces += 1;
+		}
+		if (pieces < min_solid_pieces) {
+			hull.deinit(allocator);
+			continue;
+		}
+		solid.append(allocator, hull) catch |err| {
+			hull.deinit(allocator);
+			return err;
+		};
+	}
+	const erase = try allocator.alloc(bool, c.count);
+	defer allocator.free(erase);
+	erase[0] = false;
+	for (bounds[1..], erase[1..]) |b, *e| {
+		// Specks anywhere in its box go too: too small to be letters, they
+		// would stretch a line box back over the erased picture.
+		e.* = large(b, line_height) or b.area > 0 and for (solid.items) |h| {
+			if (h.encloses(b) or (isSpeck(b) and contains(h.b, b))) break true;
+		} else false;
+	}
 	for (ink, c.labels) |*i, l| {
-		if (l == 0) continue;
-		const b = bounds[l];
-		if (b.y1 - b.y0 > max_component_line_multiple * line_height or b.x1 - b.x0 > max_component_width_line_multiple * line_height) i.* = false;
+		if (erase[l]) i.* = false;
 	}
 }
 
@@ -321,6 +442,10 @@ fn removeLargeComponents(allocator: Allocator, ink: []bool, width: u32, height: 
 /// A speck: a component at most this many pixels across and `speck_area` in area.
 const speck_side = 3;
 const speck_area = 6;
+
+fn isSpeck(b: Bounds) bool {
+	return b.area > 0 and b.area <= speck_area and b.x1 - b.x0 <= speck_side and b.y1 - b.y0 <= speck_side;
+}
 /// Specks are counted in `screen_bin`-pixel bins; a speck with `screen_specks`
 /// or more specks within `screen_radius` bins of its own (a 36-pixel window,
 /// half of it at a screen edge) is part of a screen.
@@ -338,11 +463,7 @@ fn removeScreens(allocator: Allocator, ink: []bool, width: u32, height: u32) All
 	defer allocator.free(c.labels);
 	const bounds = try componentBounds(allocator, c, width);
 	defer allocator.free(bounds);
-	const speck = struct {
-		fn is(b: Bounds) bool {
-			return b.area > 0 and b.area <= speck_area and b.x1 - b.x0 <= speck_side and b.y1 - b.y0 <= speck_side;
-		}
-	}.is;
+	const speck = isSpeck;
 	const bw: usize = (width + screen_bin - 1) / screen_bin;
 	const bh: usize = (height + screen_bin - 1) / screen_bin;
 	// Summed-area table with a zero first row and column: sat[(y+1)*(bw+1)+(x+1)].
@@ -2650,6 +2771,131 @@ test "an engraving of fine disconnected strokes beside a text column does not hi
 	defer testing.allocator.free(lines);
 	try testing.expect(lines.len >= text.len);
 	for (text, lines[0..text.len]) |t, l| try expectNear(t, l, 6);
+}
+
+test "the filigree inside a decorated initial does not join the lines beside it" {
+	// A woodcut initial four lines tall: a dark square whose white windows
+	// hold small, separate strokes of ornament (as the white outline of the
+	// letter cuts its filigree apart). The square is erased as a component far
+	// larger than a line; the strokes inside it are text-sized and must go too.
+	const page = try blankPage(testing.allocator, 900, 380);
+	defer page.deinit(testing.allocator);
+	var text: [8]Box = undefined;
+	for (&text, 0..) |*b, i| {
+		b.* = if (i < 4)
+			.{ .x = 190, .y = @intCast(10 + 40 * i), .width = 600, .height = 24 }
+		else
+			.{ .x = 20, .y = @intCast(196 + 40 * (i - 4)), .width = 780, .height = 24 };
+		drawLine(page, b.*);
+	}
+	// 160 px square of diagonal cross-hatching (one component, no straight
+	// runs for the rule eraser) 10 px left of the lines, with 4 x 4 windows of
+	// 30 px each holding five separate strokes, as dense as text.
+	for (16..176) |y| for (20..180) |x| {
+		const wx = (x - 20) % 38;
+		const wy = (y - 16) % 38;
+		const window = wx >= 8 and wy >= 8 and x < 172 and y < 168;
+		const hatch = (x + y) % 6 < 2 or (x + 600 - y) % 6 < 2;
+		const stroke = wx >= 10 and wx < 36 and (wx - 10) % 6 < 2 and wy >= 12 and wy < 34;
+		const corner = (x - 20) + (y - 16) < 12;
+		if ((hatch and !window and !corner) or stroke) page.pixels[y * page.width + x] = 25;
+	};
+	// A speck of dust in the cut-away corner, with the square's ink on two
+	// sides only (durrgeda 35 has one at the same place).
+	page.pixels[17 * page.width + 21] = 25;
+	page.pixels[18 * page.width + 21] = 25;
+	// Its top edge is ornamented like a woodcut border (durrgeda 35): hatched
+	// merlons every 20 px joined to the square, and between them separate
+	// leaves with no ink of the square above them on their own columns.
+	for (6..16) |y| for (40..180) |x| {
+		const cx = (x - 20) % 20;
+		const hatch = (x + y) % 6 < 2 or (x + 600 - y) % 6 < 2;
+		const leaf = cx >= 11 and cx < 17 and x < 160 and y >= 8 and y < 14;
+		if ((cx < 8 and hatch) or leaf) page.pixels[y * page.width + x] = 25;
+	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expectEqual(text.len, lines.len);
+	for (text, lines) |t, l| try expectNear(t, l, 6);
+}
+
+/// Whether some line box takes in `x` on row `y`.
+fn anyLineCovers(lines: []const Box, x: u32, y: u32) bool {
+	for (lines) |l| {
+		if (x >= l.x and x < l.x + l.width and y >= l.y and y < l.y + l.height) return true;
+	}
+	return false;
+}
+
+test "letters set inside a large display capital's box are kept" {
+	// A hatched C 120 px tall in a heading over 20-px body lines: erased as a
+	// component far larger than a line, but the few letters set in its
+	// opening are text (durrgeda 35's display capitals hold 2 to 12 pieces,
+	// its decorated initial 216).
+	const page = try blankPage(testing.allocator, 700, 360);
+	defer page.deinit(testing.allocator);
+	for (20..140) |y| for (20..140) |x| {
+		const opening = x >= 70 and y >= 60 and y < 100;
+		const hatch = (x + y) % 6 < 2 or (x + 600 - y) % 6 < 2;
+		if (hatch and !opening) page.pixels[y * page.width + x] = 25;
+	};
+	const word: Box = .{ .x = 80, .y = 68, .width = 50, .height = 24 };
+	drawLine(page, word);
+	drawLine(page, .{ .x = 160, .y = 68, .width = 340, .height = 24 });
+	for (0..4) |i| drawLine(page, .{ .x = 20, .y = @intCast(180 + 36 * i), .width = 600, .height = 20 });
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expect(anyLineCovers(lines, word.x + 2, word.y + 12));
+}
+
+test "text set beside an irregular picture whose box takes it in is kept" {
+	// UNLV bus 8731_001, NOD a056: an L-shaped picture, a block with a foot
+	// running under the text beside it, is solid and its box covers that
+	// text, but its ink stands on one side of the lines only.
+	const page = try blankPage(testing.allocator, 700, 400);
+	defer page.deinit(testing.allocator);
+	for (20..300) |y| for (20..680) |x| {
+		const block = x < 300 or y >= 260;
+		const hatch = (x + y) % 6 < 2 or (x + 600 - y) % 6 < 2;
+		if (block and hatch) page.pixels[y * page.width + x] = 25;
+	};
+	var text: [6]Box = undefined;
+	for (&text, 0..) |*b, i| {
+		b.* = .{ .x = 330, .y = @intCast(30 + 36 * i), .width = 330, .height = 20 };
+		drawLine(page, b.*);
+	}
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	for (text) |t| try testing.expect(anyLineCovers(lines, t.x + 2, t.y + 10));
+}
+
+test "a catchword inside the box of a dark scan edge is kept" {
+	// The scanner's shadow along the page foot is one solid component whose
+	// box reaches the page edge and takes in the catchword above it; text
+	// near the edge is not part of it (durrgeda 35's "wer-").
+	const page = try blankPage(testing.allocator, 700, 360);
+	defer page.deinit(testing.allocator);
+	for (0..5) |i| drawLine(page, .{ .x = 20, .y = @intCast(20 + 36 * i), .width = 600, .height = 20 });
+	const catchword: Box = .{ .x = 540, .y = 214, .width = 60, .height = 20 };
+	drawLine(page, catchword);
+	// Shadow: hatching right of x 300 to the page edge, rising to the paper
+	// around the catchword, with a patch dithered into separate 4 px dots
+	// that it surrounds (about a hundred pieces; the real shadow holds 389).
+	for (240..360) |y| for (300..700) |x| {
+		const hatch = (x + y) % 6 < 2 or (x + 600 - y) % 6 < 2;
+		const dot = x % 8 < 4 and y % 8 < 4;
+		const patch = x >= 516 and x < 668 and y >= 276 and y < 340;
+		const ink = if (patch) x >= 520 and x < 664 and y >= 280 and y < 336 and dot else hatch;
+		if (ink) page.pixels[y * page.width + x] = 25;
+	};
+	for (205..240) |y| for (300..700) |x| {
+		const reach = x < 530 or x >= 610;
+		const hatch = (x + y) % 6 < 2 or (x + 600 - y) % 6 < 2;
+		if (hatch and reach) page.pixels[y * page.width + x] = 25;
+	};
+	const lines = try findLines(testing.allocator, page);
+	defer testing.allocator.free(lines);
+	try testing.expect(anyLineCovers(lines, catchword.x + 2, catchword.y + 10));
 }
 
 test "lines set so tightly that ascenders and descenders touch are still separated" {

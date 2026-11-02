@@ -137,3 +137,7 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 ## Retired 2026-11-01
 
 - [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and cores… › Scanner-bed strips beside the page are read as lines (SETAF …] Page-edge strips beside a wide gap were taken for a table's column, so no column was cut (OCR17 Pradon 0038); an edge side counts as page edges with ink on nine tenths of the rows and between the text rows: historical tuning -0.455, every collection better, BHL, UNLV and NOD flat (context: docs/plan_context/experiments.md) (done 2026-10-31 07:30 EDT)
+
+## Retired 2026-11-02
+
+- [x] [PLAN › Experiment program (SCS, 2026-10-23): keep the GPU and cores… › Scanner-bed strips beside the page are read as lines (SETAF …] Bands of joined lines dropped as pictures when one heavy row set the dense-band bar (Racine 1676 0049): across a clean valley the dense band is measured against the side's typical heavy row: historical tuning -0.385 (ocr17 8.82 -> 6.97), BHL, UNLV and NOD flat (context: docs/plan_context/experiments.md) (done 2026-10-31 08:10 EDT)

@@ -1670,3 +1670,28 @@ resolution that keeps its outline, and the first word as context: the
 language model and lexicon can score each candidate letter against
 "?Ndem". The same page also loses the "Abdanckung." heading and most of
 "Hoch- und Wohlgebohrne/" in display type.
+
+### The initial's filigree erased with it (adopted on tuning)
+
+Large-component removal already erased the J's frame (409 x 391 px, far
+over four times the first line-height estimate of 16), but the white
+outline cuts its filigree into about 216 separate text-sized pieces, which
+joined the body lines' bands. Erasing every small component wholly inside
+a solid large component's box (its own ink covering a tenth of the middle
+half of the box) gained historical tuning -0.056 (p 0.055), but cut text
+columns where an L-shaped picture's box covers the text beside it (UNLV
+bus 8731_001 +145, NOD a056 +97), erased letters inside display capitals'
+boxes (durrgeda 35's heading capitals hold 2 to 12 pieces each), and would
+have erased a catchword inside a scan shadow's box. The adopted rule: a
+piece goes with a solid component that keeps clear of the page edge when
+the component's ink stands beyond it on at least three of its four sides
+(along the piece's middle row and column) and the component encloses at
+least 20 such pieces; specks (at most 3 px across) anywhere in its box go
+too, since one at the J's corner stretched the top line's box back over
+it. Four sides is too strict: the leaves of the J's ornamented top edge
+stand above the frame. Against reader 0aaae06 with full-a13r: historical
+tuning 11.354 -> 11.290 (-0.064, p 0.013; CesiLAn 21 -216, berirev 51 -85,
+durrgeda 49 -85), BHL +0.005 (p 0.20; Piscium plate labels drawn inside
+fish engravings are lost: 0045 +56, 0049 +65, 0053 +37), UNLV -0.005
+(mag 8098_073 -145), NOD -0.012 (h011 -84, j013 +32). Layout time on one
+thread is unchanged (Piscium 0049 0.48 s, durrgeda 35 0.73 s).
