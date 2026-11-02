@@ -1,7 +1,7 @@
 # PLAN
 
 
-- [ ] Experiment program (SCS, 2026-10-23): keep the GPU and cores busy; SCS 2026-11-02: full use of the GPU and CPU cores toward best-in-class, as a standing grant for GPU runs (one GPU job at a time, the ocrz_training/ocrz_finetune profile bounds, heavy CPU work through build-budget); screen each idea as a matched 2,000-step fine-tune, combine the winners, then a full retrain with two seeds (context: docs/plan_context/experiments.md)
+- [ ] Experiment program (SCS, 2026-10-23): keep the GPU and cores busy; SCS 2026-11-02: full use of the GPU and CPU cores toward best-in-class, as a standing grant for GPU runs (one GPU job at a time, the ocrz_training/ocrz_finetune profile bounds, heavy CPU work through build-budget); adoption rule (SCS 2026-11-02): any statistically significant reduction counts as a win, provided no single set loses too much; screen each idea as a matched 2,000-step fine-tune, combine the winners, then a full retrain with two seeds (context: docs/plan_context/experiments.md)
 	- [ ] Larger held-out sets: more BnL validation lines and NOD pages, rendered sets; record the smallest detectable difference per set
 	- [ ] UNLV doe3 4.47% vs Tesseract 1.53%: 53 of 785 pages carry two thirds of the excess; single-spaced numeric tables read column by column, letter-spaced headings split, LM babble on unreadable figures (5170_020, 5095_019, 2093_061)
 		- [ ] Narrow numeric tables: when the widest gap is a table gap, read the region across (first try on branch wip/narrow-tables was n.s.; context: docs/plan_context/experiments.md)

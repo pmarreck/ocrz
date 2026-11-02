@@ -1816,3 +1816,5 @@ of the two models' recognition (21 sample pages on one thread: 16.9 s per
 32 and 48 px alone (10.90% at 54 s), and the 48 px pair (about 101 s,
 10.52%) is the most accurate reading so far. Full-length partners trained
 with other seeds should do better; each needs a GPU run.
+A third partner of the older recipe (sw13-h32, 21.479% alone) takes the
+pair from 11.032% to 12.411%: partners need to be of similar strength.
