@@ -1732,3 +1732,16 @@ confidently gives 10.787%, worse than 48 px alone. Line confidence does not
 find the lines where 48 px helps; the gain is spread across lines. A
 cheaper first pass (24 px) would need a better escalation signal to be
 worth training.
+
+The lexicon signal does no better. The scratch reader also counted the
+letters of each line's words (two or more letters) that the lexicon does
+not know: escalating lines with over half their letters unknown re-reads
+15.9% of line width for 11.213%, over 0.4 re-reads 24.5% for 11.146% (27%
+of the 48 px gain for a quarter of the lines, about what random lines
+would give), and adding it to confidence (under 0.9, or over 0.6 unknown:
+33.9%, 11.043%) gives nothing over confidence alone. Historical spelling
+makes most words unknown even when read correctly ("Wohlgebohrnen Herrn
+Herrn Friederichen": 25 of 35 letters). Neither signal finds where the
+larger input helps, so no 24 px first pass is worth training for a
+cascade; the two models stand as separate points (32 px fast, 48 px more
+accurate at 1.63x the single-thread page time).
