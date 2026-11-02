@@ -228,6 +228,11 @@ pub const ReadOptions = extern struct {
 	small_caps: u32,
 	/// Long s: 0 keeps it as printed, 1 writes s (core.charset.foldLongS).
 	long_s: u32,
+	/// Models of the page model's architecture read alongside it, their
+	/// frame log-probabilities averaged (core.recognize.PageOptions.partners);
+	/// read_page only.
+	partners: ?[*]const ?*const Model,
+	partner_count: usize,
 };
 
 const long_s_keep = 0;
@@ -251,7 +256,26 @@ pub fn readOptionsDefault(out: ?*ReadOptions) void {
 		.threads = 0,
 		.small_caps = @intFromEnum(core.small_caps.Mode.keep),
 		.long_s = long_s_keep,
+		.partners = null,
+		.partner_count = 0,
 	};
+}
+
+/// The partner models an options struct names, as the core takes them
+/// (caller frees), or error.Invalid for a missing one or one of another
+/// architecture than `model`'s, whose frames would not line up.
+fn partnersOf(allocator: std.mem.Allocator, model: *const Model, options: ?*const ReadOptions) error{ Invalid, OutOfMemory }![]core.recognize.Partner {
+	const o = options orelse return &.{};
+	if (o.partner_count == 0) return &.{};
+	const list = o.partners orelse return error.Invalid;
+	const partners = try allocator.alloc(core.recognize.Partner, o.partner_count);
+	errdefer allocator.free(partners);
+	for (list[0..o.partner_count], partners) |entry, *p| {
+		const m = entry orelse return error.Invalid;
+		if (m.architecture.ptr != model.architecture.ptr or m.architecture.len != model.architecture.len) return error.Invalid;
+		p.* = .{ .architecture = m.architecture, .params = m.params };
+	}
+	return partners;
 }
 
 /// The word layer an options struct asks for (null for none), or
@@ -302,13 +326,18 @@ fn readWith(comptime page: bool, allocator: std.mem.Allocator, model: ?*const Mo
 	const small_caps = std.enums.fromInt(core.small_caps.Mode, if (options) |o| o.small_caps else 0) orelse return .invalid_argument;
 	const long_s = if (options) |o| o.long_s else long_s_keep;
 	if (long_s != long_s_keep and long_s != long_s_fold) return .invalid_argument;
+	const partners = partnersOf(allocator, m, options) catch |err| return switch (err) {
+		error.Invalid => .invalid_argument,
+		error.OutOfMemory => .out_of_memory,
+	};
+	defer allocator.free(partners);
 	if (width == 0 or height == 0 or stride < width) return .invalid_image;
 	if (@as(u64, width) * height > core.image.max_pixels) return .invalid_image;
 	const line = core.image.Gray.init(allocator, width, height) catch return .out_of_memory;
 	defer line.deinit(allocator);
 	for (0..height) |y| @memcpy(line.pixels[y * width ..][0..width], src[y * stride ..][0..width]);
 	const read = if (page)
-		core.recognize.readPageWith(allocator, m.architecture, m.params, line, .{ .word_layer = word_layer, .threads = if (options) |o| o.threads else 0, .small_caps = small_caps })
+		core.recognize.readPageWith(allocator, m.architecture, m.params, line, .{ .word_layer = word_layer, .threads = if (options) |o| o.threads else 0, .small_caps = small_caps, .partners = partners })
 	else
 		core.recognize.readLineWith(allocator, m.architecture, m.params, line, word_layer, small_caps);
 	var result = read catch |err| return switch (err) {

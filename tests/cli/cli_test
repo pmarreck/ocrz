@@ -229,6 +229,33 @@ if "$RANDOM_MODEL_TOOL" "$model" 7; then
 	capture "$OCRZ" --help
 	expect_match "--help documents --small-caps" "--small-caps MODE" "$out"
 
+	# ── partner models (--partner) ────────────────────────────────────
+	capture "$OCRZ" read-page --model "$model" --partner "$model" "$work/page.pgm"
+	expect_eq "read-page --partner exit" 0 "$rc"
+	expect_eq "an identical --partner reads as the model alone" "$page_default" "$out"
+	partner="$work/dir with spaces/partner.ocrz"
+	if "$RANDOM_MODEL_TOOL" "$partner" 8; then
+		capture "$OCRZ" read-page --model "$model" /partner "$partner" --partner "$partner" "$work/page.pgm"
+		expect_eq "read-page with two partners exit" 0 "$rc"
+		expect_eq "two partners stderr" "" "$err"
+		capture "$OCRZ" read-page --model "$model" --partner "$partner" --no-partners "$work/page.pgm"
+		expect_eq "--no-partners after --partner reads as the model alone" "$page_default" "$out"
+	else
+		fail "ocrz-random-model could not write a partner model"
+	fi
+	capture "$OCRZ" read-page --model "$model" --partner "$work/no such model.ocrz" "$work/page.pgm"
+	expect_eq "a missing --partner file exit" 1 "$rc"
+	capture "$OCRZ" read-page --model "$model" --partner "$work/hyp.txt" "$work/page.pgm"
+	expect_eq "an invalid --partner model exit" 1 "$rc"
+	expect_match "an invalid --partner model is named" 'hyp.txt' "$err"
+	capture "$OCRZ" read-line --model "$model" --partner "$model" "$work/line.pgm"
+	expect_eq "--partner with read-line is a usage error" 2 "$rc"
+	expect_match "--partner with read-line explains" '--partner applies to read-page' "$err"
+	capture "$OCRZ" read-page --model "$model" --partner
+	expect_eq "--partner without a value is a usage error" 2 "$rc"
+	capture "$OCRZ" --help
+	expect_match "--help documents --partner" "--partner FILE" "$out"
+
 	# ── word layer (--lm) ─────────────────────────────────────────────
 	LM_BUILD_TOOL="${OCRZ_LM_BUILD_BIN:-$ROOT/zig-out/bin/ocrz-lm-build}"
 	printf 'the quick brown fox jumps over the lazy dog\nthe other dog barks at the fox\n' > "$work/dir with spaces/corpus one.txt"

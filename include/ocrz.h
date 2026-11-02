@@ -143,6 +143,13 @@ typedef struct {
 	                             without an lm; the text is the same for any count */
 	uint32_t small_caps;      /* default 0 (OCRZ_SMALL_CAPS_KEEP); one of OCRZ_SMALL_CAPS_* */
 	uint32_t long_s;          /* default 0 (OCRZ_LONG_S_KEEP); one of OCRZ_LONG_S_* */
+	/* default NULL, 0: more models of the page model's architecture that read every
+	   line too, their per-frame log-probabilities averaged with the model's before
+	   decoding (an ensemble; each costs its own recognition time); read_page only.
+	   A NULL entry, a NULL array with a nonzero count, or a model of another
+	   architecture is OCRZ_INVALID_ARGUMENT. The models must stay valid for the call. */
+	const ocrz_model *const *partners;
+	size_t partner_count;
 } ocrz_read_options;
 
 /*

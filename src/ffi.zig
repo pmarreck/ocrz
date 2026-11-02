@@ -240,6 +240,53 @@ test "read_page through the C ABI returns one line per detected text line" {
 	try testing.expectEqual(@as(usize, 1), std.mem.count(u8, text.?[0..len], "\n"));
 }
 
+/// A loaded model of architecture `id` with seeded random weights.
+fn seededModel(id: u16, seed: u64) !?*Model {
+	const arch = core.recognize.architectureFor(id).?;
+	const params = try testing.allocator.alloc(f32, core.model.parameterCount(arch));
+	defer testing.allocator.free(params);
+	var prng = std.Random.DefaultPrng.init(seed);
+	core.model.initParameters(f32, arch, prng.random(), params);
+	const bytes = try core.weights.encode(testing.allocator, .{ .architecture = id, .classes = core.charset.class_count, .steps = 0 }, params);
+	defer testing.allocator.free(bytes);
+	var handle: ?*Model = null;
+	try testing.expectEqual(Status.ok, ocrz_model_load(bytes.ptr, bytes.len, &handle));
+	return handle;
+}
+
+test "partner models through the C ABI: one of the same architecture reads, others are rejected" {
+	const model = try seededModel(1, 7);
+	defer ocrz_model_free(model);
+	const same = try seededModel(1, 8);
+	defer ocrz_model_free(same);
+	const other = try seededModel(11, 9);
+	defer ocrz_model_free(other);
+	const w = 300;
+	const h = 120;
+	var pixels = [_]u8{235} ** (w * h);
+	for ([_]usize{ 15, 65 }) |top| for (top..top + 25) |y| for (20..260) |x| {
+		if (x % 7 < 2) pixels[y * w + x] = 25;
+	};
+	var options: ReadOptions = undefined;
+	ocrz_read_options_default(&options);
+	try testing.expect(options.partners == null and options.partner_count == 0);
+	var text: ?[*]u8 = null;
+	var len: usize = 0;
+	const good = [_]?*const Model{same};
+	options.partners = &good;
+	options.partner_count = good.len;
+	try testing.expectEqual(Status.ok, ocrz_read_page_with(model, &pixels, w, h, w, &options, &text, &len));
+	ocrz_text_free(text, len);
+	const mismatched = [_]?*const Model{other};
+	options.partners = &mismatched;
+	try testing.expectEqual(Status.invalid_argument, ocrz_read_page_with(model, &pixels, w, h, w, &options, &text, &len));
+	const missing = [_]?*const Model{null};
+	options.partners = &missing;
+	try testing.expectEqual(Status.invalid_argument, ocrz_read_page_with(model, &pixels, w, h, w, &options, &text, &len));
+	options.partners = null;
+	try testing.expectEqual(Status.invalid_argument, ocrz_read_page_with(model, &pixels, w, h, w, &options, &text, &len));
+}
+
 /// LM file bytes over the charset, trained on a few English words.
 fn testLmBytes(allocator: std.mem.Allocator, classes: usize) ![]u8 {
 	const lm_file = core.lm_file;

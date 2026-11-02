@@ -49,6 +49,11 @@ static const char USAGE[] =
 	"\n"
 	"Options:\n"
 	"  --model FILE Recognition model (.ocrz) for read-line and read-page\n"
+	"  --partner FILE  Another model of --model's architecture that read-page\n"
+	"               reads every line with too, averaging the two models' per-frame\n"
+	"               probabilities (an ensemble; repeatable, up to 8; each costs its\n"
+	"               own recognition time)\n"
+	"  --no-partners  Drop the --partner models given before it (default: none)\n"
 	"  --lm FILE    Language model file for read-line and read-page: decode\n"
 	"               with a character n-gram model and lexicon (word layer)\n"
 	"               instead of the best path\n"
@@ -250,8 +255,13 @@ typedef struct {
 	long long_s; /* -1: the library default (OCRZ_LONG_S_KEEP) */
 } decode_overrides;
 
-static int command_read(const char *model_path, const char *lm_path, decode_overrides overrides, const char *image_path, int whole_page) {
+/* Most --partner models read-page takes. */
+#define MAX_PARTNERS 8
+
+static int command_read(const char *model_path, const char *const *partner_paths, int partner_count, const char *lm_path, decode_overrides overrides, const char *image_path, int whole_page) {
 	buffer model_bytes = {0}, image_bytes = {0}, lm_bytes = {0};
+	buffer partner_bytes[MAX_PARTNERS] = {{0}};
+	ocrz_model *partners[MAX_PARTNERS] = {0};
 	ocrz_model *model = NULL;
 	ocrz_lm *lm = NULL;
 	ocrz_image image = {0};
@@ -265,6 +275,14 @@ static int command_read(const char *model_path, const char *lm_path, decode_over
 	if (status != OCRZ_OK) {
 		fprintf(stderr, "ocrz: %s: %s\n", model_path, status_message(status));
 		goto done;
+	}
+	for (int k = 0; k < partner_count; k++) {
+		if (read_input(partner_paths[k], &partner_bytes[k]) != 0) goto done;
+		status = ocrz_model_load(partner_bytes[k].data, partner_bytes[k].length, &partners[k]);
+		if (status != OCRZ_OK) {
+			fprintf(stderr, "ocrz: %s: %s\n", partner_paths[k], status_message(status));
+			goto done;
+		}
 	}
 	if (lm_path) {
 		status = ocrz_lm_load(lm_bytes.data, lm_bytes.length, &lm);
@@ -287,6 +305,8 @@ static int command_read(const char *model_path, const char *lm_path, decode_over
 	if (overrides.threads >= 0) options.threads = (uint32_t)overrides.threads;
 	if (overrides.small_caps >= 0) options.small_caps = (uint32_t)overrides.small_caps;
 	if (overrides.long_s >= 0) options.long_s = (uint32_t)overrides.long_s;
+	options.partners = (const ocrz_model *const *)partners;
+	options.partner_count = (size_t)partner_count;
 	status = whole_page
 		? ocrz_read_page_with(model, image.pixels, image.width, image.height, image.width, &options, &text, &text_length)
 		: ocrz_read_line_with(model, image.pixels, image.width, image.height, image.width, &options, &text, &text_length);
@@ -301,6 +321,10 @@ done:
 	ocrz_text_free(text, text_length);
 	ocrz_image_free(&image);
 	ocrz_model_free(model);
+	for (int k = 0; k < partner_count; k++) {
+		ocrz_model_free(partners[k]);
+		free(partner_bytes[k].data);
+	}
 	ocrz_lm_free(lm);
 	free(model_bytes.data);
 	free(lm_bytes.data);
@@ -320,6 +344,8 @@ int main(int argc, char **argv) {
 	int json = 0, fold_quotes = 0, only_positionals = 0;
 	long wildcard = -1;
 	const char *model_path = NULL;
+	const char *partner_paths[MAX_PARTNERS];
+	int partner_count = 0;
 	const char *lm_path = NULL;
 	decode_overrides overrides = { NAN, NAN, NAN, -1, -1, -1 };
 	const char *positionals[3];
@@ -358,6 +384,18 @@ int main(int argc, char **argv) {
 				return EXIT_USAGE;
 			}
 			model_path = argv[++i];
+		} else if (!only_positionals && is_flag(arg, "--partner", "/partner")) {
+			if (i + 1 >= argc) {
+				fprintf(stderr, "ocrz: --partner needs a file path\n");
+				return EXIT_USAGE;
+			}
+			if (partner_count == MAX_PARTNERS) {
+				fprintf(stderr, "ocrz: at most %d --partner models\n", MAX_PARTNERS);
+				return EXIT_USAGE;
+			}
+			partner_paths[partner_count++] = argv[++i];
+		} else if (!only_positionals && is_flag(arg, "--no-partners", "/no-partners")) {
+			partner_count = 0;
 		} else if (!only_positionals && is_flag(arg, "--lm", "/lm")) {
 			if (i + 1 >= argc) {
 				fprintf(stderr, "ocrz: --lm needs a file path\n");
@@ -459,7 +497,11 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "ocrz: %s needs --model FILE\n", positionals[0]);
 			return EXIT_USAGE;
 		}
-		return command_read(model_path, lm_path, overrides, positionals[1], !is_line);
+		if (is_line && partner_count > 0) {
+			fprintf(stderr, "ocrz: --partner applies to read-page only\n");
+			return EXIT_USAGE;
+		}
+		return command_read(model_path, partner_paths, partner_count, lm_path, overrides, positionals[1], !is_line);
 	}
 	fprintf(stderr, "ocrz: unknown command: %s\n", positionals[0]);
 	return EXIT_USAGE;

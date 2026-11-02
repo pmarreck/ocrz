@@ -59,7 +59,7 @@ if (lmPath) {
 	// The LM copies its bytes: clobber and free the buffer before reading.
 	new Uint8Array(x.memory.buffer, lmPtr, lmBytes.length).fill(0);
 	x.ocrz_free(lmPtr, lmBytes.length);
-	const options = x.ocrz_alloc(40); // ocrz_read_options on wasm32
+	const options = x.ocrz_alloc(48); // ocrz_read_options on wasm32
 	x.ocrz_read_options_default(options);
 	view = new DataView(x.memory.buffer);
 	check("default beam width", view.getUint32(options + 4, true) === 16);
