@@ -1781,3 +1781,29 @@ body's rows nearly as often as hanging numbers do. A note rule needs a
 better sign of notes than band height and row offset, for example the
 notes' own x-height against the text's, or text on the other side that is
 justified to a straight edge while the notes are ragged.
+
+## Two models averaged frame by frame (scratch reader, historical tuning)
+
+A scratch reader (not committed) runs a second model of the same
+architecture on each line crop and averages the two models' per-frame
+log-softmax before confidence and decoding (0af6f7c layout, LM
+o7m10q4l16). Historical tuning, MUFI-folded:
+
+| Reader | CER |
+|---|---|
+| full-a13r (32 px) | 11.290% |
+| sw13-r2 (32 px, 6,000 steps, same recipe) | 12.364% |
+| full-a13r + sw13-r2 | 11.032% (-0.258, p 0.0001) |
+| full-a13-q8 (32 px, older recipe) | 18.526% |
+| full-a13r + full-a13-q8 | 13.279% (+1.989) |
+| full-a17 (48 px) | 10.796% |
+| full-a17 + sw17-r2 (48 px, 6,000 steps) | 10.521% (-0.275, p 0.0001) |
+
+A partner a little weaker than the main model helps (both pairs gain about
+a quarter point); one far weaker (18.5%) only dilutes it. Cost is the sum
+of the two models' recognition (21 sample pages on one thread: 16.9 s per
+32 px model, 40.3 s per 48 px model, layout and loading 20.4 s), so the
+32 px pair (about 54 s, 11.03%) lies just above the straight line between
+32 and 48 px alone (10.90% at 54 s), and the 48 px pair (about 101 s,
+10.52%) is the most accurate reading so far. Full-length partners trained
+with other seeds should do better; each needs a GPU run.
