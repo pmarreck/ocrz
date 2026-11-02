@@ -1745,3 +1745,39 @@ Herrn Friederichen": 25 of 35 letters). Neither signal finds where the
 larger input helps, so no 24 px first pass is worth training for a
 cascade; the two models stand as separate points (32 px fast, 48 px more
 accurate at 1.63x the single-thread page time).
+
+### A gutter rule for margin notes (not adopted, parked)
+
+berirev 50's notes stand 11 px from the body (pixel columns 468-478 carry
+at most 27 ink pixels over 1,850 rows; line height 48, word space 29), too
+narrow for narrowGutter (a word space) and in a column four or five line
+heights wide whose far side is the scan border, so no gutter rule cut it.
+durrgeda 13's notes (right margin) have no gutter down the block at all:
+body lines end near x 1608 and notes start near 1633, but other lines and
+headings run past. A trial rule (marginNoteGutter, in a stash) cut a run of
+nearly empty columns (within narrowAllowance) from a fifth of a line
+height to under columnGap wide, when the side measured up to the first
+columnGap-wide run (columnEdge, so the border beyond is left out) was a
+note column of 3 to 8 line heights, not inked on nine tenths of the rows,
+beside at most three quarters of the text's inked rows, with median ink
+bands (bands under a quarter line height left out as specks) at most 0.9
+of the text's (or of the line height where the text's bands merge), in a
+region at least 12 line heights tall; the text was read before its notes.
+berirev 50 went from 587 to 176 edits, with the body clean and the notes
+after it. Against reader 0af6f7c (dcenc4), three versions:
+
+| Version | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| any region, type against line height | +0.064 (p 0.44) | +1.880 | +2.652 | +2.796 |
+| regions of 12+ lines, type against the text's | -0.153 (p 0.03) | +0.687 | +0.852 | +1.364 |
+| note column 3+ line heights | -0.081 (p 0.22) | +0.291 | +0.348 | +0.783 |
+
+The rule cuts ordinary text on modern pages: hanging list numbers ("1.",
+"IV.", NOD h040: digits have no descenders, so their bands look like
+smaller type), and lines ended short (NOD h043, UNLV doe3 0147_022, BHL
+Conchologia 0377). Requiring note ink on rows the text leaves blank (a
+quarter of the rate at large) kills berirev 50 too: its notes sit on the
+body's rows nearly as often as hanging numbers do. A note rule needs a
+better sign of notes than band height and row offset, for example the
+notes' own x-height against the text's, or text on the other side that is
+justified to a straight edge while the notes are ragged.
