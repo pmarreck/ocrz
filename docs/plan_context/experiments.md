@@ -1651,3 +1651,22 @@ MB ceiling. full-a13r becomes the reference model and architecture 13 the
 architecture for the next full runs; full-a17 is kept as the more accurate,
 slower option. Models are not shipped yet, so this is easy to reverse if a
 mode that trades speed for accuracy is wanted.
+
+## A decorated initial, read two ways (durrgeda 35)
+
+The page opens its first paragraph with an ornate J about 450 px tall
+(five body lines), drawn as a white outline over dark filigree in a dark
+square. Reader 0aaae06 with full-a13r fails it twice. Layout cuts the
+initial into the five body lines beside it, and each slice is read as a
+junk prefix ("SSID Nem meiner", "oia zubetreten", "n von", "hen auf", "ALL
+Maj."); the answer key has "JNdem meiner". Cropped by hand (395 x 450 px)
+and given to read-line alone, the initial reads "a" (with or without the
+language model), or "E" with 40 px of white padding (empty with the
+language model). Squashed to the 32 px input, the white outline that
+defines the letter is under a pixel wide and the filigree becomes gray
+texture, so a larger line input alone is unlikely to help. A fix needs the
+initial found as one object before lines are cut, a reader for it at a
+resolution that keeps its outline, and the first word as context: the
+language model and lexicon can score each candidate letter against
+"?Ndem". The same page also loses the "Abdanckung." heading and most of
+"Hoch- und Wohlgebohrne/" in display type.
