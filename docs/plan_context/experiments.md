@@ -1601,6 +1601,15 @@ more times the plain one got worse (+2,013 edits). Neither that ratio, the
 short runs' share of rows nor page size (154 other pages are 6,000 px or
 more and read well) tells Balzac apart. Not changed.
 
+Laying the page out with both estimates and keeping the layout whose line
+boxes take in more of the page's dark pixels (Otsu) does not tell them
+apart either (2026-11-02, layout at 0af6f7c): Balzac 0059 0.835 plain
+against 0.993 larger, 0067 0.828 against 0.994 (larger right); Piscium
+0045 0.743 against 0.220 (plain right); but Miroir Psalmes 0087 0.773
+against 0.904, desRoches 6 0.332 against 0.984 and Piscium 0049 0.117
+against 0.485 pick the larger estimate where it reads worse: oversize
+boxes take in the pictures with the text.
+
 The real training lines cannot teach these marks either:
 tools/prepare-gt4histocr refuses lines with characters outside the class
 set, so the GT4HistOCR sample (39,657 files, 872,923 label characters) has
