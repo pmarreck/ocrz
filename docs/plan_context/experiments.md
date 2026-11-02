@@ -1695,3 +1695,7 @@ durrgeda 49 -85), BHL +0.005 (p 0.20; Piscium plate labels drawn inside
 fish engravings are lost: 0045 +56, 0049 +65, 0053 +37), UNLV -0.005
 (mag 8098_073 -145), NOD -0.012 (h011 -84, j013 +32). Layout time on one
 thread is unchanged (Piscium 0049 0.48 s, durrgeda 35 0.73 s).
+Holdout (one look, reader at 0af6f7c): hp-a13r-comp 11.487 -> 11.415
+(-0.073, CI -0.166 to 0.031, p 0.15), the same direction and size as on
+tuning but not significant alone; kept. Later layout changes are judged
+against this reader (hp-dcenc4).
