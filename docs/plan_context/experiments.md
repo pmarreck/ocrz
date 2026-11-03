@@ -1874,3 +1874,24 @@ sw13-r2 pair, the full-length partner is better on historical (-0.256) but
 worse on BHL (+0.030) and UNLV (+0.057), both significant: the 6,000-step
 partner contributes something on modern print that the full-length one does
 not. A three-model reading is the next test.
+
+### Three 32 px models
+
+full-a13r + full-a13s32 + sw13-r2 at weight 0.12 keeps both partners'
+gains: it is the best 32 px reader on every set measured so far.
+
+| Reader | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| full-a13r alone | 11.025% | 4.900% | 2.737% | 0.938% |
+| + full-a13s32 | 10.409% | 4.844% | 2.703% | 0.884% |
+| + sw13-r2 | 10.664% | 4.814% | 2.647% | 0.904% |
+| + both | 10.304% | 4.776% | 2.649% | 0.898% |
+
+Against the full-a13s32 pair the trio gains -0.105 historical, -0.068
+BHL and -0.054 UNLV (all p 0.0001), with NOD flat (+0.014, p 0.98).
+Against the sw13-r2 pair it gains -0.361 historical and -0.038 BHL
+(p 0.0001), with UNLV (+0.003) and NOD (-0.006) flat. Against one model it
+gains -0.722, -0.124, -0.088 and -0.040 (NOD p 0.16). The third model costs
+a third more recognition time than a pair, so the speed side is measured
+against the 48 px reader before any default changes. A fourth model
+(full-a13s33, seed 33, full length) tests whether the gains keep coming.
