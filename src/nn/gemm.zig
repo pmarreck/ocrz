@@ -3,6 +3,7 @@
 //! identity or transpose. `gemm` is cache-blocked and SIMD-vectorized;
 //! `gemmReference` is the textbook triple loop used as its test oracle.
 const std = @import("std");
+const builtin = @import("builtin");
 
 pub const Transpose = enum { no, yes };
 
@@ -43,6 +44,16 @@ pub fn gemmReference(comptime T: type, ta: Transpose, tb: Transpose, alpha: T, a
 	};
 }
 
+/// Fused multiply-add in the micro-kernel where the target executes it in
+/// hardware: one instruction instead of a multiply and an add, and one
+/// rounding. Elsewhere (wasm, x86 without FMA) a separate multiply and add,
+/// since @mulAdd would become a slow software call.
+pub const hardware_fma = switch (builtin.cpu.arch.family()) {
+	.x86 => builtin.cpu.has(.x86, .fma),
+	.aarch64 => true,
+	else => false,
+};
+
 /// Blocking parameters: KC x NC panels of B and MC x KC panels of A are packed
 /// into contiguous thread-local buffers sized to stay cache-resident.
 fn Blocking(comptime T: type) type {
@@ -73,6 +84,23 @@ fn Blocking(comptime T: type) type {
 
 		/// Pack op(B)[k0.., j0..] as consecutive NR-column strips, each stored k-major.
 		fn packB(b: ConstMatrix(T), tb: Transpose, k0: usize, depth: usize, j0: usize, cols: usize) void {
+			if (tb == .no) {
+				// Rows of B are contiguous: copy NR-wide row pieces.
+				var strip: usize = 0;
+				while (strip < cols) : (strip += nr) {
+					const base = strip * depth;
+					const width = @min(nr, cols - strip);
+					for (0..depth) |k| {
+						const src = b.data[(k0 + k) * b.stride + j0 + strip ..];
+						const dst = packed_b[base + k * nr ..][0..nr];
+						if (width == nr) dst.* = src[0..nr].* else {
+							@memcpy(dst[0..width], src[0..width]);
+							@memset(dst[width..], 0);
+						}
+					}
+				}
+				return;
+			}
 			var strip: usize = 0;
 			while (strip < cols) : (strip += nr) {
 				const base = strip * depth;
@@ -92,8 +120,13 @@ fn Blocking(comptime T: type) type {
 				const b1: V = b_strip[k * nr + lanes ..][0..lanes].*;
 				inline for (0..mr) |r| {
 					const av: V = @splat(a_strip[k * mr + r]);
-					acc[r][0] += av * b0;
-					acc[r][1] += av * b1;
+					if (hardware_fma) {
+						acc[r][0] = @mulAdd(V, av, b0, acc[r][0]);
+						acc[r][1] = @mulAdd(V, av, b1, acc[r][1]);
+					} else {
+						acc[r][0] += av * b0;
+						acc[r][1] += av * b1;
+					}
 				}
 			}
 			tile.* = acc;
@@ -139,6 +172,14 @@ pub fn gemm(comptime T: type, ta: Transpose, tb: Transpose, alpha: T, a: ConstMa
 						for (0..tile_rows) |r| {
 							const values: [B.nr]T = @bitCast(tile[r]);
 							const row = (row0 + si + r) * c.stride + j0 + sj;
+							if (tile_cols == B.nr) {
+								// A whole tile row: one vector update.
+								const W = @Vector(B.nr, T);
+								const dst = c.data[row..][0..B.nr];
+								const scaled = @as(W, @splat(alpha)) * @as(W, values);
+								dst.* = if (block_beta == 0) scaled else scaled + @as(W, @splat(block_beta)) * @as(W, dst.*);
+								continue;
+							}
 							for (0..tile_cols) |cc| {
 								const prior = if (block_beta == 0) 0 else block_beta * c.data[row + cc];
 								c.data[row + cc] = alpha * values[cc] + prior;
@@ -226,4 +267,22 @@ test "beta zero ignores NaN already in C" {
 	var c = [_]f32{std.math.nan(f32)};
 	gemm(f32, .no, .no, 1, .{ .data = &a, .rows = 1, .cols = 2, .stride = 2 }, .{ .data = &b, .rows = 2, .cols = 1, .stride = 1 }, 0, .{ .data = &c, .rows = 1, .cols = 1, .stride = 1 });
 	try testing.expectEqual(@as(f32, 11), c[0]);
+}
+
+test "beta zero ignores NaN in whole vector tiles too" {
+	// 7 x 40: full register tiles (vector write-back) plus ragged edges.
+	const m = 7;
+	const n = 40;
+	const k = 3;
+	var a: [m * k]f32 = undefined;
+	var b: [k * n]f32 = undefined;
+	for (&a, 0..) |*v, i| v.* = @floatFromInt(i % 5);
+	for (&b, 0..) |*v, i| v.* = @floatFromInt(i % 7);
+	var c_fast: [m * n]f32 = @splat(std.math.nan(f32));
+	var c_ref: [m * n]f32 = undefined;
+	const am: ConstMatrix(f32) = .{ .data = &a, .rows = m, .cols = k, .stride = k };
+	const bm: ConstMatrix(f32) = .{ .data = &b, .rows = k, .cols = n, .stride = n };
+	gemm(f32, .no, .no, 2, am, bm, 0, .{ .data = &c_fast, .rows = m, .cols = n, .stride = n });
+	gemmReference(f32, .no, .no, 2, am, bm, 0, .{ .data = &c_ref, .rows = m, .cols = n, .stride = n });
+	try testing.expectEqualSlices(f32, &c_ref, &c_fast);
 }

@@ -44,7 +44,39 @@ fn matrix(comptime T: type, data: []T, rows: usize, cols: usize) gemm_mod.Matrix
 
 /// im2col for same padding: row (ic, ky, kx), column (y, x) holds
 /// input[ic][y + ky - kh/2][x + kx - kw/2], or 0 outside the image.
+/// Each output row is a shifted copy of an input row with zeros where the
+/// shift leaves the image.
 fn im2col(comptime T: type, shape: ConvShape, input: Tensor(T), cols: []T) void {
+	const h = input.height;
+	const w = input.width;
+	const ph = shape.kernel_h / 2;
+	const pw = shape.kernel_w / 2;
+	var row: usize = 0;
+	for (0..shape.in_channels) |ic| for (0..shape.kernel_h) |ky| for (0..shape.kernel_w) |kx| {
+		const dst = cols[row * h * w ..][0 .. h * w];
+		// Columns x in [x_lo, x_hi) read input column x + kx - pw.
+		const x_lo = @min(w, pw -| kx);
+		const x_end = @max(x_lo, @min(w, (w + pw) -| kx));
+		for (0..h) |y| {
+			const d = dst[y * w ..][0..w];
+			if (y + ky < ph or y + ky - ph >= h) {
+				@memset(d, 0);
+				continue;
+			}
+			@memset(d[0..x_lo], 0);
+			// A non-empty range has x_lo = pw - kx unclamped, so x_lo + kx >= pw.
+			if (x_end > x_lo) {
+				const src = input.data[(ic * h + y + ky - ph) * w ..];
+				@memcpy(d[x_lo..x_end], src[x_lo + kx - pw ..][0 .. x_end - x_lo]);
+			}
+			@memset(d[x_end..], 0);
+		}
+		row += 1;
+	};
+}
+
+/// The element-by-element definition of im2col, kept as the test oracle.
+fn im2colReference(comptime T: type, shape: ConvShape, input: Tensor(T), cols: []T) void {
 	const h = input.height;
 	const w = input.width;
 	const ph = shape.kernel_h / 2;
@@ -224,6 +256,27 @@ test "conv2d forward matches a direct convolution" {
 	var cols: [81]f64 = undefined;
 	conv2dForward(f64, shape, .{ .data = &input_data, .channels = 1, .height = 3, .width = 3 }, &weight, &bias, .{ .data = &out_data, .channels = 1, .height = 3, .width = 3 }, &cols);
 	try testing.expectEqualSlices(f64, &.{ 12.5, 21.5, 16.5, 27.5, 45.5, 33.5, 24.5, 39.5, 28.5 }, &out_data);
+}
+
+test "im2col equals its element-by-element definition, images narrower than the kernel included" {
+	var prng = std.Random.DefaultPrng.init(0x1c01);
+	const random = prng.random();
+	const kernels = [_][2]usize{ .{ 3, 3 }, .{ 1, 5 }, .{ 1, 1 }, .{ 5, 1 }, .{ 1, 3 } };
+	for (kernels) |kernel| for (1..3) |channels| for (1..6) |height| for (1..9) |width| {
+		const shape: ConvShape = .{ .in_channels = channels, .out_channels = 1, .kernel_h = kernel[0], .kernel_w = kernel[1] };
+		const input = try allocator.alloc(f32, channels * height * width);
+		defer allocator.free(input);
+		for (input) |*v| v.* = random.float(f32) + 0.5;
+		const fast = try allocator.alloc(f32, shape.colsLen(height, width));
+		defer allocator.free(fast);
+		const slow = try allocator.alloc(f32, shape.colsLen(height, width));
+		defer allocator.free(slow);
+		@memset(fast, std.math.nan(f32));
+		const tensor: Tensor(f32) = .{ .data = input, .channels = channels, .height = height, .width = width };
+		im2col(f32, shape, tensor, fast);
+		im2colReference(f32, shape, tensor, slow);
+		try testing.expectEqualSlices(f32, slow, fast);
+	};
 }
 
 const ConvCase = struct {
