@@ -133,7 +133,7 @@ void ocrz_lm_free(ocrz_lm *lm);
 typedef struct {
 	const ocrz_lm *lm;        /* default NULL (no word layer) */
 	uint32_t beam_width;      /* default 16; 1..1024 */
-	float lm_weight;          /* default 0.22; finite */
+	float lm_weight;          /* default 0.12; finite */
 	float insertion_bonus;    /* default 0.25 per character; finite */
 	float word_bonus;         /* default 0.2 per letter of a known word; finite */
 	float unknown_penalty;    /* default 0.1 per letter of an unknown word; finite */

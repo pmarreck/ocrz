@@ -1818,3 +1818,34 @@ of the two models' recognition (21 sample pages on one thread: 16.9 s per
 with other seeds should do better; each needs a GPU run.
 A third partner of the older recipe (sw13-h32, 21.479% alone) takes the
 pair from 11.032% to 12.411%: partners need to be of similar strength.
+
+### Language-model weight with one model and with the pair
+
+The default weight (0.22) was tuned on BnL lines with an older model. With
+full-a13r it is too high, and the pair wants it lower still, likely because
+averaged log-probabilities form a geometric mean that no longer sums to one,
+which shrinks the recognizer's share of the decoder score. Change in CER
+points against full-a13r alone at 0.22 (historical tuning folded, BHL, UNLV
+with the `~` wildcard, NOD col):
+
+| Reader | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| full-a13r, weight 0.16 | -0.208 | -0.096 | -0.023 | -0.013 |
+| full-a13r + sw13-r2, weight 0.22 | -0.258 | -0.058 | -0.058 | -0.025 |
+| full-a13r + sw13-r2, weight 0.16 | -0.526 | -0.176 | -0.102 | -0.050 |
+| full-a13r + sw13-r2, weight 0.12 | -0.626 | -0.211 | -0.108 | -0.046 |
+| full-a13r, weight 0.12 | -0.265 | -0.125 | -0.018 | -0.013 |
+| full-a13r, weight 0.08 | -0.197 | -0.128 | +0.018 | +0.002 |
+| full-a13r + sw13-r2, weight 0.08 | -0.606 | -0.224 | -0.084 | -0.029 |
+
+All significant except the pair at 0.22 on NOD (p 0.09), the single model
+at 0.12 on NOD (p 0.07), and the single model at 0.08 on UNLV and NOD. The
+bottom is 0.12 for both readers: at 0.08 the single model gives back its
+UNLV and NOD gains and the pair loses on three sets of four. After the
+power loss the reference was rebuilt (LM, reader at 21c1824, scripts in
+corpus/cache/evaltools) and reproduced every set exactly, and the pair at
+0.12 reproduced its earlier figures to the last digit.
+
+Default changed to 0.12 after one holdout look at full-a13r alone (reader
+21c1824): sealed historical pages 11.415% -> 11.298% (-0.117, p 0.0001),
+sealed UNLV zones 4.483% -> 4.468% (-0.015, CI -0.029 to -0.001, p 0.035).

@@ -158,7 +158,7 @@ const lattice = @import("lattice.zig");
 /// (docs/plan_context/real-scan-accuracy.md).
 pub const WordLayer = struct {
 	lm: *const lm_file.Model,
-	beam: beam.BeamOptions = .{ .width = 16, .lm_weight = 0.22, .insertion_bonus = 0.25, .word_bonus = 0.2, .unknown_penalty = 0.1, .min_word_length = 3 },
+	beam: beam.BeamOptions = .{ .width = 16, .lm_weight = 0.12, .insertion_bonus = 0.25, .word_bonus = 0.2, .unknown_penalty = 0.1, .min_word_length = 3 },
 	/// Lattice pruning: classes within this many nats of each frame's best.
 	lattice_beam: f32 = 5,
 	/// Tighter pruning inside wide blank stretches (lattice.Gap), where
@@ -1227,7 +1227,7 @@ test "the LM scores long s as s, so context decides a worn long s against f" {
 test "the word layer's defaults are the measured best decoder settings" {
 	const d: WordLayer = .{ .lm = undefined };
 	try testing.expectEqual(@as(usize, 16), d.beam.width);
-	try testing.expectEqual(@as(f32, 0.22), d.beam.lm_weight);
+	try testing.expectEqual(@as(f32, 0.12), d.beam.lm_weight);
 	try testing.expectEqual(@as(f32, 0.25), d.beam.insertion_bonus);
 	try testing.expectEqual(@as(f32, 0.2), d.beam.word_bonus);
 	try testing.expectEqual(@as(f32, 0.1), d.beam.unknown_penalty);

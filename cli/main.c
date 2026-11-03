@@ -58,7 +58,7 @@ static const char USAGE[] =
 	"               with a character n-gram model and lexicon (word layer)\n"
 	"               instead of the best path\n"
 	"  --no-lm      Decode by best path, without a language model (default)\n"
-	"  --lm-weight W  Weight of the language model's score with --lm (default 0.22)\n"
+	"  --lm-weight W  Weight of the language model's score with --lm (default 0.12)\n"
 	"  --lm-bonus B   Per-character insertion bonus with --lm (default 0.25)\n"
 	"  --lattice-beam N  Characters kept in the lattice with --lm: those within\n"
 	"               N nats of each frame's best (default 5; 0 or more)\n"
