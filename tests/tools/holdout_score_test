@@ -7,6 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BIN="${OCRZ_BIN_DIR:-$ROOT/zig-out/bin}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/holdout-score-test.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
+export EVAL_INPUTS_CACHE="$work/hash cache"
 failures=0
 expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
 "$BIN/ocrz-random-model" "$work/model.ocrz" 7 > /dev/null 2>&1
@@ -27,9 +28,13 @@ expect "CER fields are percentages" "$(cut -f2 <<< "$out" | grep -cE '^[0-9]+\.[
 expect "per-page results are kept for paired comparisons" "$(tail -n +2 "$h/runs/first.tsv" | wc -l | tr -d ' ')" "2"
 expect "the wildcard is not counted" "$(tail -n +2 "$h/runs/first.tsv" | cut -f2 | sort -u)" "16"
 expect "the run is in the ledger" "$(cut -f2 "$h/ledger.tsv")" "first"
+expect "the run's inputs are recorded" "$(jq -r '[.settings.threads, (.inputs.holdout.sha256 | startswith("tree:")), .params.suite, .params.engine] | map(tostring) | join(" ")' "$h/runs/first.inputs.json")" "1 true unlv ocrz"
 out="$(HOLDOUT_DIR="$h" OCRZ_BIN_DIR="$BIN" "$ROOT/tools/holdout-score" second --against first --model "$work/model.ocrz" 2> /dev/null)"
 expect "--against adds one paired line" "$(grep -c '^paired against first' <<< "$out")" "1"
 expect "a second ledger line" "$(wc -l < "$h/ledger.tsv" | tr -d ' ')" "2"
+expect "--against lists no input differences for the same options" "$(grep -c '^inputs against first: differs' <<< "$out"):$(grep -c '^inputs against first: same: [0-9]* inputs$' <<< "$out")" "0:1"
+out="$(HOLDOUT_DIR="$h" OCRZ_BIN_DIR="$BIN" "$ROOT/tools/holdout-score" weight --against first --model "$work/model.ocrz" --lm-weight 0.3 2> /dev/null)"
+expect "--against names an input that differs" "$(grep '^inputs against first: differs' <<< "$out")" "inputs against first: differs: settings.lm_weight: 0.12 -> 0.3"
 HOLDOUT_DIR="$h" OCRZ_BIN_DIR="$BIN" "$ROOT/tools/holdout-score" first --model "$work/model.ocrz" > /dev/null 2> "$work/err"
 expect "a run name is used once" "$?" "2"
 # OCRZ_READER reads with another ocrz (an older build); scoring stays current.

@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# tools/eval-inputs records what a scored run read with; tools/eval-compare
+# says which of those inputs differ between two runs and, with --vary, fails
+# when anything other than the declared input differs.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BIN="${OCRZ_BIN_DIR:-$ROOT/zig-out/bin}"
+REC="$ROOT/tools/eval-inputs" CMP="$ROOT/tools/eval-compare"
+work="$(mktemp -d "${TMPDIR:-/tmp}/eval-inputs-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+export EVAL_INPUTS_CACHE="$work/hash cache"
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+mkdir -p "$work/models here" "$work/pages/a" "$work/pages copy/a"
+"$BIN/ocrz-random-model" "$work/models here/main.ocrz" 7 > /dev/null 2>&1
+"$BIN/ocrz-random-model" "$work/models here/p1.ocrz" 8 > /dev/null 2>&1
+"$BIN/ocrz-random-model" "$work/models here/p2.ocrz" 9 > /dev/null 2>&1
+cp "$work/models here/main.ocrz" "$work/main elsewhere.ocrz"
+printf 'page one\n' > "$work/pages/a/1.gt.txt"; printf 'two\n' > "$work/pages/a/2.gt.txt"
+cp "$work/pages/a/"1.gt.txt "$work/pages/a/"2.gt.txt "$work/pages copy/a/"
+reader="$BIN/ocrz"
+# Another reader build: the same program with different bytes.
+cp "$reader" "$work/ocrz-other"; printf 'x' >> "$work/ocrz-other"
+M="$work/models here/main.ocrz" P1="$work/models here/p1.ocrz" P2="$work/models here/p2.ocrz"
+rec() { local out=$1; shift; "$REC" "$@" > "$work/$out.json" 2> "$work/$out.err"; echo $?; }
+
+expect "records a run" "$(rec base --input pages="$work/pages" --param suite=hist -- "$reader" --threads 1 --model "$M" --partner "$P1" --lm-weight 0.12)" 0
+expect "silent on stderr" "$(cat "$work/base.err")" ""
+expect "settings as the reader reports them, defaults filled in" \
+	"$(jq -r '[.schema, .settings.lm_weight, .settings.min_line_confidence, .settings.threads, .settings.beam_width] | join(" ")' "$work/base.json")" \
+	"ocrz-eval-inputs/1 0.12 0.7 1 16"
+expect "the reader, model and partner hashed" \
+	"$(jq -r '[.reader.sha256, .files.model.sha256, .files.partners[0].sha256] | join(" ")' "$work/base.json")" \
+	"$(sha256sum < "$reader" | cut -d' ' -f1) $(sha256sum < "$M" | cut -d' ' -f1) $(sha256sum < "$P1" | cut -d' ' -f1)"
+expect "a directory input hashed as a tree, a param kept as given" \
+	"$(jq -r '[(.inputs.pages.sha256 | test("^tree:[0-9a-f]{64}$")), .params.suite, .files.lm] | map(tostring) | join(" ")' "$work/base.json")" "true hist null"
+
+rec same --input pages="$work/pages copy" --param suite=hist -- "$reader" --threads 1 --model "$work/main elsewhere.ocrz" --partner "$P1" > /dev/null
+out=$("$CMP" "$work/base.json" "$work/same.json"); rc=$?
+expect "same content under other paths, and a default given or not, is the same run" "$rc:$(grep -c '^differs' <<< "$out")" "0:0"
+expect "it counts what it compared" "$(grep -c '^same: [0-9]* inputs$' <<< "$out")" "1"
+
+rec weight --input pages="$work/pages" --param suite=hist -- "$reader" --threads 1 --model "$M" --partner "$P1" --lm-weight 0.3 > /dev/null
+out=$("$CMP" "$work/base.json" "$work/weight.json"); rc=$?
+expect "a changed setting is listed" "$rc:$out" "0:differs: settings.lm_weight: 0.12 -> 0.3
+same: $(($(grep -c . <<< "$(jq -r '.settings | keys[]' "$work/base.json")") + 6)) inputs"
+"$CMP" --vary settings.lm_weight "$work/base.json" "$work/weight.json" > /dev/null 2> "$work/err"
+expect "--vary the one changed input passes" "$?:$(cat "$work/err")" "0:"
+
+rec confound --input pages="$work/pages" --param suite=hist -- "$work/ocrz-other" --threads 1 --model "$M" --partner "$P1" --lm-weight 0.3 > /dev/null
+out=$("$CMP" --vary settings.lm_weight "$work/base.json" "$work/confound.json" 2> "$work/err"); rc=$?
+expect "another reader as well fails --vary, naming it" "$rc:$(cat "$work/err")" "1:eval-compare: inputs differ beyond --vary: reader"
+expect "the reader difference shows both builds by name" "$(grep -c '^differs: reader: [0-9a-f]\{12\} (ocrz) -> [0-9a-f]\{12\} (ocrz-other)$' <<< "$out")" "1"
+"$CMP" --vary settings.lm_weight --vary reader "$work/base.json" "$work/confound.json" > /dev/null 2>&1
+expect "declaring both passes" "$?" "0"
+"$CMP" --vary settings.long_s "$work/base.json" "$work/same.json" > /dev/null 2> "$work/err"
+expect "--vary an input that did not change fails" "$?:$(cat "$work/err")" "1:eval-compare: --vary settings.long_s, but it is the same in both runs"
+
+rec order --input pages="$work/pages" --param suite=hist -- "$reader" --threads 1 --model "$M" --partner "$P2" --partner "$P1" > /dev/null
+rec two --input pages="$work/pages" --param suite=hist -- "$reader" --threads 1 --model "$M" --partner "$P1" --partner "$P2" > /dev/null
+expect "partner order counts" "$("$CMP" "$work/two.json" "$work/order.json" | grep -c '^differs: partners\.[12]:')" "2"
+"$CMP" --vary partners "$work/base.json" "$work/two.json" > /dev/null 2>&1
+expect "--vary a group covers its members" "$?" "0"
+printf 'changed\n' > "$work/pages copy/a/2.gt.txt"
+rec edited --input pages="$work/pages copy" --param suite=hist -- "$reader" --threads 1 --model "$M" --partner "$P1" > /dev/null
+expect "a changed truth file changes the tree" "$("$CMP" "$work/base.json" "$work/edited.json" | grep -c '^differs: inputs.pages: tree:')" "1"
+expect "directory hashes are cached" "$(ls "$EVAL_INPUTS_CACHE" | grep -c .)" "3"
+printf 'owt\n' > "$work/pages copy/a/2.gt.txt"; touch -d '2001-01-01' "$work/pages copy/a/2.gt.txt"
+rec resized --input pages="$work/pages copy" --param suite=hist -- "$reader" --threads 1 --model "$M" --partner "$P1" > /dev/null
+expect "an edit of the same size at another time is noticed" "$("$CMP" "$work/edited.json" "$work/resized.json" | grep -c '^differs: inputs.pages:')" "1"
+mv "$work/pages copy/a/2.gt.txt" "$work/pages copy/a/3.gt.txt"; printf 'two\n' > "$work/pages copy/a/3.gt.txt"
+rec renamed --input pages="$work/pages copy" --param suite=hist -- "$reader" --threads 1 --model "$M" --partner "$P1" > /dev/null
+expect "a renamed page changes the tree" "$("$CMP" "$work/base.json" "$work/renamed.json" | grep -c '^differs: inputs.pages:')" "1"
+
+# A reader that predates read-settings: options compared as given, file options apart.
+printf '#!/bin/sh\necho "ocrz: unknown command: read-settings" >&2\nexit 2\n' > "$work/ocrz-old"; chmod +x "$work/ocrz-old"
+expect "an older reader is recorded" "$(rec old1 -- "$work/ocrz-old" --model "$M" --partner "$P1" --no-partners --partner "$P2" --lm-weight 0.12)" 0
+expect "its settings are null, its files read from the arguments" \
+	"$(jq -r '[(.settings | tostring), (.files.partners | length), (.files.partners[0].path | split("/") | last), (.files.model.path | split("/") | last)] | map(tostring) | join(" ")' "$work/old1.json")" "null 1 p2.ocrz main.ocrz"
+rec old2 -- "$work/ocrz-old" --model "$work/main elsewhere.ocrz" --partner "$P2" --lm-weight 0.12 --min-confidence 0.6 > /dev/null
+out=$("$CMP" --vary args "$work/old1.json" "$work/old2.json"); rc=$?
+expect "older readers: options compared as given, paths apart" "$rc:$(grep '^differs' <<< "$out")" \
+	"0:differs: args: --no-partners --lm-weight 0.12 -> --lm-weight 0.12 --min-confidence 0.6"
+out=$("$CMP" "$work/old1.json" "$work/base.json")
+expect "an older reader against a newer one: settings not recorded on one side" "$(grep -c '^differs: settings\.lm_weight: (not recorded) -> 0.12$' <<< "$out")" "1"
+
+"$REC" -- "$work/missing-reader" > /dev/null 2> "$work/err"
+expect "a missing reader fails" "$?:$(grep -c 'missing-reader' "$work/err")" "1:1"
+"$REC" -- "$reader" --model "$work/missing.ocrz" > /dev/null 2> "$work/err"
+expect "a missing model fails, naming it" "$?:$(grep -c 'missing.ocrz' "$work/err")" "1:1"
+"$REC" --input pages="$work/nowhere" -- "$reader" > /dev/null 2> "$work/err"
+expect "a missing input fails, naming it" "$?:$(grep -c 'nowhere' "$work/err")" "1:1"
+"$REC" --param 'bad name=1' -- "$reader" > /dev/null 2>&1
+expect "a bad name is a usage error" "$?" "2"
+"$REC" > /dev/null 2>&1
+expect "no reader is a usage error" "$?" "2"
+"$CMP" "$work/base.json" > /dev/null 2>&1
+expect "one record is a usage error" "$?" "2"
+"$CMP" "$work/base.json" "$work/nothing.json" > /dev/null 2> "$work/err"
+expect "a missing record fails, naming it" "$?:$(grep -c 'nothing.json' "$work/err")" "1:1"
+echo '{}' > "$work/plain.json"
+"$CMP" "$work/base.json" "$work/plain.json" > /dev/null 2>&1
+expect "a file that is not a record fails" "$?" "1"
+exit $((failures > 0))

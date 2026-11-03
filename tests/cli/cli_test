@@ -28,6 +28,7 @@ if [[ ! -x "$OCRZ" ]]; then
 	fail "binary missing at $OCRZ"
 	exit 1
 fi
+command -v jq > /dev/null || { fail "jq is required (read-settings output is checked as JSON)"; exit 1; }
 
 export MUTE_DEBUG_STATUS=1
 out="" err="" rc=""
@@ -270,6 +271,39 @@ if "$RANDOM_MODEL_TOOL" "$model" 7; then
 	expect_eq "--partner without a value is a usage error" 2 "$rc"
 	capture "$OCRZ" --help
 	expect_match "--help documents --partner" "--partner FILE" "$out"
+
+	# ── effective settings (read-settings) ───────────────────────────
+	# Every field of ocrz_read_options, read from the header so that a new
+	# field fails here until read-settings reports it.
+	header_fields="$(perl -0777 -ne 'if (/typedef struct \{((?:(?!typedef struct).)*?)\} ocrz_read_options;/s) { $b = $1; $b =~ s{/\*.*?\*/}{}gs; print "$1\n" while $b =~ /(\w+)\s*;/g }' "$ROOT/include/ocrz.h" | sort)"
+	expect_match "the header lists the read options" 'lm_weight' "$header_fields"
+	capture "$OCRZ" read-settings
+	expect_eq "read-settings exit" 0 "$rc"
+	expect_eq "read-settings stderr" "" "$err"
+	expect_eq "read-settings prints one JSON object" "object" "$(jq -r type <<< "$out")"
+	reported="$(jq -r '(.settings | keys[]), "lm", "partners", "partner_count"' <<< "$out" | sort)"
+	expect_eq "read-settings reports every read option, and only those" "$header_fields" "$reported"
+	expect_eq "read-settings defaults" "0.12 0.25 0.7 16 5 0 0 0 null null 0" \
+		"$(jq -r '[.settings.lm_weight, .settings.insertion_bonus, .settings.min_line_confidence, .settings.beam_width, .settings.lattice_beam, .settings.threads, .settings.small_caps, .settings.long_s, .model, .lm, (.partners | length)] | map(tostring) | join(" ")' <<< "$out")"
+	expect_eq "read-settings names this build" "$("$OCRZ" --about | awk "{ print \$2 }")" "$(jq -r .version <<< "$out")"
+	capture "$OCRZ" --model "$model" --partner "$work/dir with spaces/partner.ocrz" --partner "$model" --lm "$work/a \"quoted\" lm" --lm-weight 0.3 --lm-bonus -1 --lattice-beam 2.5 --min-confidence 0 --threads 1 --small-caps lower --long-s fold read-settings
+	expect_eq "read-settings with options exit" 0 "$rc"
+	expect_eq "read-settings reports the options given" "0.3 -1 2.5 0 1 1 1" \
+		"$(jq -r '[.settings.lm_weight, .settings.insertion_bonus, .settings.lattice_beam, .settings.min_line_confidence, .settings.threads, .settings.small_caps, .settings.long_s] | join(" ")' <<< "$out")"
+	expect_eq "read-settings names the model, partners in order and LM as given" \
+		"$model|$work/dir with spaces/partner.ocrz|$model|$work/a \"quoted\" lm" \
+		"$(jq -r '[.model, .partners[], .lm] | join("|")' <<< "$out")"
+	capture "$OCRZ" --lm "$work/x.lm" --no-lm --partner "$model" --no-partners read-settings
+	expect_eq "--no-lm and --no-partners show in read-settings" "null 0" "$(jq -r '[.lm, (.partners | length)] | map(tostring) | join(" ")' <<< "$out")"
+	capture "$OCRZ" --min-confidence 0.1 read-settings
+	expect_eq "read-settings prints the shortest exact float" "0.1" "$(jq -r .settings.min_line_confidence <<< "$out")"
+	capture "$OCRZ" read-settings "$work/page.pgm"
+	expect_eq "read-settings takes no IMAGE" 2 "$rc"
+	expect_match "read-settings with an IMAGE explains" 'read-settings takes no arguments' "$err"
+	capture "$OCRZ" read-settings --threads abc
+	expect_eq "read-settings checks option values like read-page" 2 "$rc"
+	capture "$OCRZ" --help
+	expect_match "--help documents read-settings" "read-settings  " "$out"
 
 	# ── word layer (--lm) ─────────────────────────────────────────────
 	LM_BUILD_TOOL="${OCRZ_LM_BUILD_BIN:-$ROOT/zig-out/bin/ocrz-lm-build}"

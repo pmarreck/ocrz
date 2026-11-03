@@ -48,6 +48,7 @@ ocrz read-line --model MODEL.ocrz line.pgm   # one text line
 ocrz read-page --model MODEL.ocrz page.pgm   # every line on a page
 ocrz read-page --model MODEL.ocrz --lm LANG.lm page.pgm   # with the word layer
 ocrz score truth.txt output.txt              # character and word error rates
+ocrz read-settings --lm LANG.lm --lm-weight 0.2   # the settings a read would use, as JSON
 ```
 
 Images are binary PGM or PPM; `-` reads from stdin. `--lm FILE` decodes
@@ -59,6 +60,14 @@ LM file from plain text. The C API in `include/ocrz.h` offers the same
 operations (`ocrz_model_load`, `ocrz_lm_load`, `ocrz_read_line`,
 `ocrz_read_page`, and `ocrz_read_line_with` / `ocrz_read_page_with` with an
 `ocrz_read_options` struct).
+
+`ocrz read-settings` takes the same options as `read-page` and prints every
+reading setting they give, defaults filled in, without reading anything.
+`tools/eval-inputs` records that, together with hashes of the reader, the
+models, the LM and the scored pages, beside each evaluation;
+`tools/eval-compare --vary KEY A B` then fails when two evaluations differ in
+any input besides KEY, so a score difference is not credited to the wrong
+change.
 
 ## Training
 

@@ -46,6 +46,10 @@ static const char USAGE[] =
 	"                               (- or @stdin reads it from stdin); needs --model\n"
 	"  read-page IMAGE              Find and recognize every text line on a page,\n"
 	"                               one output line each, in reading order; needs --model\n"
+	"  read-settings                The reading settings the options give, defaults\n"
+	"                               filled in, as one JSON object (version, model,\n"
+	"                               partners, lm and every read option), without\n"
+	"                               reading: a record of what a run reads with\n"
 	"\n"
 	"Options:\n"
 	"  --model FILE Recognition model (.ocrz) for read-line and read-page\n"
@@ -262,6 +266,74 @@ typedef struct {
 /* Most --partner models read-page takes. */
 #define MAX_PARTNERS 8
 
+/* The read options the command line gives: the library defaults with each
+ * override applied. read-page and read-settings both use this, so the
+ * settings read-settings reports are the ones a read uses. */
+static void read_options_from(decode_overrides overrides, ocrz_read_options *options) {
+	ocrz_read_options_default(options);
+	if (!isnan(overrides.lm_weight)) options->lm_weight = overrides.lm_weight;
+	if (!isnan(overrides.insertion_bonus)) options->insertion_bonus = overrides.insertion_bonus;
+	if (!isnan(overrides.lattice_beam)) options->lattice_beam = overrides.lattice_beam;
+	if (overrides.threads >= 0) options->threads = (uint32_t)overrides.threads;
+	if (overrides.small_caps >= 0) options->small_caps = (uint32_t)overrides.small_caps;
+	if (overrides.long_s >= 0) options->long_s = (uint32_t)overrides.long_s;
+	if (!isnan(overrides.min_confidence)) options->min_line_confidence = overrides.min_confidence;
+}
+
+/* A JSON string: quote, backslash and control bytes escaped, other bytes as given. */
+static void put_json_string(const char *s) {
+	if (!s) { fputs("null", stdout); return; }
+	putchar('"');
+	for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+		if (*p == '"' || *p == '\\') printf("\\%c", *p);
+		else if (*p < 0x20) printf("\\u%04x", *p);
+		else putchar(*p);
+	}
+	putchar('"');
+}
+
+/* The shortest decimal that reads back as exactly this float (JSON null if not finite). */
+static void put_json_float(float v) {
+	if (!isfinite(v)) { fputs("null", stdout); return; }
+	char text[32];
+	for (int digits = 1; digits <= 9; digits++) {
+		snprintf(text, sizeof text, "%.*g", digits, (double)v);
+		if (strtof(text, NULL) == v) break;
+	}
+	fputs(text, stdout);
+}
+
+static int command_settings(const char *model_path, const char *const *partner_paths, int partner_count, const char *lm_path, decode_overrides overrides) {
+	ocrz_read_options o;
+	read_options_from(overrides, &o);
+	fputs("{\"version\":", stdout);
+	put_json_string(ocrz_version());
+	fputs(",\"model\":", stdout);
+	put_json_string(model_path);
+	fputs(",\"partners\":[", stdout);
+	for (int k = 0; k < partner_count; k++) {
+		if (k) putchar(',');
+		put_json_string(partner_paths[k]);
+	}
+	fputs("],\"lm\":", stdout);
+	put_json_string(lm_path);
+	printf(",\"settings\":{\"beam_width\":%u,\"lm_weight\":", (unsigned)o.beam_width);
+	put_json_float(o.lm_weight);
+	fputs(",\"insertion_bonus\":", stdout);
+	put_json_float(o.insertion_bonus);
+	fputs(",\"word_bonus\":", stdout);
+	put_json_float(o.word_bonus);
+	fputs(",\"unknown_penalty\":", stdout);
+	put_json_float(o.unknown_penalty);
+	printf(",\"min_word_length\":%u,\"lattice_beam\":", (unsigned)o.min_word_length);
+	put_json_float(o.lattice_beam);
+	printf(",\"threads\":%u,\"small_caps\":%u,\"long_s\":%u,\"min_line_confidence\":",
+		(unsigned)o.threads, (unsigned)o.small_caps, (unsigned)o.long_s);
+	put_json_float(o.min_line_confidence);
+	fputs("}}\n", stdout);
+	return fflush(stdout) == 0 && !ferror(stdout) ? 0 : EXIT_RUNTIME;
+}
+
 static int command_read(const char *model_path, const char *const *partner_paths, int partner_count, const char *lm_path, decode_overrides overrides, const char *image_path, int whole_page) {
 	buffer model_bytes = {0}, image_bytes = {0}, lm_bytes = {0};
 	buffer partner_bytes[MAX_PARTNERS] = {{0}};
@@ -301,15 +373,8 @@ static int command_read(const char *model_path, const char *const *partner_paths
 		goto done;
 	}
 	ocrz_read_options options;
-	ocrz_read_options_default(&options);
+	read_options_from(overrides, &options);
 	options.lm = lm;
-	if (!isnan(overrides.lm_weight)) options.lm_weight = overrides.lm_weight;
-	if (!isnan(overrides.insertion_bonus)) options.insertion_bonus = overrides.insertion_bonus;
-	if (!isnan(overrides.lattice_beam)) options.lattice_beam = overrides.lattice_beam;
-	if (overrides.threads >= 0) options.threads = (uint32_t)overrides.threads;
-	if (overrides.small_caps >= 0) options.small_caps = (uint32_t)overrides.small_caps;
-	if (overrides.long_s >= 0) options.long_s = (uint32_t)overrides.long_s;
-	if (!isnan(overrides.min_confidence)) options.min_line_confidence = overrides.min_confidence;
 	options.partners = (const ocrz_model *const *)partners;
 	options.partner_count = (size_t)partner_count;
 	status = whole_page
@@ -500,6 +565,13 @@ int main(int argc, char **argv) {
 			return EXIT_USAGE;
 		}
 		return command_score(positionals[1], positionals[2], json, fold_quotes, wildcard);
+	}
+	if (strcmp(positionals[0], "read-settings") == 0) {
+		if (positional_count != 1) {
+			fprintf(stderr, "ocrz: read-settings takes no arguments\n");
+			return EXIT_USAGE;
+		}
+		return command_settings(model_path, partner_paths, partner_count, lm_path, overrides);
 	}
 	int is_line = strcmp(positionals[0], "read-line") == 0;
 	if (is_line || strcmp(positionals[0], "read-page") == 0) {

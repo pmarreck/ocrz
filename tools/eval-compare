@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Compare the recorded inputs of two scored runs (tools/eval-inputs) and print
+# every input that differs, so a score difference is never read as the effect
+# of one change while another changed too. Inputs are compared by content
+# (hashes); paths are shown as labels only.
+#   --vary KEY  the comparison is meant to change KEY (repeatable); KEY names
+#               an input as printed (reader, model, lm, partners, partners.2,
+#               settings.lm_weight, inputs.pages, params.suite, args, ...) or a
+#               group by its prefix (settings, partners, inputs). Exit 1 if any
+#               other input differs, or if a KEY given does not differ.
+# Without --vary, the differences are listed and the exit status is 0.
+# A reader that predates read-settings records no settings; its options are
+# then compared as given (args, file options excepted) and its hash stands
+# for its defaults.
+# Usage: tools/eval-compare [--vary KEY]... A.inputs.json B.inputs.json
+set -u
+usage() { echo "usage: eval-compare [--vary KEY]... A.inputs.json B.inputs.json" >&2; exit 2; }
+vary=()
+files=()
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+	--vary) [[ $# -ge 2 && -n "$2" ]] || usage; vary+=("$2"); shift 2 ;;
+	--) shift; files+=("$@"); break ;;
+	-*) usage ;;
+	*) files+=("$1"); shift ;;
+	esac
+done
+[[ ${#files[@]} -eq 2 ]] || usage
+for f in "${files[@]}"; do
+	[[ -f "$f" ]] || { echo "eval-compare: no inputs recorded: $f" >&2; exit 1; }
+	jq -e '.schema == "ocrz-eval-inputs/1"' "$f" > /dev/null 2>&1 || { echo "eval-compare: not an ocrz-eval-inputs/1 record: $f" >&2; exit 1; }
+done
+# Each record as KEY<TAB>VALUE<TAB>LABEL lines, sorted by key.
+flat='
+def short: if type == "string" and test("^(tree:)?[0-9a-f]{64}$") then (if startswith("tree:") then "tree:" + .[5:17] else .[0:12] end) else . end;
+def base: if . == null then "" else split("/") | last end;
+def given: [foreach .args[] as $a ({skip: false, out: null};
+		if .skip then {skip: false, out: null}
+		elif ($a | IN("--model", "/model", "--lm", "/lm", "--partner", "/partner")) then {skip: true, out: null}
+		else {skip: false, out: $a} end; .out) | select(. != null)] | join(" ");
+[["reader", .reader.sha256, (.reader.path | base)]]
++ (if .settings == null then [["settings", "not recorded (reader predates read-settings)", ""], ["args", given, ""]]
+	else (.settings | to_entries | map(["settings." + .key, (.value | tostring), ""])) end)
++ [["model", (.files.model.sha256 // "none"), (.files.model.path | base)]]
++ [["partners", (.files.partners | length | tostring) + " models", ""]]
++ (.files.partners | to_entries | map(["partners." + (.key + 1 | tostring), .value.sha256, (.value.path | base)]))
++ [["lm", (.files.lm.sha256 // "none"), (.files.lm.path | base)]]
++ (.inputs | to_entries | map(["inputs." + .key, .value.sha256, (.value.path | base)]))
++ (.params | to_entries | map(["params." + .key, .value, ""]))
+| .[] | [.[0], (.[1] | tostring), (.[1] | short | tostring), .[2]] | @tsv'
+a=$(jq -r "$flat" "${files[0]}" | LC_ALL=C sort) b=$(jq -r "$flat" "${files[1]}" | LC_ALL=C sort)
+declare -A av al bv bl
+while IFS=$'\t' read -r k v s l; do [[ -n "$k" ]] && av[$k]=$v al[$k]="$s${l:+ ($l)}"; done <<< "$a"
+while IFS=$'\t' read -r k v s l; do [[ -n "$k" ]] && bv[$k]=$v bl[$k]="$s${l:+ ($l)}"; done <<< "$b"
+keys=$(printf '%s\n' "${!av[@]}" "${!bv[@]}" | LC_ALL=C sort -u)
+covered() { local k=$1 p; for p in ${vary[@]+"${vary[@]}"}; do [[ "$k" == "$p" || "$k" == "$p".* ]] && return 0; done; return 1; }
+same=0 differ=() unexpected=()
+while IFS= read -r k; do
+	[[ -n "$k" ]] || continue
+	if [[ "${av[$k]-}" == "${bv[$k]-}" && -n "${av[$k]+x}" && -n "${bv[$k]+x}" ]]; then same=$((same + 1)); continue; fi
+	differ+=("$k")
+	printf 'differs: %s: %s -> %s\n' "$k" "${al[$k]-(not recorded)}" "${bl[$k]-(not recorded)}"
+	covered "$k" || unexpected+=("$k")
+done <<< "$keys"
+printf 'same: %d inputs\n' "$same"
+[[ ${#vary[@]} -eq 0 ]] && exit 0
+status=0
+if [[ ${#unexpected[@]} -gt 0 ]]; then
+	echo "eval-compare: inputs differ beyond --vary: ${unexpected[*]}" >&2
+	status=1
+fi
+for p in "${vary[@]}"; do
+	hit=0
+	for k in ${differ[@]+"${differ[@]}"}; do [[ "$k" == "$p" || "$k" == "$p".* ]] && hit=1; done
+	[[ $hit -eq 1 ]] || { echo "eval-compare: --vary $p, but it is the same in both runs" >&2; status=1; }
+done
+exit $status

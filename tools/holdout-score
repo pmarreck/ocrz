@@ -14,7 +14,10 @@
 # each collection's and the total CER, and with --against NAME one paired
 # line; per-page results stay in $HOLDOUT_DIR/runs/NAME.tsv (pages: folded;
 # NAME.raw.tsv raw) for paired comparisons and are not to be read page by
-# page. Every run is appended to $HOLDOUT_DIR/ledger.tsv. A run name is used
+# page. What the run read with (reader, settings, models, suite and scoring
+# tools, hashed) is kept in runs/NAME.inputs.json, and --against also lists
+# the inputs that differ from that run (tools/eval-compare). Every run is
+# appended to $HOLDOUT_DIR/ledger.tsv. A run name is used
 # once. OCRZ_READER reads with another ocrz build (scoring always uses
 # $OCRZ_BIN_DIR).
 # Usage: tools/holdout-score NAME [--suite unlv|pages] [--against NAME] [--tesseract] [OCRZ OPTION...]
@@ -41,6 +44,16 @@ if [[ $suite == unlv ]]; then src="$H/unlv/zones" psm=6; else src="$H/pages" psm
 mkdir -p "$H/runs"
 work="$(mktemp -d "${TMPDIR:-/tmp}/holdout-score.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
+
+# What the run reads with (tools/eval-inputs): reader, settings, models, the
+# holdout suite and the scoring tools, kept as runs/NAME.inputs.json.
+if [[ $engine == ocrz ]]; then recorded=("${OCRZ_READER:-$BIN/ocrz}" --threads 1 "$@")
+else recorded=("$(command -v tesseract || echo tesseract)"); fi
+if ! "$ROOT/tools/eval-inputs" --input holdout="$H/$suite" --input scorer="$BIN/ocrz" \
+	--input normalize="$ROOT/tools/normalize-page-text" --input fold="$ROOT/tools/fold-old-print" \
+	--param suite="$suite" --param engine="$engine" --param tess_lang="${TESS_LANG:-}" -- "${recorded[@]}" > "$work/inputs.json"; then
+	echo "holdout-score: cannot record the run's inputs" >&2; exit 1
+fi
 
 # One command line per image, run in parallel; arguments stay quoted.
 reader=("${OCRZ_READER:-$BIN/ocrz}" --threads 1 "$@" read-page)
@@ -96,6 +109,7 @@ if [[ -s "$work/failed" ]]; then
 	exit 1
 fi
 [[ $suite == pages ]] && mv "$work/raw.tsv" "$H/runs/$name.raw.tsv"
+mv "$work/inputs.json" "$H/runs/$name.inputs.json"
 
 totals() { awk -F'\t' 'NR > 1 { split($1, a, "/"); r[a[1]] += $2; e[a[1]] += $3; R += $2; E += $3 }
 	END { for (c in r) printf "%s\t%.3f%%\t%d\n", c, 100 * e[c] / r[c], r[c]; printf "~all\t%.3f%%\t%d\n", 100 * E / R, R }' "$1" | LC_ALL=C sort -t$'\t' -k1,1 | sed 's/^~all/all/'; }
@@ -109,3 +123,8 @@ printf '%s\n' "$summary"
 total="$(tail -1 <<< "$summary" | cut -f2)"
 printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$name" "$engine" "${*:-}" "$(git -C "$ROOT" rev-parse --short HEAD 2> /dev/null)" "$total" "$suite" >> "$H/ledger.tsv"
 if [[ -n "$against" ]]; then echo "paired against $against: $("$BIN/ocrz-paired" "$H/runs/$against.tsv" "$H/runs/$name.tsv")"; fi
+if [[ -n "$against" ]]; then
+	if [[ -f "$H/runs/$against.inputs.json" ]]; then
+		"$ROOT/tools/eval-compare" "$H/runs/$against.inputs.json" "$H/runs/$name.inputs.json" | sed "s/^/inputs against $against: /"
+	else echo "inputs against $against: not recorded"; fi
+fi

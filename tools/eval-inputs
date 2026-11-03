@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Record everything a scored run's text depends on, as one JSON object on
+# stdout, so that two scores can be compared knowing exactly which inputs
+# differ (tools/eval-compare):
+#   reader    the reader binary (content hash; the path is a label only)
+#   settings  every read option in effect, defaults filled in, as the reader's
+#             own `read-settings` reports them for these options (null for a
+#             reader that predates read-settings: its hash then stands for its
+#             defaults, and `args` for what was given)
+#   files     model, partners (in order) and language model, hashed
+#   inputs    --input NAME=PATH: a file, or a directory (every file under it,
+#             by relative path and content), hashed; for example the pages and
+#             truth read, the scorer, the scoring scripts
+#   params    --param NAME=VALUE: any other choice the run made (a scoring
+#             mode, a page subset), recorded as given
+#   args      the reader options as given
+# The reader is run only as `READER OPTION... read-settings`; nothing is read.
+# Usage: tools/eval-inputs [--input NAME=PATH]... [--param NAME=VALUE]... [--note TEXT] -- READER [OPTION...]
+set -u
+usage() { echo "usage: eval-inputs [--input NAME=PATH]... [--param NAME=VALUE]... [--note TEXT] -- READER [OPTION...]" >&2; exit 2; }
+die() { echo "eval-inputs: $*" >&2; exit 1; }
+inputs='{}' params='{}' note=null
+name_ok() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+	--input | --param)
+		[[ $# -ge 2 && "$2" == *=* ]] || usage
+		k=${2%%=*} v=${2#*=}
+		name_ok "$k" || { echo "eval-inputs: bad name in $1 $2" >&2; exit 2; }
+		if [[ "$1" == --input ]]; then
+			[[ -e "$v" ]] || die "--input $k: no such file or directory: $v"
+			inputs=$(jq -c --arg k "$k" --arg v "$v" '. + {($k): $v}' <<< "$inputs")
+		else
+			params=$(jq -c --arg k "$k" --arg v "$v" '. + {($k): $v}' <<< "$params")
+		fi
+		shift 2 ;;
+	--note) [[ $# -ge 2 ]] || usage; note=$(jq -n --arg v "$2" '$v'); shift 2 ;;
+	--) shift; break ;;
+	*) usage ;;
+	esac
+done
+[[ $# -ge 1 ]] || usage
+reader=$1; shift
+[[ -f "$reader" && -x "$reader" ]] || die "reader is not an executable file: $reader"
+
+sha_file() { sha256sum < "$1" | cut -d' ' -f1; }
+# A directory's hash covers every regular file under it (symbolic links
+# followed): relative path and content hash, in byte order. Reading a large
+# page set takes minutes, so the hash is kept in EVAL_INPUTS_CACHE (default
+# ~/.cache/ocrz-eval-inputs; empty: no cache) under the directory's listing of
+# relative paths, sizes and modification times: a file changed in place
+# keeping its size and time is not noticed.
+sha_tree() {
+	local cache=${EVAL_INPUTS_CACHE-${XDG_CACHE_HOME:-$HOME/.cache}/ocrz-eval-inputs} key="" h
+	if [[ -n "$cache" ]]; then
+		key=$( { realpath -- "$1"; cd "$1" && find -L . -type f -printf '%P\t%s\t%T@\0' | LC_ALL=C sort -z; } | sha256sum | cut -d' ' -f1)
+		if [[ -s "$cache/$key" ]]; then cat "$cache/$key"; return; fi
+	fi
+	h=$( (cd "$1" && find -L . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum --) | sha256sum | cut -d' ' -f1)
+	if [[ -n "$key" ]] && mkdir -p "$cache" 2> /dev/null; then printf '%s\n' "$h" > "$cache/$key.$$" && mv "$cache/$key.$$" "$cache/$key"; fi
+	echo "$h"
+}
+sha_path() {
+	if [[ -d "$1" ]]; then echo "tree:$(sha_tree "$1")"
+	elif [[ -f "$1" ]]; then sha_file "$1"
+	else die "cannot hash $1: not a regular file or directory"; fi
+}
+file_entry() { # PATH -> {"path","sha256"}, or null for no path
+	[[ -n "$1" ]] || { echo null; return; }
+	[[ -e "$1" ]] || die "no such file: $1"
+	jq -cn --arg p "$1" --arg h "$(sha_path "$1")" '{path: $p, sha256: $h}'
+}
+
+if settings_json=$("$reader" "$@" read-settings 2> /dev/null) && jq -e 'type == "object" and has("settings")' <<< "$settings_json" > /dev/null 2>&1; then
+	model=$(jq -r '.model // ""' <<< "$settings_json")
+	lm=$(jq -r '.lm // ""' <<< "$settings_json")
+	mapfile -t partners < <(jq -r '.partners[]' <<< "$settings_json")
+	settings=$(jq -c '.settings + {version: .version}' <<< "$settings_json")
+else
+	# An older reader: take the file options from the arguments as the CLI
+	# reads them (later --model/--lm win, --no-lm and --no-partners clear).
+	settings=null model="" lm="" partners=()
+	args=("$@")
+	for ((i = 0; i < ${#args[@]}; i++)); do
+		case "${args[i]}" in
+		--model | /model) model=${args[i + 1]:-}; i=$((i + 1)) ;;
+		--lm | /lm) lm=${args[i + 1]:-}; i=$((i + 1)) ;;
+		--partner | /partner) partners+=("${args[i + 1]:-}"); i=$((i + 1)) ;;
+		--no-lm | /no-lm) lm="" ;;
+		--no-partners | /no-partners) partners=() ;;
+		--) break ;;
+		esac
+	done
+fi
+partner_entries='[]'
+for p in ${partners[@]+"${partners[@]}"}; do
+	e=$(file_entry "$p") || exit 1
+	partner_entries=$(jq -c --argjson e "$e" '. + [$e]' <<< "$partner_entries")
+done
+input_entries='{}'
+while IFS= read -r k; do
+	[[ -n "$k" ]] || continue
+	e=$(file_entry "$(jq -r --arg k "$k" '.[$k]' <<< "$inputs")") || exit 1
+	input_entries=$(jq -c --arg k "$k" --argjson e "$e" '. + {($k): $e}' <<< "$input_entries")
+done < <(jq -r 'keys[]' <<< "$inputs")
+reader_entry=$(file_entry "$reader") || exit 1
+model_entry=$(file_entry "$model") || exit 1
+lm_entry=$(file_entry "$lm") || exit 1
+# The options as given, as a JSON array (NUL-separated, so any byte but NUL survives).
+if [[ $# -eq 0 ]]; then given='[]'; else given=$(printf '%s\0' "$@" | jq -Rsc 'split("\u0000") | .[:-1]'); fi
+
+jq -n --argjson reader "$reader_entry" --argjson settings "$settings" \
+	--argjson model "$model_entry" --argjson partners "$partner_entries" --argjson lm "$lm_entry" \
+	--argjson inputs "$input_entries" --argjson params "$params" --argjson note "$note" --argjson args "$given" \
+	'{schema: "ocrz-eval-inputs/1", reader: $reader, settings: $settings,
+		files: {model: $model, partners: $partners, lm: $lm}, inputs: $inputs, params: $params,
+		args: $args} + (if $note == null then {} else {note: $note} end)'
