@@ -49,3 +49,19 @@ core. Startup is a small share of a page.
   `zig-out/bin` (cold about 1.5 times slower); those numbers are discarded.
 - ocrz is less accurate than Tesseract on the UNLV holdout (4.73% vs 1.77%),
   so these are speeds at different accuracies.
+
+## Recognizer kernel (2026-11-03)
+
+A profile of one 32 px model reading a historical page (perf, one thread)
+put about two thirds of the time in the network: the GEMM micro-kernel,
+then packing, the tile write-back and im2col. The micro-kernel issued a
+separate multiply and add (Zig does not contract them), packing and
+write-back went one element at a time, and im2col tested bounds per
+element. Now: @mulAdd where the target has hardware FMA (x86 with FMA,
+aarch64; not wasm), contiguous row copies when packing an untransposed B,
+one vector update per full tile row, and im2col as shifted row copies with
+zero fill. Five historical tuning pages, full-a13r with the LM, one thread,
+three alternating rounds on a loaded machine: 7.5-7.7 s of CPU before,
+5.9-6.1 s after (-21%). The text is identical on all four tuning sets.
+What remains is mostly the micro-kernel itself, already a 6 x 16 AVX2
+register tile; more needs int8 arithmetic.

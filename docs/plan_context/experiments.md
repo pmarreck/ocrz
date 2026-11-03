@@ -1895,3 +1895,33 @@ gains -0.722, -0.124, -0.088 and -0.040 (NOD p 0.16). The third model costs
 a third more recognition time than a pair, so the speed side is measured
 against the 48 px reader before any default changes. A fourth model
 (full-a13s33, seed 33, full length) tests whether the gains keep coming.
+
+### A 48 px pair that reads worse than either model
+
+full-a17 + full-a17s32-12k (seed 32, 12,000 steps, held-out 4.85%) read
+the historical tuning pages at 22.93%, against about 10.8% for either model
+alone. Each model alone reads a sample page cleanly; the pair drops letters
+throughout ("D PLVS A TIL" for "DE PLVS GRAND TRAVAIL"). The suspected
+cause is CTC timing: two models of one architecture can learn to emit each
+character at different frames, and the frame average then lets blank win
+where each model had a character. The 32 px partners and sw17-r2 happened
+to share their main model's timing. Scoring of the pair was stopped after
+the historical set.
+
+A per-frame dump of one BnL line (best non-blank class per frame) shows
+the cause is not a constant lag. full-a17s32-12k places its peaks up to
+about five frames away from full-a17's, earlier on some letters and later
+on others, and places word spaces differently; the best single shift (0)
+matches 28 peaks, against 44 for sw17-r2, whose peaks sit where
+full-a17's do. A 48 px line has more frames per letter than a 32 px one,
+so an independently trained model has more room to fire elsewhere inside
+the letter. Shifting each partner by its best whole-line offset (tried in
+the reader, up to 3 frames) leaves the pair as broken. Frame averaging
+therefore needs partners that keep the main model's timing; partners that
+do not would need fusion over readings instead of frames, scoring each
+model's reading under the others by the CTC forward sum, which does not
+depend on the alignment.
+
+With the three 32 px models, the whole-line shift changes 52 to 93 lines
+per set and moves the totals by 0.005 points or less, in both directions
+(historical +0.002, BHL -0.003, UNLV +0.002, NOD +0.005); not adopted.
