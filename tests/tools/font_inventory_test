@@ -11,7 +11,9 @@ failures=0
 expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
 
 mkdir -p "$work/with space"
-cp "$FONT" "$work/with space/Liberation Serif.ttf"
+# The font is the flake's declared test input (OCRZ_TEST_FONT_DIR); copying it under a
+# name with a space is the point of the test, so a store-copy guard is told why.
+ALLOW_NIX_STORE_COPY="declared flake test input, copied to test paths with spaces" cp "$FONT" "$work/with space/Liberation Serif.ttf"
 head -c 4096 "$FONT" > "$work/truncated.ttf"
 printf 'not a font' > "$work/text.ttf"
 printf 'test-source\t%s\ntest-source\t%s\ntest-source\t%s\n' "$work/with space/Liberation Serif.ttf" "$work/truncated.ttf" "$work/missing.ttf" > "$work/sources.tsv"
