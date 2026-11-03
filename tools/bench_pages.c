@@ -8,8 +8,11 @@
  * Wall time is CLOCK_MONOTONIC; CPU time is CLOCK_PROCESS_CPUTIME_ID, summed
  * over all threads. --text-dir DIR writes each page's text (last repeat) to
  * DIR/<page name without extension>.txt for scoring.
+ * --partner FILE (repeatable, up to 8) reads every line with that model too,
+ * as `ocrz read-page --partner` does; partners load in the load phase.
  * Usage: ocrz-bench-pages --model FILE [--lm FILE] [--threads N]
- *          [--small-caps keep|lower|tag] [--repeat N] [--text-dir DIR] PAGE...
+ *          [--small-caps keep|lower|tag] [--repeat N] [--text-dir DIR]
+ *          [--partner FILE]... PAGE...
  */
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
@@ -25,7 +28,7 @@
 enum { EXIT_RUNTIME = 1, EXIT_USAGE = 2 };
 
 static void usage(void) {
-	fputs("usage: ocrz-bench-pages --model FILE [--lm FILE] [--threads N] [--small-caps keep|lower|tag] [--repeat N] [--text-dir DIR] PAGE...\n", stderr);
+	fputs("usage: ocrz-bench-pages --model FILE [--lm FILE] [--threads N] [--small-caps keep|lower|tag] [--repeat N] [--text-dir DIR] [--partner FILE]... PAGE...\n", stderr);
 	exit(EXIT_USAGE);
 }
 
@@ -101,6 +104,9 @@ static int write_text(const char *dir, const char *page, const uint8_t *text, si
 int main(int argc, char **argv) {
 	const char *model_path = NULL, *lm_path = NULL, *text_dir = NULL;
 	long threads = -1, repeat = 1, small_caps = -1;
+	enum { MAX_PARTNERS = 8 };
+	const char *partner_paths[MAX_PARTNERS];
+	size_t partner_count = 0;
 	int first_page = argc;
 	for (int i = 1; i < argc; i++) {
 		const char *a = argv[i];
@@ -114,6 +120,10 @@ int main(int argc, char **argv) {
 		if (!strcmp(a, "--model")) model_path = v;
 		else if (!strcmp(a, "--lm")) lm_path = v;
 		else if (!strcmp(a, "--text-dir")) text_dir = v;
+		else if (!strcmp(a, "--partner")) {
+			if (partner_count == MAX_PARTNERS) usage();
+			partner_paths[partner_count++] = v;
+		}
 		else if (!strcmp(a, "--threads")) {
 			threads = strtol(v, &end, 10);
 			if (*end || threads < 0) usage();
@@ -146,6 +156,16 @@ int main(int argc, char **argv) {
 		fprintf(stderr, "ocrz-bench-pages: %s: not a model (status %d)\n", model_path, status);
 		return EXIT_RUNTIME;
 	}
+	ocrz_model *partners[MAX_PARTNERS];
+	for (size_t p = 0; p < partner_count; p++) {
+		if (read_file(partner_paths[p], &bytes, &length) != 0) return EXIT_RUNTIME;
+		status = ocrz_model_load(bytes, length, &partners[p]);
+		free(bytes);
+		if (status != OCRZ_OK) {
+			fprintf(stderr, "ocrz-bench-pages: %s: not a model (status %d)\n", partner_paths[p], status);
+			return EXIT_RUNTIME;
+		}
+	}
 	if (lm_path) {
 		if (read_file(lm_path, &bytes, &length) != 0) return EXIT_RUNTIME;
 		status = ocrz_lm_load(bytes, length, &lm);
@@ -160,6 +180,8 @@ int main(int argc, char **argv) {
 	options.lm = lm;
 	if (threads >= 0) options.threads = (uint32_t)threads;
 	if (small_caps >= 0) options.small_caps = (uint32_t)small_caps;
+	options.partners = (const ocrz_model *const *)partners;
+	options.partner_count = partner_count;
 	printf("{\"event\":\"ready\",\"load_wall_ns\":%lld,\"load_cpu_ns\":%lld}\n",
 		(long long)(now_ns(CLOCK_MONOTONIC) - load_wall), (long long)(now_ns(CLOCK_PROCESS_CPUTIME_ID) - load_cpu));
 	fflush(stdout);
@@ -202,6 +224,7 @@ int main(int argc, char **argv) {
 		}
 	}
 	if (lm) ocrz_lm_free(lm);
+	for (size_t p = 0; p < partner_count; p++) ocrz_model_free(partners[p]);
 	ocrz_model_free(model);
 	return exit_code;
 }

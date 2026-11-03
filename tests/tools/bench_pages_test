@@ -28,6 +28,13 @@ for n in 1 2; do
 	want="$("$BIN/ocrz" --threads 1 --model "$work/model.ocrz" read-page "$work/pages here/page $n.pgm")"
 	expect "page $n text is what read-page prints" "$(cat "$work/texts/page $n.txt")" "$want"
 done
+"$BIN/ocrz-random-model" "$work/partner.ocrz" 8 > /dev/null 2>&1
+"$BIN/ocrz-bench-pages" --model "$work/model.ocrz" --partner "$work/partner.ocrz" --threads 1 --text-dir "$work/paired" "$work/pages here/page 1.pgm" > /dev/null 2> "$work/err"
+expect "with a partner: exit status" "$?" "0"
+expect "with a partner the text is what read-page --partner prints" "$(cat "$work/paired/page 1.txt")" "$("$BIN/ocrz" --threads 1 --model "$work/model.ocrz" --partner "$work/partner.ocrz" read-page "$work/pages here/page 1.pgm")"
+"$BIN/ocrz-bench-pages" --model "$work/model.ocrz" --partner "$work/missing.ocrz" "$work/pages here/page 1.pgm" > /dev/null 2> "$work/err"
+expect "a missing partner fails" "$?" "1"
+expect "naming it" "$(grep -c 'missing.ocrz' "$work/err")" "1"
 "$BIN/ocrz-bench-pages" --model "$work/model.ocrz" > /dev/null 2> "$work/err"
 expect "no pages is a usage error" "$?" "2"
 expect "with usage on stderr" "$(grep -c '^usage: ocrz-bench-pages' "$work/err")" "1"
