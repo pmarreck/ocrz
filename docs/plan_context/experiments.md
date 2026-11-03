@@ -1925,3 +1925,46 @@ depend on the alignment.
 With the three 32 px models, the whole-line shift changes 52 to 93 lines
 per set and moves the totals by 0.005 points or less, in both directions
 (historical +0.002, BHL -0.003, UNLV +0.002, NOD +0.005); not adopted.
+
+### Four 32 px models, and three full-length ones
+
+full-a13s33 (seed 33, full length, held-out 5.44%) added as a fourth model
+(full-a13r + full-a13s32 + sw13-r2 + full-a13s33, weight 0.12), and in
+place of sw13-r2 (three full-length models):
+
+| Reader | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| three (with sw13-r2) | 10.304% | 4.776% | 2.649% | 0.898% |
+| four | 10.164% (-0.139) | 4.757% (-0.019) | 2.649% (-0.001) | 0.855% (-0.043) |
+| three full-length | 10.206% (-0.098) | 4.814% (+0.038) | 2.687% (+0.038) | 0.879% (-0.019) |
+
+The fourth model gains on historical (p 0.0001), BHL (p 0.0002) and NOD
+(p 0.04), with UNLV flat. Without the 6,000-step partner, the full-length
+seeds gain on historical but lose on BHL and UNLV (p 0.0005 or lower):
+sw13-r2 (same recipe and seed as full-a13r, trained 6,000 steps) brings
+something on modern print that more full-length seeds do not. A
+6,000-step partner of another seed (sw13s35-6k) is queued to test whether
+that is short training or the shared seed.
+
+### Time against accuracy: 32 px ensembles and the 48 px model
+
+22 historical tuning pages (every 48th of the sorted list), one thread
+pinned to one core, warm process (ocrz-bench-pages at b436406, with the
+FMA kernel), the LM at weight 0.12, CPU seconds averaged over two
+alternating rounds (training ran on the GPU meanwhile). Accuracy as
+scored on the four tuning sets; differences against the 48 px model,
+p from ocrz-paired.
+
+| Reader | CPU, 22 pages | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|---|
+| full-a13r (32 px) | 35.7 s | 11.025% | 4.900% | 2.737% | 0.938% |
+| full-a17 (48 px) | 64.0 s | 10.495% | 4.781% | 2.761% | 0.967% |
+| two 32 px (+ full-a13s32) | 57.5 s | -0.086 (p 0.03) | +0.062 (p 0.0001) | -0.058 (p 0.20) | -0.083 (p 0.0001) |
+| three 32 px (+ sw13-r2) | 81.1 s | -0.191 (p 0.0001) | -0.005 (p 0.75) | -0.112 (p 0.0006) | -0.069 (p 0.01) |
+| four 32 px (+ full-a13s33) | 110.4 s | -0.331 (p 0.0001) | -0.025 (p 0.13) | -0.112 (p 0.0004) | -0.112 (p 0.0001) |
+
+Each further 32 px model costs about 23 s on these pages; layout,
+decoding and loading about 12 s. The pair is faster than the 48 px model
+and better on historical print and NOD but worse on BHL; three models are
+at least as good as 48 px on every set at 1.27 times its time; four at
+1.72 times. Loading four models takes 0.2 s.
