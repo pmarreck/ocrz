@@ -1822,9 +1822,13 @@ pair from 11.032% to 12.411%: partners need to be of similar strength.
 ### Language-model weight with one model and with the pair
 
 The default weight (0.22) was tuned on BnL lines with an older model. With
-full-a13r it is too high, and the pair wants it lower still, likely because
-averaged log-probabilities form a geometric mean that no longer sums to one,
-which shrinks the recognizer's share of the decoder score. Change in CER
+full-a13r it is too high, and the pair wants it lower still. Normalization is not the
+reason: renormalizing each averaged frame (a scratch reader with logSoftmax
+after the mean) reads exactly as plain averaging on all four sets at 0.22,
+as it must, since it adds the same constant to every class in a frame and
+every path crosses every frame. More likely the averaged frames are less
+peaked where the models disagree, so the language model needs less weight
+to settle those letters. Change in CER
 points against full-a13r alone at 0.22 (historical tuning folded, BHL, UNLV
 with the `~` wildcard, NOD col):
 
@@ -1849,3 +1853,24 @@ corpus/cache/evaltools) and reproduced every set exactly, and the pair at
 Default changed to 0.12 after one holdout look at full-a13r alone (reader
 21c1824): sealed historical pages 11.415% -> 11.298% (-0.117, p 0.0001),
 sealed UNLV zones 4.483% -> 4.468% (-0.015, CI -0.029 to -0.001, p 0.035).
+
+### A full-length partner (full-a13s32, seed 32)
+
+full-a13s32 is full-a13r's recipe with seed 32, trained the full 16,500
+steps (held-out 5.38% against 5.42%). Alone it reads slightly worse than
+full-a13r on every set (+0.107 historical, +0.080 BHL, +0.042 UNLV,
++0.029 NOD). Paired with full-a13r, against full-a13r alone at the new
+default weight 0.12:
+
+| Reader | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| full-a13r alone, 0.12 | 11.025% | 4.900% | 2.737% | 0.938% |
+| + full-a13s32, 0.12 | 10.409% (-0.617) | 4.844% (-0.057) | 2.703% (-0.034) | 0.884% (-0.054) |
+| + sw13-r2, 0.12 | 10.664% | 4.814% | 2.647% | 0.904% |
+
+All of the full-a13s32 pair's gains are significant (p 0.009 or lower). At
+weight 0.22 the same pair gains less and loses on BHL (+0.024). Against the
+sw13-r2 pair, the full-length partner is better on historical (-0.256) but
+worse on BHL (+0.030) and UNLV (+0.057), both significant: the 6,000-step
+partner contributes something on modern print that the full-length one does
+not. A three-model reading is the next test.
