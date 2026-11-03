@@ -1270,3 +1270,16 @@ rise in ordinary-word misreads (72 to 84 of 2,984) is unpaired and small;
 it needs a larger rendered set before it counts. NOD page swings are the
 usual unstable pages (h011 -156 edits, j043 +75). Cost: none at inference
 (same architecture and size); about 12 minutes of GPU time per fine-tune.
+
+### Per-line language-model weight: little room at 0.12 (2026-11-03)
+
+With full-a13r read at weights 0.08, 0.12 and 0.22, the best weight per
+page would give 10.815% historical (-0.21 against 0.12), 4.823% BHL
+(-0.08), 2.663% UNLV (-0.07) and 0.897% NOD (-0.04), but much of that is
+the noise of choosing the lowest of three readings per page. Per
+historical collection, 0.12 is best or within 0.02 points everywhere
+(vd-sbb 9.95 / 9.97 / 10.35, setaf-vingle 22.72 / 22.58 / 22.78, ocr17
+5.63 / 5.47 / 5.51, fondue16 7.05 / 6.97 / 7.25, setaf-romain 9.51 /
+9.34 / 9.48). The 2026-10 split (BnL 0.08, NOD 0.22) came from the older
+default of 0.22 and other models; at 0.12 no set or collection shows a
+weight it clearly prefers, so a per-line rule has little to find.
