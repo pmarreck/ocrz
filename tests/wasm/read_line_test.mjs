@@ -59,11 +59,14 @@ if (lmPath) {
 	// The LM copies its bytes: clobber and free the buffer before reading.
 	new Uint8Array(x.memory.buffer, lmPtr, lmBytes.length).fill(0);
 	x.ocrz_free(lmPtr, lmBytes.length);
-	const options = x.ocrz_alloc(48); // ocrz_read_options on wasm32
+	const optionsSize = x.ocrz_read_options_size();
+	check("ocrz_read_options is 14 four-byte fields on wasm32", optionsSize === 56, `size ${optionsSize}`);
+	const options = x.ocrz_alloc(optionsSize);
 	x.ocrz_read_options_default(options);
 	view = new DataView(x.memory.buffer);
 	check("default beam width", view.getUint32(options + 4, true) === 16);
 	check("default lattice beam", view.getFloat32(options + 28, true) === 5);
+	check("default line confidence floor", view.getFloat32(options + 52, true) === Math.fround(0.7));
 	view.setUint32(options, lm, true);
 	status = x.ocrz_read_line_with(handle, pixels, width, height, width, options, textSlot, lenSlot);
 	check("read line with LM", status === 0, `status ${status}`);

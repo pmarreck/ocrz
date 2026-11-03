@@ -82,6 +82,11 @@ export fn ocrz_read_options_default(out: ?*abi.ReadOptions) void {
 	abi.readOptionsDefault(out);
 }
 
+/// Bytes to allocate for an ocrz_read_options (JavaScript has no sizeof).
+export fn ocrz_read_options_size() usize {
+	return @sizeOf(abi.ReadOptions);
+}
+
 export fn ocrz_read_line_with(model: ?*const abi.Model, pixels: ?[*]const u8, width: u32, height: u32, stride: usize, options: ?*const abi.ReadOptions, text: ?*?[*]u8, text_length: ?*usize) abi.Status {
 	return abi.readLineOptions(allocator, model, pixels, width, height, stride, options, text, text_length);
 }

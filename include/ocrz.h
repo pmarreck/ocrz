@@ -150,6 +150,10 @@ typedef struct {
 	   architecture is OCRZ_INVALID_ARGUMENT. The models must stay valid for the call. */
 	const ocrz_model *const *partners;
 	size_t partner_count;
+	/* default 0.7: read_page drops a line whose confidence (the mean probability of
+	   the most likely class over its non-blank frames) is below this; 0 keeps every
+	   line that reads as text; finite, 0..1 */
+	float min_line_confidence;
 } ocrz_read_options;
 
 /*

@@ -233,6 +233,8 @@ pub const ReadOptions = extern struct {
 	/// read_page only.
 	partners: ?[*]const ?*const Model,
 	partner_count: usize,
+	/// Lines read less confidently are dropped (core.recognize.PageOptions.min_confidence); read_page only.
+	min_line_confidence: f32,
 };
 
 const long_s_keep = 0;
@@ -258,7 +260,20 @@ pub fn readOptionsDefault(out: ?*ReadOptions) void {
 		.long_s = long_s_keep,
 		.partners = null,
 		.partner_count = 0,
+		.min_line_confidence = @floatCast((core.recognize.PageOptions{}).min_confidence),
 	};
+}
+
+/// The core's line confidence floor (an f64) for an options struct, or null
+/// outside 0..1. The default travels through the C struct as an f32, which
+/// would read as 0.699999988; it maps back to the core's exact value so a
+/// default read keeps every line the core keeps.
+fn lineConfidenceFloor(options: ?*const ReadOptions) ?f64 {
+	const core_default = (core.recognize.PageOptions{}).min_confidence;
+	const o = options orelse return core_default;
+	const v = o.min_line_confidence;
+	if (!(v >= 0 and v <= 1)) return null;
+	return if (v == @as(f32, @floatCast(core_default))) core_default else v;
 }
 
 /// The partner models an options struct names, as the core takes them
@@ -326,6 +341,7 @@ fn readWith(comptime page: bool, allocator: std.mem.Allocator, model: ?*const Mo
 	const small_caps = std.enums.fromInt(core.small_caps.Mode, if (options) |o| o.small_caps else 0) orelse return .invalid_argument;
 	const long_s = if (options) |o| o.long_s else long_s_keep;
 	if (long_s != long_s_keep and long_s != long_s_fold) return .invalid_argument;
+	const min_confidence = lineConfidenceFloor(options) orelse return .invalid_argument;
 	const partners = partnersOf(allocator, m, options) catch |err| return switch (err) {
 		error.Invalid => .invalid_argument,
 		error.OutOfMemory => .out_of_memory,
@@ -337,7 +353,7 @@ fn readWith(comptime page: bool, allocator: std.mem.Allocator, model: ?*const Mo
 	defer line.deinit(allocator);
 	for (0..height) |y| @memcpy(line.pixels[y * width ..][0..width], src[y * stride ..][0..width]);
 	const read = if (page)
-		core.recognize.readPageWith(allocator, m.architecture, m.params, line, .{ .word_layer = word_layer, .threads = if (options) |o| o.threads else 0, .small_caps = small_caps, .partners = partners })
+		core.recognize.readPageWith(allocator, m.architecture, m.params, line, .{ .word_layer = word_layer, .threads = if (options) |o| o.threads else 0, .small_caps = small_caps, .partners = partners, .min_confidence = min_confidence })
 	else
 		core.recognize.readLineWith(allocator, m.architecture, m.params, line, word_layer, small_caps);
 	var result = read catch |err| return switch (err) {

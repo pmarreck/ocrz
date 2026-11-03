@@ -502,6 +502,15 @@ test "reading rejects decoding options outside their ranges" {
 	options.long_s = 1;
 	try testing.expectEqual(Status.ok, ocrz_read_line_with(m.handle, &pixels, 60, 20, 60, &options, &text, &len));
 	ocrz_text_free(text, len);
+	// The line confidence floor: 0.7 by default, refused outside 0..1.
+	try testing.expectEqual(@as(f32, 0.7), defaults.min_line_confidence);
+	for ([_]f32{ -0.1, 1.5, std.math.nan(f32), std.math.inf(f32) }) |bad| {
+		options.min_line_confidence = bad;
+		try testing.expectEqual(Status.invalid_argument, ocrz_read_page_with(m.handle, &pixels, 60, 20, 60, &options, &text, &len));
+	}
+	options.min_line_confidence = 0;
+	try testing.expectEqual(Status.ok, ocrz_read_page_with(m.handle, &pixels, 60, 20, 60, &options, &text, &len));
+	ocrz_text_free(text, len);
 }
 
 test "quote-folded scores through the C ABI" {

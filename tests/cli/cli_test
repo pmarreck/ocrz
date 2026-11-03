@@ -202,6 +202,21 @@ if "$RANDOM_MODEL_TOOL" "$model" 7; then
 	capture "$OCRZ" --help
 	expect_match "--help documents --threads" "--threads N" "$out"
 
+	capture "$OCRZ" read-page --model "$model" --min-confidence 0.7 "$work/page.pgm"
+	expect_eq "read-page --min-confidence 0.7 reads as the default" "$page_default" "$out"
+	capture "$OCRZ" read-page --model "$model" --min-confidence 0 "$work/page.pgm"
+	expect_eq "--min-confidence 0 keeps both lines" 2 "$(printf '%s\n' "$out" | wc -l)"
+	capture "$OCRZ" read-page --model "$model" --min-confidence 0 /min-confidence 1 "$work/page.pgm"
+	expect_eq "later /min-confidence 1 drops every line short of certainty" "" "$out"
+	expect_eq "and still succeeds" 0 "$rc"
+	for bad in 1.5 -0.1 abc nan; do
+		capture "$OCRZ" read-page --model "$model" --min-confidence "$bad" "$work/page.pgm"
+		expect_eq "--min-confidence $bad is a usage error" 2 "$rc"
+		expect_match "--min-confidence $bad explains" "--min-confidence needs a number from 0 to 1" "$err"
+	done
+	capture "$OCRZ" --help
+	expect_match "--help documents --min-confidence" "--min-confidence C" "$out"
+
 	capture "$OCRZ" read-page --model "$model" --small-caps keep "$work/page.pgm"
 	expect_eq "read-page --small-caps keep reads as the default" "$page_default" "$out"
 	for mode in lower tag; do

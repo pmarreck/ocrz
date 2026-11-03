@@ -62,6 +62,9 @@ static const char USAGE[] =
 	"  --lm-bonus B   Per-character insertion bonus with --lm (default 0.25)\n"
 	"  --lattice-beam N  Characters kept in the lattice with --lm: those within\n"
 	"               N nats of each frame's best (default 5; 0 or more)\n"
+	"  --min-confidence C  read-page drops lines read less confidently than C\n"
+	"               (the mean probability of the most likely character over\n"
+	"               the line; default 0.7, 0 keeps every line; 0 to 1)\n"
 	"  --threads N  Threads reading a page with read-page (default 0: one per\n"
 	"               CPU core, at most 16; the text is the same for any count)\n"
 	"  --small-caps MODE  Small capitals in read-line and read-page: keep\n"
@@ -253,6 +256,7 @@ typedef struct {
 	long threads; /* -1: the library default (one per CPU core) */
 	long small_caps; /* -1: the library default (OCRZ_SMALL_CAPS_KEEP) */
 	long long_s; /* -1: the library default (OCRZ_LONG_S_KEEP) */
+	float min_confidence; /* NAN: the library default (0.7) */
 } decode_overrides;
 
 /* Most --partner models read-page takes. */
@@ -305,6 +309,7 @@ static int command_read(const char *model_path, const char *const *partner_paths
 	if (overrides.threads >= 0) options.threads = (uint32_t)overrides.threads;
 	if (overrides.small_caps >= 0) options.small_caps = (uint32_t)overrides.small_caps;
 	if (overrides.long_s >= 0) options.long_s = (uint32_t)overrides.long_s;
+	if (!isnan(overrides.min_confidence)) options.min_line_confidence = overrides.min_confidence;
 	options.partners = (const ocrz_model *const *)partners;
 	options.partner_count = (size_t)partner_count;
 	status = whole_page
@@ -347,7 +352,7 @@ int main(int argc, char **argv) {
 	const char *partner_paths[MAX_PARTNERS];
 	int partner_count = 0;
 	const char *lm_path = NULL;
-	decode_overrides overrides = { NAN, NAN, NAN, -1, -1, -1 };
+	decode_overrides overrides = { NAN, NAN, NAN, -1, -1, -1, NAN };
 	const char *positionals[3];
 	int positional_count = 0;
 	for (int i = 1; i < argc; i++) {
@@ -422,6 +427,15 @@ int main(int argc, char **argv) {
 			}
 			i++;
 			overrides.lattice_beam = value;
+		} else if (!only_positionals && is_flag(arg, "--min-confidence", "/min-confidence")) {
+			char *end = NULL;
+			float value = i + 1 < argc ? strtof(argv[i + 1], &end) : NAN;
+			if (i + 1 >= argc || end == argv[i + 1] || *end != '\0' || !(value >= 0 && value <= 1)) {
+				fprintf(stderr, "ocrz: --min-confidence needs a number from 0 to 1\n");
+				return EXIT_USAGE;
+			}
+			i++;
+			overrides.min_confidence = value;
 		} else if (!only_positionals && is_flag(arg, "--threads", "/threads")) {
 			char *end = NULL;
 			long value = -1;
