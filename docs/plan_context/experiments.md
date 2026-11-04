@@ -1857,9 +1857,9 @@ sealed UNLV zones 4.483% -> 4.468% (-0.015, CI -0.029 to -0.001, p 0.035).
 ### A full-length partner (full-a13s32, seed 32)
 
 full-a13s32 is full-a13r's recipe with seed 32, trained the full 16,500
-steps (held-out 5.38% against 5.42%). Alone it reads slightly worse than
-full-a13r on every set (+0.107 historical, +0.080 BHL, +0.042 UNLV,
-+0.029 NOD). Paired with full-a13r, against full-a13r alone at the new
+steps (held-out 5.38% against 5.42%). Alone, both at the old weight 0.22, it reads slightly worse than
+full-a13r (+0.107 historical, +0.080 BHL, +0.042 UNLV, all p 0.003 or
+lower; +0.029 NOD, p 0.28). Paired with full-a13r, against full-a13r alone at the new
 default weight 0.12:
 
 | Reader | Historical | BHL | UNLV | NOD |
@@ -1968,3 +1968,54 @@ decoding and loading about 12 s. The pair is faster than the 48 px model
 and better on historical print and NOD but worse on BHL; three models are
 at least as good as 48 px on every set at 1.27 times its time; four at
 1.72 times. Loading four models takes 0.2 s.
+
+### Every score's inputs recorded, and an audit of the comparisons above
+
+Each score now keeps a record of what produced it (tools/eval-inputs, schema
+ocrz-eval-inputs/1): the reader's content hash and its full read settings
+(`ocrz read-settings`, defaults filled in), the model, partners in order and
+language model by hash, the pages, truth, scorer and scoring scripts as
+content trees, and any other choice as a named parameter. tools/eval-compare
+lists every input that differs between two runs, and with `--vary KEY` fails
+unless KEY is the only thing that differs. The tuning-set scripts write
+their score files only when scoring completes, and refuse to reuse readings
+whose record does not match the run.
+
+Before backfilling records for the kept runs, every kept score file was
+rescored from its readings with the final scripts and a pinned scorer: all
+36 historical (folded and raw), 18 BHL, 16 UNLV and 16 NOD files reproduced
+exactly. Records were then rebuilt from the session's command log (70, each
+noting how it was rebuilt). Checking each documented comparison against
+them found one confound: the 0.6 confidence floor had been read on b436406
+and compared with the four models read on 21c1824. The seed-32 sentence
+above also mixed weights; its figures were in fact a clean comparison at
+0.22, and the wording now says so.
+
+### Four models on b436406; confidence floor 0.6 and 0.8; a fifth model
+
+The four models (full-a13r + full-a13s32 + sw13-r2 + full-a13s33, weight
+0.12, floor 0.7) read on b436406 give the same text on every line of all
+four sets as on 21c1824 (0 lines differ), so the FMA kernel does not change
+what an ensemble reads. Each row below differs from that baseline only in
+what its first column names (eval-compare --vary):
+
+| Reader | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| four models, floor 0.7 | 10.164% | 4.757% | 2.649% | 0.855% |
+| floor 0.6 | +0.102 (p 0.0001) | +0.003 (p 0.58) | +0.004 (p 0.61) | +0.108 (p 0.0001) |
+| floor 0.8 | +0.357 (p 0.0001) | +0.029 (p 0.01) | +0.188 (p 0.0001) | -0.011 (p 0.48) |
+| + full-a13s34 (fifth) | +3.248 | +2.301 | +0.759 | +0.638 |
+| sw13s35-6k in place of sw13-r2 | +0.218 | +0.236 | +0.097 | +0.088 |
+| + sw13s35-6k (fifth) | +0.104 | +0.099 | +0.038 | +0.037 |
+
+The last three rows are all p 0.0001. The floor stays at 0.7 with four
+models. full-a13s34 (seed 34, full length, held-out 5.50%) breaks the
+ensemble much as the 48 px seed pair did, most likely for the same
+reason (not yet checked with a frame dump): an independently trained seed
+shares the main model's CTC timing only by chance (seeds 32 and 33 did). sw13s35-6k (seed 35, 6,000 steps, held-out 6.75% against
+sw13-r2's 6.52%) loses in both places, which points to sw13-r2's shared
+seed (and so its shared start and timing) rather than short training. Partners
+that keep full-a13r's timing by construction are fine-tunes of full-a13r
+itself; the next screen trains those (2,000 steps from full-a13r, seeds 36
+and 37, a matched control against real_fraction 0.3 with heavier line
+damage), scoring each alone and the seed-36 control as a fifth model.
