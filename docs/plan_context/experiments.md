@@ -2053,3 +2053,35 @@ Next: anneal every ensemble member from its own weights (each keeps its
 own timing), and partners from full-a13r's starting weights with other
 data (--init-seed, 1f851fe), which may keep the timing while differing
 more than a fine-tune.
+
+### Screen: same start with other data (--init-seed), and a 6,000-step fine-tune
+
+Two candidate partners, both meant to keep full-a13r's timing: si13-d39-6k
+starts from the same weights as sw13-r2 and full-a13r (--init-seed 31) but
+draws its training data with seed 39 (6,000 steps, held-out 6.71% against
+sw13-r2's 6.52%); ft13-ctl6k-s38 is a 6,000-step fine-tune of full-a13r
+(16,500 -> 22,500 steps, data seed 38, full-a13r's recipe, held-out 5.44%).
+Reader b436406, weight 0.12; alone against full-a13r alone (one-b436), as a
+fifth model and in place of sw13-r2 against the quad (quad-b436):
+
+| Run | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| si13-d39-6k alone | +0.826 (p 0.0001) | +0.116 (p 0.0001) | +0.163 (p 0.0001) | +0.063 (p 0.0002) |
+| quad + si13-d39-6k | +0.254 (p 0.0001) | +0.126 (p 0.0001) | +0.088 (p 0.0001) | +0.060 (p 0.0001) |
+| si13-d39-6k in place of sw13-r2 | +0.344 (p 0.0001) | +0.239 (p 0.0001) | +0.147 (p 0.0001) | +0.125 (p 0.0001) |
+| ft13-ctl6k-s38 alone | -0.091 (p 0.0001) | -0.005 (p 0.85) | -0.063 (p 0.001) | +0.012 (p 0.94) |
+| quad + ft13-ctl6k-s38 | -0.072 (p 0.0001) | -0.021 (p 0.0001) | -0.017 (p 0.0002) | +0.001 (p 0.87) |
+
+The same start is not enough: with other data from step 0 the model loses
+on every set, alone and in either ensemble place, and as a partner it hurts
+the quad more than its weakness alone explains, the sign of timing that no
+longer matches. sw13-r2 shares full-a13r's data seed as well as its start,
+so its usefulness as a partner most likely comes from that shared stream
+(not checked with a frame dump). --init-seed stays in the trainer as a
+tested option but is not pursued for partners.
+
+The longer fine-tune helps: ft13-ctl6k-s38 alone beats full-a13r on
+historical and UNLV, and as a fifth model gains on three sets (NOD flat),
+more than the 2,000-step control did (-0.055 / -0.008 / -0.009). Next: a
+matched anneal at 6,000 steps with a second seed of both (series-6k.sh),
+and ft13-ctl6k-s38 as the quad's main model in place of full-a13r.
