@@ -2290,10 +2290,27 @@ adoptions that fail and still matter, most at stake first:
 The relative figures are arithmetic on the recorded points. The older
 adoptions recorded in real-scan-accuracy.md (framing off, selection-v1
 fonts, the 45 books, real_fraction 0.1 with BnL lines, small_caps 0.1) are
-not yet audited. About 30 reader, layout, decoder and LM-weight changes are
+audited in the next section. About 30 reader, layout, decoder and LM-weight changes are
 exempt.
 
 Where the screen models still exist, the never-scored sets can be scored
 without training. Second seeds are cheap for the fine-tune screens (about
 25 minutes each) and expensive for the full-length recipe and architecture
 (about 2.5 hours a run).
+
+### Audit: the older adoptions in real-scan-accuracy.md
+
+These training changes predate this file. Each was tested on one seed (31), and the four tuning sets did not exist yet.
+
+| Change | Evidence then | Status today |
+|---|---|---|
+| Unframed training lines and tight crops | Recipe ablations on BnL validation. Framing cost 10.2 points on the run-2 recipe (8.79% to 18.99%) and 9.1 on the full recipe (7.69% to 16.82%). Tight crops gained 4.3 points (13.12% to 8.79%). | One seed, but each effect is at least 13 times the run-to-run spread measured today (0.27-0.33 points). No rerun needed. |
+| Architecture 1 kept over 2 and 3 | Differences within a reseed (0.15 points), or gains on synthetic lines only | Not an adoption. Superseded by architecture 13. |
+| Polarity 0.5 | Adds a capability: inverted lines went from 83% to 6% (run 5 against run 6a). Ordinary BnL lines cost 0.39 points (5.57% to 5.96%, about +6.8% relative). | The cost was accepted. It was never tested at a lower rate or on the tuning sets. |
+| BnL antiqua real lines, real_fraction 0.1 | BnL validation went from 5.96% to 2.15% (run 6a against 6b). But the training lines come from the same newspaper pages as validation. Out of source, one page went from 4.78% to 5.02%. | The in-source gain overstates the effect. Never scored on historical, BHL, UNLV or NOD. |
+| Expanded font selection (selection-v1) | NOD -0.24 points (p < 1e-4, about -7.8% relative). BnL within noise. Fine-tunes ft-current against ft-expanded. | One seed. |
+| The 45 English books | Not an adoption: they are the incumbent. Run 7 (117 books) changed fonts and books at once. | Separating the two is the open "separate fonts from books" item. |
+| small_caps 0.1 | ftsc-10: detection recall rose from 0.49 to 0.83, misreads fell from 40% to 17%, real sets unchanged | Not in full-a13r's recipe (small_caps 0). Part of the open default-model decision. |
+| Born-digital PDF lines | Rejected (BnL +0.173) | Not adopted |
+
+Next, the five surviving models (run5, run6a, run6b, ft-current, ft-expanded) are rescored on the four tuning sets with today's reader (series-aud2.sh, CPU only). Each pair has one seed, so this shows whether today's sets see a loss, not whether a gain replicates. A second seed is worth its GPU time only where the rescoring shows a loss or leaves a gain in doubt. The polarity and real-line pairs are from-scratch runs at architecture 1, which took about 80 minutes each at the time.
