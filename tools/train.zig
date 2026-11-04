@@ -2,7 +2,7 @@
 //!
 //! Usage: ocrz-train --fonts DIR [--fonts DIR ...] [--font-list FILE ...] --corpus DIR --out MODEL
 //!                   [--font-weight CATEGORY=N ...]
-//!                   [--threads N] [--batch N] [--steps N] [--lr X] [--seed N]
+//!                   [--threads N] [--batch N] [--steps N] [--lr X] [--seed N] [--init-seed N]
 //!                   [--eval-every N] [--eval-size N] [--resume MODEL]
 //!                   [--device cpu|gpu] [--gpu-columns N] [--set OPTION=VALUE ...]
 //!
@@ -51,6 +51,10 @@ const Config = struct {
 	learning_rate: f32 = 1e-3,
 	warmup: u64 = 500,
 	seed: u64 = 1,
+	/// Seed of the starting weights (--init-seed); null: --seed. --seed alone drives the
+	/// samples, so a run can share another run's start (and so, likely, its CTC timing)
+	/// while seeing other data.
+	init_seed: ?u64 = null,
 	eval_every: u64 = 250,
 	eval_size: usize = 200,
 	clip: f32 = 5,
@@ -63,7 +67,7 @@ const Config = struct {
 fn usage() noreturn {
 	std.debug.print(
 		\\usage: ocrz-train --fonts DIR [--fonts DIR ...] --corpus DIR --out MODEL
-		\\                  [--threads N] [--batch N] [--steps N] [--lr X] [--seed N]
+		\\                  [--threads N] [--batch N] [--steps N] [--lr X] [--seed N] [--init-seed N]
 		\\                  [--eval-every N] [--eval-size N] [--warmup N] [--resume MODEL]
 		\\                  [--architecture 1|2] [--device cpu|gpu] [--gpu-columns N]
 		\\                  [--set OPTION=VALUE ...]   (sample options, e.g. profile.bilevel=0)
@@ -111,6 +115,8 @@ fn parseArgs(arena: Allocator, args: []const [:0]const u8) !Config {
 			config.learning_rate = try std.fmt.parseFloat(f32, value);
 		} else if (std.mem.eql(u8, flag, "--seed")) {
 			config.seed = try std.fmt.parseInt(u64, value, 10);
+		} else if (std.mem.eql(u8, flag, "--init-seed")) {
+			config.init_seed = try std.fmt.parseInt(u64, value, 10);
 		} else if (std.mem.eql(u8, flag, "--eval-every")) {
 			config.eval_every = try std.fmt.parseInt(u64, value, 10);
 		} else if (std.mem.eql(u8, flag, "--eval-size")) {
@@ -157,6 +163,10 @@ fn loadRealLines(arena: Allocator, io: std.Io, dirs: []const []const u8) ![]samp
 		}
 	}
 	return lines.items;
+}
+
+fn initSeed(config: Config) u64 {
+	return config.init_seed orelse config.seed;
 }
 
 fn sampleSeed(seed: u64, step: u64, index: u64) u64 {
@@ -424,7 +434,7 @@ pub fn main(init: std.process.Init) !void {
 		start_step = loaded.meta.steps;
 		std.debug.print("resumed from {s} at step {d}\n", .{ path, start_step });
 	} else {
-		var prng = std.Random.DefaultPrng.init(config.seed);
+		var prng = std.Random.DefaultPrng.init(initSeed(config));
 		model.initParameters(f32, architecture, prng.random(), params);
 	}
 
@@ -527,6 +537,22 @@ pub fn main(init: std.process.Init) !void {
 // ── Tests ───────────────────────────────────────────────────────────
 
 const testing = std.testing;
+
+test "--init-seed seeds the starting weights apart from the data; it defaults to --seed" {
+	var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+	defer arena_state.deinit();
+	const arena = arena_state.allocator();
+	const base = [_][:0]const u8{ "ocrz-train", "--fonts", "f", "--corpus", "c", "--out", "o", "--seed", "38" };
+	const one = try parseArgs(arena, &base);
+	try testing.expectEqual(@as(u64, 38), one.seed);
+	try testing.expectEqual(@as(u64, 38), initSeed(one));
+	const two = try parseArgs(arena, &(base ++ [_][:0]const u8{ "--init-seed", "31" }));
+	try testing.expectEqual(@as(u64, 38), two.seed);
+	try testing.expectEqual(@as(u64, 31), initSeed(two));
+	// Given before --seed it still holds.
+	const three = try parseArgs(arena, &[_][:0]const u8{ "ocrz-train", "--init-seed", "31", "--fonts", "f", "--corpus", "c", "--out", "o", "--seed", "38" });
+	try testing.expectEqual(@as(u64, 31), initSeed(three));
+}
 
 test "re-rendering a GPU batch reuses the worker's memory for that buffer" {
 	// Rendered samples are freed by the main thread after the GPU step. With a
