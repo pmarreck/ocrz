@@ -2019,3 +2019,37 @@ that keep full-a13r's timing by construction are fine-tunes of full-a13r
 itself; the next screen trains those (2,000 steps from full-a13r, seeds 36
 and 37, a matched control against real_fraction 0.3 with heavier line
 damage), scoring each alone and the seed-36 control as a fifth model.
+
+### Screen: anneal fine-tunes of full-a13r, and a fine-tuned fifth model
+
+2,000-step fine-tunes of full-a13r (16,500 -> 18,500 steps, the tail of
+the cosine schedule, lr about 1.3e-4), full-a13r's recipe with data seeds
+36 and 37: a control, and an anneal with real_fraction 0.3 and heavier line
+damage (ink_spread and ink_erosion 0.3, low_resolution 0.5, bleed 0.35,
+curl 0.35). Reader b436406, weight 0.12; anneal against its own seed's
+control (eval-compare --vary model):
+
+| Anneal against control | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| seed 36 | -0.085 (p 0.0001) | -0.047 (p 0.0001) | +0.041 (p 0.0001) | -0.028 (p 0.33) |
+| seed 37 | -0.232 (p 0.0001) | -0.067 (p 0.0001) | -0.049 (p 0.003) | -0.008 (p 0.50) |
+
+Against full-a13r alone (11.025 / 4.900 / 2.737 / 0.938), ft13-ann-s37 is
+-0.113 / -0.119 / -0.039 / -0.023, all significant (p 0.05 or lower);
+ft13-ann-s36 is -0.233 historical with the rest not significant. The
+controls themselves move historical by -0.148 (seed 36) and +0.119 (seed
+37): fine-tuning seed alone is worth about 0.1 point there, so single-seed
+screens on historical need both seeds. Adopted under the program's rule:
+historical and BHL gain on both seeds, UNLV splits.
+
+The seed-36 control as a fifth model (quad + ft13-ctl-s36): -0.055
+historical (p 0.0001), -0.008 BHL (p 0.02), -0.009 UNLV (p 0.006), NOD
+0.000. A fine-tune keeps its parent's timing, as expected, and gains a
+little; it stays close to its parent, so it adds less than an independent
+seed that happens to share the timing (full-a13s33 as a fourth model:
+-0.139 historical).
+
+Next: anneal every ensemble member from its own weights (each keeps its
+own timing), and partners from full-a13r's starting weights with other
+data (--init-seed, 1f851fe), which may keep the timing while differing
+more than a fine-tune.
