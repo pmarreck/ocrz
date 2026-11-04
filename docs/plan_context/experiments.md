@@ -2110,3 +2110,30 @@ annealing the main model alone does on historical. Adopted under the
 program's rule: two sets gain, none loses significantly. The partner
 anneals are one seed each; the main model's anneal held on two seeds.
 quad-ann becomes the base for later ensemble comparisons.
+
+### 6,000-step fine-tunes: anneal on two seeds, and the 6k control as main or fifth model
+
+Matched 6,000-step fine-tunes of full-a13r (16,500 -> 22,500), data seeds
+38 and 39: controls on full-a13r's recipe and anneals with real_fraction 0.3
+and the heavier line damage. Reader b436406, weight 0.12.
+
+| Run | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| ft13-ctl6k-s38 alone, against full-a13r | -0.091 (p 0.0001) | -0.005 (p 0.85) | -0.063 (p 0.001) | +0.012 (p 0.94) |
+| ft13-ctl6k-s39 alone, against full-a13r | +0.235 (p 0.0001) | +0.126 (p 0.0001) | +0.037 (p 0.0004) | +0.024 (p 0.01) |
+| ft13-ann6k-s38 against its control | -0.085 (p 0.0008) | -0.053 (p 0.0001) | +0.072 (p 0.0001) | +0.008 (p 0.98) |
+| ft13-ann6k-s39 against its control | -0.287 (p 0.0001) | -0.144 (p 0.0001) | -0.047 (p 0.0001) | +0.008 (p 0.93) |
+| ft13-ann6k-s38 alone, against full-a13r | -0.176 (p 0.0001) | -0.058 (p 0.0001) | +0.009 (p 0.51) | +0.020 (p 0.04) |
+| ft13-ann6k-s39 alone, against full-a13r | -0.052 (p 0.05) | -0.019 (p 0.01) | -0.010 (p 0.47) | +0.032 (p 0.21) |
+| ft13-ctl6k-s38 as the quad's main model | -0.058 (p 0.0001) | -0.004 (p 0.64) | -0.009 (p 0.49) | +0.014 (p 0.26) |
+| quad-ann + ft13-ctl6k-s38, against quad-ann | -0.003 (p 0.80) | +0.002 (p 0.51) | -0.012 (p 0.002) | +0.024 (p 0.83) |
+
+The control's gain at seed 38 was the fine-tuning seed: seed 39 loses on
+every set, a spread of 0.33 points on historical between two seeds of the
+same recipe. The anneal again beats its control on historical and BHL on
+both seeds, with UNLV split, as at 2,000 steps, and it ends no better than
+the 2,000-step anneals (ft13-ann-s36 -0.233, ft13-ann-s37 -0.113 historical
+against full-a13r): 2,000 steps are enough. On top of quad-ann a fifth
+model adds only UNLV -0.012, not worth a quarter more recognition time.
+Longer fine-tunes are not pursued; next, a second seed for the partner
+anneals (series-ann36.sh), since quad-ann was adopted on one.
