@@ -201,7 +201,63 @@ pub fn join(allocator: std.mem.Allocator, a: []const LineCount, b: []const LineC
 	return out;
 }
 
+/// Pools several A/B comparisons of the same lines (two training seeds, each
+/// against its own control) into one: each line's reference length and edit
+/// counts are summed over the runs, so the pooled CERs are the runs' mean and
+/// the paired tests treat the line's mean difference as the unit. The lines
+/// stay the resampling unit; the spread between training runs is not in the
+/// interval (that is what requiring every run to agree is for). Every file must
+/// cover the lines of `a[0]` with the same reference lengths.
+pub fn joinPooled(allocator: std.mem.Allocator, a: []const []const LineCount, b: []const []const LineCount) ![]Pair {
+	if (a.len == 0 or a.len != b.len) return error.UnpairedRuns;
+	const out = try join(allocator, a[0], b[0]);
+	errdefer allocator.free(out);
+	for (a[1..], b[1..]) |ai, bi| {
+		// Joining each against a[0] checks its lines and lengths and orders it like `out`.
+		const ja = try join(allocator, a[0], ai);
+		defer allocator.free(ja);
+		const jb = try join(allocator, a[0], bi);
+		defer allocator.free(jb);
+		for (out, ja, jb) |*p, x, y| {
+			p.ref += x.ref;
+			p.a += x.b;
+			p.b += y.b;
+		}
+	}
+	return out;
+}
+
 const testing = std.testing;
+
+test "pooled runs sum each line's counts: the mean of the runs' CERs and differences" {
+	const a1 = [_]LineCount{ .{ .line = "x", .ref = 10, .edits = 1 }, .{ .line = "y", .ref = 20, .edits = 2 } };
+	const b1 = [_]LineCount{ .{ .line = "y", .ref = 20, .edits = 5 }, .{ .line = "x", .ref = 10, .edits = 0 } };
+	const a2 = [_]LineCount{ .{ .line = "y", .ref = 20, .edits = 4 }, .{ .line = "x", .ref = 10, .edits = 3 } };
+	const b2 = [_]LineCount{ .{ .line = "x", .ref = 10, .edits = 3 }, .{ .line = "y", .ref = 20, .edits = 1 } };
+	const pooled = try joinPooled(testing.allocator, &.{ &a1, &a2 }, &.{ &b1, &b2 });
+	defer testing.allocator.free(pooled);
+	// Ordered like a1: x then y.
+	try testing.expectEqual(Pair{ .ref = 20, .a = 4, .b = 3 }, pooled[0]);
+	try testing.expectEqual(Pair{ .ref = 40, .a = 6, .b = 6 }, pooled[1]);
+	// Run 1: B - A = +2/30; run 2: -3/30; pooled: the mean, -0.5/30.
+	try testing.expectApproxEqAbs(@as(f64, -0.5 / 30.0), corpusDelta(pooled), 1e-12);
+	// One run pools to the plain join.
+	const one = try joinPooled(testing.allocator, &.{&a1}, &.{&b1});
+	defer testing.allocator.free(one);
+	const plain = try join(testing.allocator, &a1, &b1);
+	defer testing.allocator.free(plain);
+	try testing.expectEqualSlices(Pair, plain, one);
+}
+
+test "pooling refuses runs over other lines, and unpaired runs" {
+	const a1 = [_]LineCount{ .{ .line = "x", .ref = 10, .edits = 1 }, .{ .line = "y", .ref = 20, .edits = 2 } };
+	const other = [_]LineCount{ .{ .line = "x", .ref = 10, .edits = 1 }, .{ .line = "z", .ref = 20, .edits = 2 } };
+	const longer = [_]LineCount{ .{ .line = "x", .ref = 11, .edits = 1 }, .{ .line = "y", .ref = 20, .edits = 2 } };
+	try testing.expectError(error.LineSetsDiffer, joinPooled(testing.allocator, &.{ &a1, &a1 }, &.{ &a1, &other }));
+	try testing.expectError(error.ReferenceLengthsDiffer, joinPooled(testing.allocator, &.{ &a1, &longer }, &.{ &a1, &a1 }));
+	try testing.expectError(error.UnpairedRuns, joinPooled(testing.allocator, &.{ &a1, &a1 }, &.{&a1}));
+	try testing.expectError(error.UnpairedRuns, joinPooled(testing.allocator, &.{}, &.{}));
+}
 
 test "line counts format sorted by id and parse back" {
 	var counts = [_]LineCount{ .{ .line = "p2_l1", .ref = 40, .edits = 3 }, .{ .line = "p1_l9", .ref = 12, .edits = 0 } };

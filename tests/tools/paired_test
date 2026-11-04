@@ -30,6 +30,21 @@ expect "different line sets fail" "$?" "1"
 expect "and say why" "$(grep -c LineSetsDiffer "$work/err")" "1"
 human="$("$PAIRED" "$work/a.tsv" "$work/b.tsv" 2> /dev/null)"
 expect "human output names the interval" "$(grep -c '95% CI' <<< "$human")" "1"
+# Pooling: a second A/B pair (another training seed) whose B is 2 better on every line.
+printf 'line\tref_chars\tedits\nl2\t40\t3\nl1\t40\t5\nl3\t40\t4\n' > "$work/a2.tsv"
+printf 'line\tref_chars\tedits\nl1\t40\t3\nl2\t40\t1\nl3\t40\t2\n' > "$work/b2.tsv"
+pooled="$("$PAIRED" --json "$work/a.tsv" "$work/b.tsv" "$work/a2.tsv" "$work/b2.tsv" 2> "$work/err")"
+expect "pooled: exit status" "$?" "0"
+expect "pooled: the mean of +0.05 and -0.05, over the same lines" "$(jq -r '"\(.delta) \(.lines) \(.runs)"' <<< "$pooled")" "0 3 2"
+expect "pooled: CERs are the runs' mean (3/120 and 12/120; 9/120 and 6/120)" "$(jq -r '"\(.cer_a) \(.cer_b)"' <<< "$pooled")" "0.0625 0.0625"
+twice="$("$PAIRED" --json "$work/a.tsv" "$work/b.tsv" "$work/a.tsv" "$work/b.tsv")"
+expect "pooling a run with itself keeps its difference and interval" "$(jq -r '"\(.delta) \(.ci_low) \(.ci_high)"' <<< "$twice")" "0.05 0.05 0.05"
+expect "pooled human output says so" "$("$PAIRED" "$work/a.tsv" "$work/b.tsv" "$work/a2.tsv" "$work/b2.tsv" | grep -c ', pooled over 2 runs$')" "1"
+expect "one pair says nothing of pooling" "$(grep -c pooled <<< "$human")" "0"
+"$PAIRED" "$work/a.tsv" "$work/b.tsv" "$work/a2.tsv" > /dev/null 2>&1
+expect "an unpaired file is a usage error" "$?" "2"
+"$PAIRED" "$work/a.tsv" "$work/b.tsv" "$work/a2.tsv" "$work/short.tsv" > /dev/null 2> "$work/err"
+expect "a run over other lines fails" "$?:$(grep -c LineSetsDiffer "$work/err")" "1:1"
 "$PAIRED" --help > "$work/help" 2>&1
 expect "help" "$(grep -c 'usage: ocrz-paired' "$work/help")" "1"
 [[ $failures -eq 0 ]]
