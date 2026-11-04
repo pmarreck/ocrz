@@ -2231,3 +2231,38 @@ Standing under the amended rule:
   seeds. Partner controls are queued after the curriculum runs.
 - The curriculum runs already follow it: two seeds, each against the
   same-seed full run, with the caveat of the earlier trainer build.
+
+### The loss gate as non-inferiority, pooled over seeds (SCS 2026-11-04)
+
+Rule 3 above required a significant loss before a set blocked adoption,
+which a small set cannot show. NOD (322 pages, about 4,200 errors) passed a
+fifth model that made it 2.79% worse (95% CI -1.18% to +9.76%, p 0.83). The
+gate now asks the opposite question: a set passes only when its data rule
+out a loss larger than the set's margin, that is, when the upper end of the
+95% interval of the relative change is under the margin.
+
+- Margin: 1%, or the set's resolution where that is wider. The resolution is
+  measured as the median relative half-width of the 95% interval over 15
+  model comparisons made today. Results: historical 0.38%, BHL 0.33%, UNLV
+  0.99%, NOD 2.06%. So the margin is 1% for historical, BHL and UNLV, and
+  2.5% for NOD.
+- Two seeds are pooled before testing (ocrz-paired with several A/B pairs,
+  cmp4 --and). Each line's counts are summed over the runs, so the CERs are
+  the runs' mean. The lines stay the resampling unit, so the interval holds
+  the line sampling only. The spread between training runs is handled by
+  requiring both seeds to gain (rule 2), not by the interval.
+- The NOD noise variants (blur, weak ink, watermark, scribbles, ink stains;
+  bilevel blur, weak ink, salt and pepper) join as a fifth set (nodxeval).
+  Each page's counts are summed over the eight variants, so the 322 pages
+  stay the unit and the variants do not pose as independent text. Its
+  margin starts at 1%, to be checked against its measured resolution.
+
+Two cases under the new gate:
+
+| Pooled comparison | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| 2,000-step anneal against control, seeds 36 + 37 | -1.45% (to -1.13%) | -1.17% (to -0.92%) | -0.15% (to +0.37%) | -1.94% (to +0.64%) |
+| quad-ann + quad-ann36 against the original quad | -2.56% (to -2.23%) | -0.80% (to -0.25%) | +0.68% (to +1.61%), loss not ruled out | -0.35% (to +0.82%) |
+
+The main model's anneal passes every gate. The ensemble anneal fails the
+UNLV gate and still lacks matched partner controls (series-ctl.sh).
