@@ -2137,3 +2137,22 @@ against full-a13r): 2,000 steps are enough. On top of quad-ann a fifth
 model adds only UNLV -0.012, not worth a quarter more recognition time.
 Longer fine-tunes are not pursued; next, a second seed for the partner
 anneals (series-ann36.sh), since quad-ann was adopted on one.
+
+### Second seed for the partner anneals (quad-ann36)
+
+The same partner anneals with data seed 36 (ann36-s32, ann36-s33,
+ann36-sw13r2; held-out 7.15%, 6.82%, 8.12%), with ft13-ann-s36 as main.
+Reader b436406, weight 0.12:
+
+| Run | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| quad-ann36 against quad-b436 | -0.233 (p 0.0001) | +0.009 (p 0.48) | +0.029 (p 0.02) | 0.000 (p 1.0) |
+| quad-ann36 against quad-ann | +0.048 (p 0.0004) | +0.093 (p 0.0001) | +0.022 (p 0.04) | +0.006 (p 0.38) |
+
+The historical gain holds on the second seed (-0.281 and -0.233); the BHL
+gain does not (-0.083 and +0.009), and seed 36 costs UNLV 0.029. Annealing
+the whole ensemble is a historical-print gain on both seeds and roughly
+neutral elsewhere. quad-ann (seed 37) stays the base, the better of the two
+on every set; picking it among two seeds on the tuning sets is a mild
+selection, so its margin over the original quad is probably a little
+optimistic, and only a holdout look would settle that.
