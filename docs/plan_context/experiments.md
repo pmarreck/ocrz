@@ -2266,3 +2266,34 @@ Two cases under the new gate:
 
 The main model's anneal passes every gate. The ensemble anneal fails the
 UNLV gate and still lacks matched partner controls (series-ctl.sh).
+
+### Audit: earlier training adoptions under the amended rule
+
+Eleven training changes were adopted in this file; only the main-model
+anneal passes the amended rule as it stands. Every recipe screen was a
+2,000-step fine-tune of full-a13 (the older recipe), so "matched" means the
+same seed and start; whether the trainer build matched is unclear. The
+adoptions that fail and still matter, most at stake first:
+
+| Adoption (in full-a13r's recipe unless noted) | Fails on |
+|---|---|
+| GT4HistOCR real lines | UNLV loses on both seeds (+0.056 p 0.029, +0.060 p 0.025, about +2% relative); the adopted weight-2 version has one seed |
+| The combined recipe (sw17-r2, so full-a13r) | one seed; never matched at full length or at 32 pixels |
+| Architecture 13 | one seed, against ft-expanded rather than a matched control |
+| long_s 0.3 | BHL and UNLV never scored; Tapuscorpus +0.135 on seed 32 |
+| letter_spaced 0.03 with upper_fraction 0.15 | historical and BHL never scored; tested only as a pair |
+| typewriter_strikes 0.5 | UNLV significant on one seed only (p 0.13 and 0.0001); historical and BHL never scored |
+| quad-ann (ensemble base, not recipe) | no partner controls; UNLV loss not ruled out |
+| Freie Fraktur faces at weight 2 | one seed |
+| Straight quotes for typewriter faces (sampler) | NOD +0.062 (p 0.0001), about +4.4% relative, over NOD's 2.5% margin |
+
+The relative figures are arithmetic on the recorded points. The older
+adoptions recorded in real-scan-accuracy.md (framing off, selection-v1
+fonts, the 45 books, real_fraction 0.1 with BnL lines, small_caps 0.1) are
+not yet audited. About 30 reader, layout, decoder and LM-weight changes are
+exempt.
+
+Where the screen models still exist, the never-scored sets can be scored
+without training. Second seeds are cheap for the fine-tune screens (about
+25 minutes each) and expensive for the full-length recipe and architecture
+(about 2.5 hours a run).
