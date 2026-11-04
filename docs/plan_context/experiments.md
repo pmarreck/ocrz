@@ -2085,3 +2085,28 @@ historical and UNLV, and as a fifth model gains on three sets (NOD flat),
 more than the 2,000-step control did (-0.055 / -0.008 / -0.009). Next: a
 matched anneal at 6,000 steps with a second seed of both (series-6k.sh),
 and ft13-ctl6k-s38 as the quad's main model in place of full-a13r.
+
+### Every ensemble member annealed from its own weights (quad-ann)
+
+Each partner annealed as ft13-ann-s37 was from full-a13r, from its own
+weights so it keeps its own timing: ann-s32 from full-a13s32 and ann-s33
+from full-a13s33 (16,500 -> 18,500 steps), ann-sw13r2 from sw13-r2 (6,000
+-> 8,000, so its tail runs at about 2.4e-4 against 1.3e-4); data seed 37,
+real_fraction 0.3 and the heavier line damage. Synthetic held-out CER rises
+with the heavier damage (6.86%, 6.68%, 8.00%; ft13-ann-s37 6.95%), as it
+did for ft13-ann-s37 against its control's 5.34%, so it says nothing about
+real pages here. Reader b436406, weight 0.12, against the quad (quad-b436:
+10.164 / 4.757 / 2.649 / 0.855):
+
+| Run | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| ft13-ann-s37 as main, original partners | -0.071 (p 0.0001) | -0.042 (p 0.0001) | -0.011 (p 0.09) | -0.001 (p 0.76) |
+| all four annealed (quad-ann) | -0.281 (p 0.0001) | -0.083 (p 0.0001) | +0.008 (p 0.63) | -0.006 (p 0.31) |
+
+quad-ann reads historical tuning at 9.883% and BHL at 4.673%, the best
+four-model results so far, at the quad's reading time (same architecture,
+same number of models). Annealing the partners adds about three times what
+annealing the main model alone does on historical. Adopted under the
+program's rule: two sets gain, none loses significantly. The partner
+anneals are one seed each; the main model's anneal held on two seeds.
+quad-ann becomes the base for later ensemble comparisons.
