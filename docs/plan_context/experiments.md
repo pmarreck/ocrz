@@ -2188,3 +2188,46 @@ activations would have to be quantized each layer. So expect at most about
 x86 VNNI) do four times the f32 rate per instruction and are where int8
 pays. The macOS arm64 target is the case worth building it for, measured
 there.
+
+## Adoption rule, amended (SCS 2026-11-04)
+
+The paired test asks whether a difference would survive another sample of
+test lines; it does not ask whether another training run would reproduce
+it. Tonight's controls put that run-to-run spread at 0.27-0.33 points on
+historical tuning (ft13-ctl-s36 against -s37; ft13-ctl6k-s38 against -s39,
+which beat and lost to full-a13r at p 0.0001 each), larger than most of the
+effects screened. The rule is now:
+
+1. A training change (recipe, schedule, data) needs two training seeds,
+   each scored against its own matched control: same seed, start, trainer
+   and step count, without the change.
+2. A set counts as a gain only when both seeds gain on it significantly
+   (paired line test, p < 0.05). The effect reported is the two-seed mean.
+3. Changes are measured relative to the errors that remain: r = ln(B/A),
+   printed by cmp4 as 100 r percent with its interval (the points interval
+   over A). Removing a given share of errors counts the same at 10% as at
+   1%, and near 100% accuracy r is almost the change in the log-odds of
+   reading a character right. A set whose two-seed mean is a significant
+   loss of more than 1% relative blocks adoption. cmp4 marks LOSS OVER 1%
+   on each single comparison that crosses the bound.
+4. Decoder, layout and reader settings involve no training. One run and
+   the line test remain the right check for them.
+5. Choosing the better of two seeds' models is a model choice, not
+   evidence for the recipe. Only the holdout judges a model we ship.
+
+In points, tonight's quad-ann36 looked like a large historical gain with
+negligible losses elsewhere. In relative terms the historical gain is
+-2.32%, BHL is +0.19%, and UNLV is +1.09%, a flagged loss. The 6,000-step
+fifth model's NOD loss (+0.024 points) is +2.79%, larger in relative terms
+than the historical gain.
+
+Standing under the amended rule:
+
+- Annealing the main model (2,000 and 6,000 steps) passes on historical and
+  BHL (both seeds against matched controls).
+- Annealing the whole ensemble (quad-ann) does not qualify yet: there are
+  no matched controls for the partners (2,000 more steps without the
+  heavier damage), and BHL does not replicate. Historical holds on both
+  seeds. Partner controls are queued after the curriculum runs.
+- The curriculum runs already follow it: two seeds, each against the
+  same-seed full run, with the caveat of the earlier trainer build.
