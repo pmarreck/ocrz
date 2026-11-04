@@ -2156,3 +2156,35 @@ neutral elsewhere. quad-ann (seed 37) stays the base, the better of the two
 on every set; picking it among two seeds on the tuning sets is a mild
 selection, so its margin over the original quad is probably a little
 optimistic, and only a holdout look would settle that.
+
+### How close the f32 kernel runs to peak (before int8)
+
+A scratch single-thread benchmark of src/nn/gemm.zig (ReleaseFast,
+x86_64_v3, one pinned core of the 64-core Zen 2 development machine, best of
+15) at architecture 13's shapes for a 32 x 800 line:
+
+| GEMM | M | K | N | ms | GFLOP/s |
+|---|---|---|---|---|---|
+| conv1 | 48 | 9 | 25,600 | 0.38-0.58 | 38-58 |
+| conv2 | 96 | 432 | 6,400 | 5.1 | 103 |
+| conv3 | 144 | 864 | 1,600 | 3.7 | 108 |
+| conv4 | 144 | 1,296 | 1,600 | 5.7 | 105 |
+| conv5 | 192 | 1,296 | 800 | 3.7 | 108 |
+| temporal (each of two) | 384 | 1,920 | 200 | 3.0 | 99 |
+| output | 200 | 384 | 200 | 0.3 | 98 |
+
+About 104 GFLOP/s overall, about 25 ms of GEMM per line with both temporal
+layers. Two 256-bit FMA pipes give 32 single-precision FLOP a cycle, so the
+kernel runs at roughly 75-95% of peak depending on the clock it holds
+(3.5-4.3 GHz). Only conv1 (K = 9) is far from peak, and it is 2% of the
+work.
+
+What int8 can gain therefore depends on the machine. This CPU has AVX2 but
+no VNNI. By published instruction tables (not measured here), its 8-bit
+multiply-add (vpmaddubsw) does twice the multiply-accumulates of an f32 FMA
+per instruction, but it needs a second instruction to widen to 32 bits, and
+activations would have to be quantized each layer. So expect at most about
+1.3-1.5x on this machine. Machines with an int8 dot product (arm64 sdot,
+x86 VNNI) do four times the f32 rate per instruction and are where int8
+pays. The macOS arm64 target is the case worth building it for, measured
+there.
