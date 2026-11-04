@@ -42,6 +42,10 @@ const Config = struct {
 	real_dirs: std.ArrayList([]const u8) = .empty,
 	/// `--set path=value` overrides of sample.Options (e.g. profile.bilevel=0).
 	sets: std.ArrayList([]const u8) = .empty,
+	/// `--set-at STEP:path=value`: a `--set` that takes effect from training step STEP on
+	/// (a damage curriculum, or an anneal inside one run); the latest step wins. Held-out
+	/// evaluation keeps the `--set` options so its numbers stay comparable across a run.
+	set_at: std.ArrayList(StepSet) = .empty,
 	corpus_dir: ?[]const u8 = null,
 	out: ?[]const u8 = null,
 	resume_from: ?[]const u8 = null,
@@ -71,6 +75,7 @@ fn usage() noreturn {
 		\\                  [--eval-every N] [--eval-size N] [--warmup N] [--resume MODEL]
 		\\                  [--architecture 1|2] [--device cpu|gpu] [--gpu-columns N]
 		\\                  [--set OPTION=VALUE ...]   (sample options, e.g. profile.bilevel=0)
+		\\                  [--set-at STEP:OPTION=VALUE ...]   (a --set from training step STEP on)
 		\\                  [--real DIR ...]   (scanned lines; share set by --set real_fraction=F)
 		\\                  [--font-list FILE ...]   (tools/select-fonts selection; with or instead of --fonts)
 		\\                  [--font-weight CATEGORY=N ...]   (copies of each listed font of a category; default 1)
@@ -125,6 +130,8 @@ fn parseArgs(arena: Allocator, args: []const [:0]const u8) !Config {
 			config.gpu_profile = std.mem.eql(u8, value, "true") or std.mem.eql(u8, value, "1");
 		} else if (std.mem.eql(u8, flag, "--set")) {
 			try config.sets.append(arena, value);
+		} else if (std.mem.eql(u8, flag, "--set-at")) {
+			try config.set_at.append(arena, try parseStepSet(value));
 		} else if (std.mem.eql(u8, flag, "--architecture")) {
 			config.architecture = try std.fmt.parseInt(u16, value, 10);
 		} else if (std.mem.eql(u8, flag, "--device")) {
@@ -167,6 +174,54 @@ fn loadRealLines(arena: Allocator, io: std.Io, dirs: []const []const u8) ![]samp
 
 fn initSeed(config: Config) u64 {
 	return config.init_seed orelse config.seed;
+}
+
+const StepSet = struct { step: u64, assignment: []const u8 };
+
+fn parseStepSet(value: []const u8) !StepSet {
+	const colon = std.mem.indexOfScalar(u8, value, ':') orelse return error.InvalidSetAt;
+	const assignment = value[colon + 1 ..];
+	// height and max_width are scaled to the architecture once at startup, so a
+	// later change would skip that scaling.
+	for ([_][]const u8{ "height=", "max_width=" }) |unscaled| {
+		if (std.mem.startsWith(u8, assignment, unscaled)) return error.UnscaledOption;
+	}
+	return .{ .step = try std.fmt.parseInt(u64, value[0..colon], 10), .assignment = assignment };
+}
+
+/// The sample options for training step `step`: `base` (the --set options) with
+/// every --set-at whose step has been reached, applied in step order so the
+/// latest step wins (argument order among equal steps).
+fn optionsAt(base: sample.Options, set_at: []const StepSet, step: u64) overrides.Error!sample.Options {
+	var options = base;
+	var applied: u64 = 0;
+	var floor: u64 = 0;
+	while (applied < set_at.len) {
+		// The smallest step at or above `floor` still due.
+		var next: ?u64 = null;
+		for (set_at) |s| {
+			if (s.step >= floor and s.step <= step and (next == null or s.step < next.?)) next = s.step;
+		}
+		const at = next orelse break;
+		for (set_at) |s| {
+			if (s.step == at) {
+				try overrides.apply(sample.Options, &options, s.assignment);
+				applied += 1;
+			}
+		}
+		floor = at + 1;
+	}
+	return options;
+}
+
+/// optionsAt for the training loop, which logs the options when a --set-at step begins.
+fn stepOptions(base: sample.Options, set_at: []const StepSet, step: u64) !sample.Options {
+	const options = try optionsAt(base, set_at, step);
+	for (set_at) |s| if (s.step == step) {
+		std.debug.print("sample options from step {d}: {any}\n", .{ step, options });
+		break;
+	};
+	return options;
 }
 
 fn sampleSeed(seed: u64, step: u64, index: u64) u64 {
@@ -362,10 +417,11 @@ fn evaluate(config: Config, params: []const f32, source: sample.Source, options:
 }
 
 /// Starts every worker on `step`: training, or rendering into `slots` if given.
-fn spawnWorkers(workers: []Worker, threads: []std.Thread, next: *std.atomic.Value(usize), step: u64, slots: ?[]?sample.Sample) !void {
+fn spawnWorkers(workers: []Worker, threads: []std.Thread, next: *std.atomic.Value(usize), step: u64, options: sample.Options, slots: ?[]?sample.Sample) !void {
 	next.store(0, .monotonic);
 	for (workers, threads) |*w, *t| {
 		w.step = step;
+		w.options = options;
 		w.rendered = slots;
 		t.* = try std.Thread.spawn(.{}, Worker.run, .{w});
 	}
@@ -420,6 +476,11 @@ pub fn main(init: std.process.Init) !void {
 	options.height = model.inputHeight(architecture);
 	options.max_width = options.max_width * options.height / ocrz.recognize.default_line_height;
 	if (config.sets.items.len > 0) std.debug.print("sample options: {any}\n", .{options});
+	// Refuse a bad --set-at now rather than at its step, hours into a run.
+	for (config.set_at.items) |s| _ = optionsAt(options, &.{s}, s.step) catch |err| {
+		std.debug.print("--set-at {d}:{s}: {s}\n", .{ s.step, s.assignment, @errorName(err) });
+		return err;
+	};
 
 	const params = try gpa.alloc(f32, model.parameterCount(architecture));
 	var start_step: u64 = 0;
@@ -474,11 +535,11 @@ pub fn main(init: std.process.Init) !void {
 		var failures: usize = 0;
 		if (rendered) |pair| {
 			if (step == start_step) {
-				try spawnWorkers(workers, threads, &next_sample, step, pair[step % 2]);
+				try spawnWorkers(workers, threads, &next_sample, step, try stepOptions(options, config.set_at.items, step), pair[step % 2]);
 				for (threads) |t| t.join();
 			}
 			const ahead = step + 1 < config.steps;
-			if (ahead) try spawnWorkers(workers, threads, &next_sample, step + 1, pair[(step + 1) % 2]);
+			if (ahead) try spawnWorkers(workers, threads, &next_sample, step + 1, try stepOptions(options, config.set_at.items, step + 1), pair[(step + 1) % 2]);
 			const gpu_start = std.Io.Timestamp.now(io, .awake);
 			const result = try gpuGradients(device.?, gpa, params, pair[step % 2], total_grad);
 			window_gpu_ns += gpu_start.durationTo(std.Io.Timestamp.now(io, .awake)).nanoseconds;
@@ -486,7 +547,7 @@ pub fn main(init: std.process.Init) !void {
 			loss_sum = result.loss;
 			failures = result.failures;
 		} else {
-			try spawnWorkers(workers, threads, &next_sample, step, null);
+			try spawnWorkers(workers, threads, &next_sample, step, try stepOptions(options, config.set_at.items, step), null);
 			for (workers, threads) |*w, t| {
 				t.join();
 				loss_sum += w.loss_sum;
@@ -552,6 +613,39 @@ test "--init-seed seeds the starting weights apart from the data; it defaults to
 	// Given before --seed it still holds.
 	const three = try parseArgs(arena, &[_][:0]const u8{ "ocrz-train", "--init-seed", "31", "--fonts", "f", "--corpus", "c", "--out", "o", "--seed", "38" });
 	try testing.expectEqual(@as(u64, 31), initSeed(three));
+}
+
+test "--set-at STEP:OPTION=VALUE is parsed; a malformed one is an error" {
+	var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+	defer arena_state.deinit();
+	const arena = arena_state.allocator();
+	const base = [_][:0]const u8{ "ocrz-train", "--fonts", "f", "--corpus", "c", "--out", "o" };
+	const one = try parseArgs(arena, &(base ++ [_][:0]const u8{ "--set-at", "2000:profile.bleed=0.35" }));
+	try testing.expectEqual(@as(usize, 1), one.set_at.items.len);
+	try testing.expectEqual(@as(u64, 2000), one.set_at.items[0].step);
+	try testing.expectEqualStrings("profile.bleed=0.35", one.set_at.items[0].assignment);
+	try testing.expectError(error.InvalidSetAt, parseArgs(arena, &(base ++ [_][:0]const u8{ "--set-at", "profile.bleed=0.35" })));
+	try testing.expectError(error.InvalidCharacter, parseArgs(arena, &(base ++ [_][:0]const u8{ "--set-at", "x:profile.bleed=0.35" })));
+	// The input height and width limit are scaled to the architecture once, at startup.
+	try testing.expectError(error.UnscaledOption, parseArgs(arena, &(base ++ [_][:0]const u8{ "--set-at", "10:max_width=900" })));
+}
+
+test "--set-at options apply from their step on, the latest step winning" {
+	const base: sample.Options = .{ .real_fraction = 0.1 };
+	const set_at = [_]StepSet{
+		.{ .step = 300, .assignment = "real_fraction=0.3" },
+		.{ .step = 100, .assignment = "real_fraction=0.2" },
+		.{ .step = 100, .assignment = "profile.bleed=0.35" },
+	};
+	try testing.expectEqual(@as(f32, 0.1), (try optionsAt(base, &set_at, 99)).real_fraction);
+	const at100 = try optionsAt(base, &set_at, 100);
+	try testing.expectEqual(@as(f32, 0.2), at100.real_fraction);
+	try testing.expectEqual(@as(f32, 0.35), at100.profile.bleed);
+	try testing.expectEqual(@as(f32, 0.2), (try optionsAt(base, &set_at, 299)).real_fraction);
+	try testing.expectEqual(@as(f32, 0.3), (try optionsAt(base, &set_at, 300)).real_fraction);
+	try testing.expectEqual(@as(f32, 0.3), (try optionsAt(base, &set_at, 100_000)).real_fraction);
+	// An unknown option is refused.
+	try testing.expectError(error.UnknownField, optionsAt(base, &[_]StepSet{.{ .step = 0, .assignment = "no_such=1" }}, 0));
 }
 
 test "re-rendering a GPU batch reuses the worker's memory for that buffer" {

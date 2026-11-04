@@ -83,7 +83,9 @@ With an NVIDIA GPU, build with `zig build tools -Dgpu=true` and add
 `--device gpu`: CPU threads render the lines and the GPU trains on them, about
 four times faster than 64 CPU threads on an RTX 3080 Ti (see `docs/gpu.md`).
 `--set OPTION=VALUE` overrides any training-data option for experiments, for
-example `--set profile.bilevel=0`.
+example `--set profile.bilevel=0`. `--set-at STEP:OPTION=VALUE` does the same
+from training step STEP on, for a staged curriculum or a final phase with
+heavier damage inside one run; held-out evaluation keeps the `--set` options.
 
 To train on every font installed on a machine: `ocrz-font-inventory scan`
 records each font's hash, name-table license fields and coverage,

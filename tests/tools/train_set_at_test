@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# ocrz-train --set-at STEP:OPTION=VALUE: the option takes effect from that
+# training step on (logged when the step begins), and a bad one is refused at
+# startup rather than hours into a run.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TRAIN="${OCRZ_TRAIN:-$ROOT/zig-out/bin/ocrz-train}"
+FONTS="${OCRZ_TEST_FONT_DIR:?run inside nix develop}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/train-set-at-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+mkdir -p "$work/corpus"
+for n in 1 2 3 4; do
+	printf 'It was the best of times, it was the worst of times, it was the age of wisdom, book %d.\n' "$n" > "$work/corpus/book$n.txt"
+done
+args=(--fonts "$FONTS" --corpus "$work/corpus" --threads 2 --batch 2 --eval-every 100 --eval-size 2 --warmup 1)
+
+"$TRAIN" "${args[@]}" --out "$work/m.ocrz" --steps 3 --set-at 2:profile.bleed=0.35 > "$work/out" 2> "$work/err"
+expect "exit status" "$?" "0"
+expect "the stage is logged once, at its step" "$(grep -c '^sample options from step 2: ' "$work/err")" "1"
+expect "with the option set" "$(grep '^sample options from step 2: ' "$work/err" | grep -c 'bleed = 0.35')" "1"
+expect "no stage line before it" "$(grep -c '^sample options from step [01]: ' "$work/err")" "0"
+
+"$TRAIN" "${args[@]}" --out "$work/bad.ocrz" --steps 12 --set-at 11:no_such_option=1 > /dev/null 2> "$work/bad.err"
+expect "an unknown option fails" "$?" "1"
+expect "naming it" "$(grep -c '^--set-at 11:no_such_option=1: UnknownField' "$work/bad.err")" "1"
+# Due at step 11 of 12: checked only when due, it would fail after the step-10 progress line.
+expect "before any step" "$(grep -c '^step ' "$work/bad.err")" "0"
+expect "and writes no model" "$([[ -e $work/bad.ocrz ]] && echo yes || echo no)" "no"
+"$TRAIN" "${args[@]}" --out "$work/bad.ocrz" --steps 3 --set-at bleed=1 > /dev/null 2>&1
+expect "no step is an error" "$?" "1"
+exit $((failures > 0))
