@@ -2346,3 +2346,25 @@ nodxeval read full-a13r (one-b436) and the four 2,000-step main-model fine-tunes
 - **Resolution:** the median relative half-width of the 95% interval over these five comparisons is about 0.30%, against 2.06% for NOD color alone. The eight variants are the same pages and text, but their errors differ enough to tighten the interval. The 1% margin stands.
 - **Caveat:** bilevel blur (09) reads at about 57% and supplies about 60% of nodx's errors. The set is therefore mostly a measure of reading badly blurred bilevel scans. A change that helps only the other seven variants moves nodx little. Per-variant CERs stay in the record for that reason.
 - **Anneal against control, pooled over seeds 36 and 37:** -0.45% (95% CI -0.67% to -0.24%). This rules out a loss, but the gain is not on both seeds: seed 36 gives 11.641% against 11.634%, while seed 37 gives 11.568% against 11.680%. So nodx does not count as a gain for the anneal under rule 2.
+
+### Audit rescoring: four recipe screens on all four sets (2026-11-04)
+
+The long_s, letter_spaced, upper_fraction and typewriter_strikes screens are 2,000-step fine-tunes of full-a13 against fa13-tw, on seeds 31 and 32. They were rescored on the four tuning sets with today's reader, b436406 at LM weight 0.12 (series-aud.sh). The table gives the relative change on each seed, with p; then the pooled change, with the upper end of its 95% interval in brackets.
+
+| Screen | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| long_s 0.3 | -10.31% (0.0001), -9.83% (0.0001); -10.07% | -0.53% (0.001), -0.81% (0.0001); -0.67% | -0.95% (0.012), -1.96% (0.0007); -1.47% | +0.09% (0.95), +3.65% (0.23); +1.81% [+5.24%] |
+| letter_spaced 0.03 | -2.82% (0.0001), -1.96% (0.0001); -2.39% | -1.82% (0.0001), -2.99% (0.0001); -2.39% | -1.17% (0.21), -3.58% (0.0001); -2.37% | -4.25% (0.005), +0.20% (0.98); -2.04% [+1.81%] |
+| upper_fraction 0.15 | -0.39% (0.0001), -0.09% (0.36); -0.24% | -0.73% (0.0001), -0.85% (0.0001); -0.79% | -1.28% (0.0001), -1.07% (0.0007); -1.18% | -2.30% (0.002), +2.99% (0.46); +0.29% [+3.68%] |
+| typewriter_strikes 0.5 | +0.85% (0.0001), +0.29% (0.0006); +0.57% [+0.70%] | -0.22% (0.015), -0.18% (0.094); -0.20% | -1.14% (0.001), -1.70% (0.0001); -1.44% | -1.43% (0.075), +1.65% (0.97); +0.00% [+3.03%] |
+
+Verdicts under the amended rule:
+
+- **letter_spaced 0.03 passes.** It gains on historical and BHL on both seeds, and every set rules out a loss beyond its margin.
+- **long_s 0.3 passes on three sets.** It gains on historical (about 10%), BHL and UNLV on both seeds. Two sets had never been scored, and now gain.
+- **upper_fraction 0.15 passes on three sets.** It gains on BHL and UNLV on both seeds.
+- **typewriter_strikes 0.5 passes on three sets.** It gains on UNLV on both seeds. It loses on historical on both seeds, but the pooled loss is under the 1% margin (upper end +0.70%).
+- **NOD blocks the last three.** Its point estimates are near zero (+1.81%, +0.29%, +0.00%), but none of the intervals rules out a loss over 2.5%.
+- **The NOD gate is too strict.** Pooled half-widths in these screens run from 2.4% to 3.0%, wider than the 2.06% median used to set the margin. With a 2.5% margin, a change that does nothing to NOD fails the gate most of the time. Two possible remedies: score these screens on nodx (series-audx.sh, queued), or enlarge NOD. Either way, SCS decides what the gate requires.
+
+The two screens still on one seed, Freie Fraktur faces and the GT4HistOCR real lines, are tested by ablation from today's recipe (series-abl.sh). Each is dropped from full-a13r for 2,000 steps on seeds 36 and 37, against the existing ft13-ctl-s36/37 controls: same start, steps and trainer build (21c1824). Their original driver and trainer build no longer exist, so a second seed of the original screens could not have been matched. The ablation asks whether each ingredient still earns its place in the shipped recipe. It does not measure its value from scratch.
