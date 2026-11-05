@@ -2421,3 +2421,20 @@ Full 16,500-step runs on full-a13r's recipe, with every damage probability at 1/
 Under the rule as written, the curriculum passes: UNLV gains significantly on both seeds, and every pooled interval rules out a loss beyond its set's margin. The historical result shows why that is not enough. The two seeds disagree by 6.7% relative, both significantly. Seed 32 loses 2.6% on historical, beyond the 1% margin, yet the pooled interval reads as a significant gain. This is the training-luck gap in the pooled gate (previous section), and it is larger for from-scratch runs than the fine-tune estimate there (about 0.4%). One pair cannot say whether the seed-32 loss belongs to the curriculum or to seed 32, but it cannot be ruled out either.
 
 Verdict: held, not adopted, until SCS decides the training-luck question. Under the proposed training-noise term, the historical interval from these two seeds alone would span several percent and could not rule out a 1% loss. The controls also used an earlier trainer build, which the reader's input record does not capture. nodx for the pair is queued (series-curx.sh).
+
+### Audit screens on nodx (2026-11-05)
+
+nodxeval for the four screens and their fa13-tw controls (series-audx.sh). Relative change on nodx per seed (31, 32), with p, then pooled with the upper end of its 95% interval:
+
+| Screen | Seed 31 | Seed 32 | Pooled [upper end] |
+|---|---|---|---|
+| long_s 0.3 | -0.42% (0.005) | -0.62% (0.0001) | -0.53% [-0.31%] |
+| letter_spaced 0.03 | **+0.90%** (0.003) | **-0.84%** (0.0001) | +0.04% [+0.52%] |
+| upper_fraction 0.15 | +0.42% (0.003) | +0.37% (0.001) | +0.40% [+0.61%] |
+| typewriter_strikes 0.5 | -0.02% (0.85) | +0.34% (0.0007) | +0.16% [+0.30%] |
+
+- **With nodx as the NOD gate and the rule as written,** all four screens pass. long_s also gains on nodx on both seeds. upper_fraction costs nodx about 0.4% on both seeds, inside the 1% margin.
+- **Training luck shows on nodx too.** letter_spaced moves nodx by +0.90% on one seed and -0.84% on the other, both significant. Over the five fine-tune experiments (these four and the anneal, whose nodx seeds gave +0.06% and -0.96%), nodx's training SD per seed is about 0.6%. That makes the training-only band for two pooled seeds about ±0.9%, three times nodx's line-sampling resolution.
+- **With the proposed training-noise term,** nodx upper ends become about: long_s +0.4%, letter_spaced +0.9%, upper_fraction +1.3%, typewriter_strikes +1.1%. long_s and letter_spaced pass. upper_fraction fails, and so does typewriter_strikes, which also fails historical.
+
+All four are already in full-a13r's recipe. If SCS adopts the training-noise term, the follow-up is a drop ablation of upper_fraction and typewriter_strikes, as series-abl.sh does for Fraktur and GT4HistOCR, not a new screen.
