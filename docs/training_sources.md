@@ -126,7 +126,7 @@ einer 1879); tools/prepare-gt4histocr leaves both books out.
 
 | Source | License | Use |
 |---|---|---|
-| BnL antiqua test and validation residues (lines 1 and 10 mod 19) | CC0-1.0 | Test and tuning sets |
+| BnL antiqua test and validation residues (lines 1 and 10 mod 19) | CC0-1.0 | Test and tuning sets; the validation lines inverted (light on dark) are the polarity test set, inv (2026-11-04) |
 | SCS's private scans (corpus/private, never committed) | Private | Valid-word comparison against Tesseract |
 | Tesseract 5.5.3 with tessdata_best eng, deu, fra, spa, lat, deu_latf and the Fraktur and Latin script models | Apache-2.0 | Reference engine |
 | Noisy OCR Dataset (NOD), Old Books: clean color and bilevel pages with ground truth (zenodo.org/records/5068735) | CC-BY-4.0 (attribution if results or data are published) | Out-of-source page-level test set |

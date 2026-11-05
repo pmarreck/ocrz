@@ -2315,6 +2315,22 @@ These training changes predate this file. Each was tested on one seed (31), and 
 
 Next, the five surviving models (run5, run6a, run6b, ft-current, ft-expanded) are rescored on the four tuning sets with today's reader (series-aud2.sh, CPU only). Each pair has one seed, so this shows whether today's sets see a loss, not whether a gain replicates. A second seed is worth its GPU time only where the rescoring shows a loss or leaves a gain in doubt. The polarity and real-line pairs are from-scratch runs at architecture 1, which took about 80 minutes each at the time.
 
+#### Rescoring on the four tuning sets (2026-11-04)
+
+Reader b436406 at LM weight 0.12, seed 31 only. The table gives the relative change, with the 95% interval of the relative change and p.
+
+| Change | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| Polarity 0.5 (run5 to run6a) | +0.02% (-0.42% to +0.46%, p 0.91) | -0.46% (-0.92% to +0.02%, p 0.055) | +0.35% (-1.22% to +1.84%, p 0.66) | **+8.71%** (+3.65% to +15.11%, p 0.0002) |
+| BnL real lines (run6a to run6b) | -46.58% (p 0.0001) | -16.93% (p 0.0001) | -6.66% (p 0.0001) | -22.18% (p 0.0001) |
+| Expanded fonts (ft-current to ft-expanded) | -2.65% (p 0.0001) | -5.93% (p 0.0001) | -1.35% (-3.17% to +0.27%, p 0.12) | -8.76% (p 0.0001) |
+
+- **BnL real lines:** the gain holds out of source, on all four sets. The historical (-47%), NOD (-22%) and BHL (-17%) changes are far beyond the run-to-run spread measured for from-scratch runs (0.27-0.33 points on BnL validation, about 5-6% relative). UNLV's -6.7% is about that spread, so it alone would not settle the question, but it is not a loss. The change passes on effect size, as framing and crops did, without a second seed. The in-source BnL figure overstated the gain, but not its direction.
+- **Expanded fonts:** gains on historical, BHL and NOD, and UNLV rules out a loss. The two seeds of each audit screen differ by up to 0.9% relative on historical, 1.2% on BHL and 5.3% on NOD. So the historical and BHL gains are well beyond seed noise; the NOD gain is not. The ingredient is already in the recipe and no set shows a loss, so a second seed would only confirm keeping it. None is queued.
+- **Polarity 0.5:** no gain on any of the four sets, as expected, since none of them has inverted text. NOD shows a significant loss (+8.71%, one seed). The capability it buys is real (inverted BnL lines at 83% CER without it, 6% with it, run 6). The trade is therefore the polarity rate, not whether to train on inverted lines at all.
+
+A second seed of the arch-1 pair would only re-measure an old architecture. Instead, series-pol.sh screens polarity 0.2 in today's recipe: 2,000-step fine-tunes of full-a13r on seeds 36 and 37, against ft13-ctl-s36/37 (polarity 0.5). They are scored on the four sets, nodx, and a new sixth comparison, inv: the 1,015 inverted BnL validation lines read one line each (evaltools/inveval). A lower rate is adopted only if NOD gains on both seeds and inv rules out a loss over 1%. A fine-tune starts from a model that already reads inverted lines, so it may understate how much capability a lower rate gives up over a full run. A pass therefore calls for a from-scratch confirmation before the recipe changes. The screen queues behind the ingredient ablations.
+
 ### Matched controls for the ensemble anneal (2026-11-04)
 
 Each partner (full-a13s32, sw13-r2, full-a13s33) was continued 2,000 steps on its anneal's seed without the heavier damage, for seeds 37 and 36. The controls are ctl37-* and ctl36-*, and the main model's control is ft13-ctl-s3N. Each control quad was scored against its anneal quad (series-ctl.sh). Relative change, with the 95% interval of the relative change in brackets:
