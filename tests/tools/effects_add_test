@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# tools/effects-add: one ledger row per experiment, seed and set, from two per-line files.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ADD="$ROOT/tools/effects-add"
+export OCRZ_PAIRED="${OCRZ_PAIRED:-$ROOT/zig-out/bin/ocrz-paired}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/effects-add-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/evals/hist" "$work/holdout"
+printf 'line\tref_chars\tedits\nl1\t40\t2\nl2\t40\t0\nl3\t40\t1\n' > "$work/evals/hist/ctl.tsv"
+printf 'line\tref_chars\tedits\nl3\t40\t3\nl1\t40\t4\nl2\t40\t2\n' > "$work/evals/hist/drop-x.tsv"   # every line +2
+printf 'line\tref_chars\tedits\nl1\t40\t0\nl2\t40\t0\nl3\t40\t0\n' > "$work/evals/hist/perfect.tsv"
+cp "$work/evals/hist/ctl.tsv" "$work/holdout/ctl.tsv"
+printf 'experiment\tstart\tsteps\tfactor\tfrom\tto\tnote\nabl-x\tfine-tune\t2000\tx\ton\toff\ttest\n' > "$work/factors.tsv"
+L="$work/effects.tsv"
+add() { "$ADD" --ledger "$L" --factors "$work/factors.tsv" "$@"; }
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+field() { awk -F'\t' -v r="$1" -v c="$2" 'NR == 1 { for (i = 1; i <= NF; i++) h[$i] = i } NR == r + 1 { print $h[c] }' "$L"; }
+
+add abl-x 36 hist "$work/evals/hist/ctl.tsv" "$work/evals/hist/drop-x.tsv" 2> "$work/err"
+expect "records a row" "$?" "0"
+expect "header then one row" "$(wc -l < "$L" | tr -d ' ')" "2"
+expect "header" "$(head -1 "$L")" "$(printf 'experiment\tseed\tset\ta\tb\tcer_a\tcer_b\trel_pct\trel_lo\trel_hi\tp\tlines')"
+expect "names from the files" "$(field 1 a) $(field 1 b)" "ctl drop-x"
+expect "CERs in percent" "$(field 1 cer_a) $(field 1 cer_b)" "2.5000 7.5000"
+expect "relative change is 100 ln(B/A)" "$(field 1 rel_pct)" "109.861"
+expect "constant shift: interval collapses" "$(field 1 rel_lo) $(field 1 rel_hi)" "109.861 109.861"
+expect "p and line count" "$(field 1 p | grep -cE '^[0-9.]+$') $(field 1 lines)" "1 3"
+expect "quiet stderr" "$(cat "$work/err")" ""
+
+add abl-x 36 hist "$work/evals/hist/ctl.tsv" "$work/evals/hist/drop-x.tsv" 2> "$work/err"
+expect "a duplicate experiment, seed and set fails" "$?" "1"
+expect "and says why" "$(grep -c 'already recorded' "$work/err")" "1"
+expect "ledger unchanged" "$(wc -l < "$L" | tr -d ' ')" "2"
+
+add abl-x 37 hist "$work/evals/hist/ctl.tsv" "$work/evals/hist/drop-x.tsv"
+expect "another seed appends" "$(wc -l < "$L" | tr -d ' '):$(field 2 seed)" "3:37"
+
+add abl-y 36 hist "$work/evals/hist/ctl.tsv" "$work/evals/hist/drop-x.tsv" 2> "$work/err"
+expect "an experiment without factors fails" "$?:$(grep -c 'no factors' "$work/err")" "1:1"
+
+add abl-x 38 hist "$work/holdout/ctl.tsv" "$work/evals/hist/drop-x.tsv" 2> /dev/null
+expect "holdout files are refused" "$?" "2"
+
+add abl-x 39 hist "$work/evals/hist/perfect.tsv" "$work/evals/hist/ctl.tsv"
+expect "A with no errors: relative change NA" "$(field 3 rel_pct) $(field 3 rel_lo)" "NA NA"
+
+add abl-x x hist "$work/evals/hist/ctl.tsv" "$work/evals/hist/drop-x.tsv" 2> /dev/null
+expect "a non-numeric seed is a usage error" "$?" "2"
+add abl-x 40 hist "$work/evals/hist/ctl.tsv" 2> /dev/null
+expect "a missing file is a usage error" "$?" "2"
+"$ADD" --help > "$work/help" 2>&1
+expect "help" "$(grep -c 'usage: effects-add' "$work/help")" "1"
+[[ $failures -eq 0 ]]

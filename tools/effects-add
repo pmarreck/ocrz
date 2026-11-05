@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Append one row to the experiment-effects ledger: the paired test (ocrz-paired) of B against A on one
+# evaluation set, for one experiment and training seed. The ledger keeps every per-seed, per-set effect as
+# data, so effects can later be related to the design factors each experiment changed (factors ledger),
+# for example by regression across experiments. A row needs its experiment's factors recorded first, and
+# an experiment, seed and set is recorded once. Holdout files are refused (only tools/holdout-score reads
+# the holdout).
+#   relative change: 100 ln(B/A) in percent of A's errors; its interval is ocrz-paired's points interval
+#   taken over A; NA when A has no errors.
+# Usage: tools/effects-add [--ledger FILE] [--factors FILE] EXPERIMENT SEED SET A.tsv B.tsv
+#   defaults: docs/experiments/effects.tsv and docs/experiments/factors.tsv; OCRZ_PAIRED picks the tester.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+usage() { echo "usage: effects-add [--ledger FILE] [--factors FILE] EXPERIMENT SEED SET A.tsv B.tsv" >&2; exit 2; }
+ledger=$ROOT/docs/experiments/effects.tsv factors=$ROOT/docs/experiments/factors.tsv
+while [[ $# -gt 0 ]]; do
+	case $1 in
+		--ledger) ledger=${2:?}; shift 2 ;;
+		--factors) factors=${2:?}; shift 2 ;;
+		-h|--help) usage ;;
+		*) break ;;
+	esac
+done
+[[ $# -eq 5 ]] || usage
+exp=$1 seed=$2 set=$3 a=$4 b=$5
+[[ $exp =~ ^[A-Za-z0-9._-]+$ && $set =~ ^[a-z0-9-]+$ ]] || usage
+[[ $seed =~ ^[0-9]+$ ]] || { echo "effects-add: seed must be a number" >&2; usage; }
+for f in "$a" "$b"; do
+	[[ -s $f ]] || { echo "effects-add: $f missing or empty" >&2; usage; }
+	[[ $(realpath "$f") == *holdout* ]] && { echo "effects-add: $f is a holdout file; only tools/holdout-score reads the holdout" >&2; exit 2; }
+done
+awk -F'\t' -v e="$exp" 'NR > 1 && $1 == e { found = 1 } END { exit !found }' "$factors" 2> /dev/null ||
+	{ echo "effects-add: no factors recorded for $exp in $factors" >&2; exit 1; }
+header=$(printf 'experiment\tseed\tset\ta\tb\tcer_a\tcer_b\trel_pct\trel_lo\trel_hi\tp\tlines')
+if [[ -s $ledger ]]; then
+	[[ $(head -1 "$ledger") == "$header" ]] || { echo "effects-add: $ledger has another header" >&2; exit 1; }
+	awk -F'\t' -v e="$exp" -v s="$seed" -v t="$set" 'NR > 1 && $1 == e && $2 == s && $3 == t { found = 1 } END { exit !found }' "$ledger" &&
+		{ echo "effects-add: $exp seed $seed $set already recorded in $ledger" >&2; exit 1; }
+fi
+PAIRED=${OCRZ_PAIRED:-$ROOT/zig-out/bin/ocrz-paired}
+json=$("$PAIRED" --json "$a" "$b") || { echo "effects-add: ocrz-paired failed" >&2; exit 1; }
+row=$(jq -r '[.cer_a, .cer_b, .ci_low, .ci_high, .p, .lines] | @tsv' <<< "$json" |
+	awk -F'\t' -v OFS='\t' -v e="$exp" -v s="$seed" -v t="$set" -v an="$(basename "$a" .tsv)" -v bn="$(basename "$b" .tsv)" '
+		function rel(x) { return ($1 > 0 && x > 0) ? sprintf("%.3f", 100 * log(x / $1)) : "NA" }
+		NF == 6 { print e, s, t, an, bn, sprintf("%.4f", 100 * $1), sprintf("%.4f", 100 * $2), rel($2), rel($1 + $3), rel($1 + $4), $5, $6; ok = 1 }
+		END { exit !ok }') ||
+	{ echo "effects-add: cannot read ocrz-paired output" >&2; exit 1; }
+[[ -s $ledger ]] || { mkdir -p "$(dirname "$ledger")" && printf '%s\n' "$header" > "$ledger"; }
+printf '%s\n' "$row" >> "$ledger"

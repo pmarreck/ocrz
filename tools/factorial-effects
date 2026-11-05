@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Main effects and aliased two-factor interaction chains of a two-level factorial screen, per evaluation set.
+# Each run's response is the log of its corpus CER on the set (summed edits over summed reference characters,
+# from EVALS/SET/RUN.tsv as written by the scorers); a contrast's effect is the mean response at +1 minus the
+# mean at -1, reported as 100 times that (percent of the errors, like the paired tests' relative change).
+# Interaction columns that coincide, up to sign, are one aliased chain (A:B=C:D, or A:B=-C:D). The design is
+# usually saturated, so the error comes from Lenth's pseudo standard error over all contrasts (an unreplicated
+# factorial's usual estimate): it measures run-to-run training luck, not only line sampling. A contrast is
+# clear when its effect exceeds the margin, t(0.975, m/3) times the PSE, for m contrasts.
+# Holdout directories are refused (only tools/holdout-score reads the holdout).
+# Usage: tools/factorial-effects --design DESIGN.tsv --evals DIR SET...
+#   DESIGN.tsv: header run, seed, then one column per factor with levels -1 and 1; one row per run.
+set -u
+usage() { echo "usage: factorial-effects --design DESIGN.tsv --evals DIR SET..." >&2; exit 2; }
+design="" evals=""
+while [[ $# -gt 0 ]]; do
+	case $1 in
+		--design) design=${2:-}; shift 2 ;;
+		--evals) evals=${2:-}; shift 2 ;;
+		-h|--help) usage ;;
+		*) break ;;
+	esac
+done
+[[ -n $design && -n $evals && $# -gt 0 && -s $design ]] || usage
+[[ $(realpath -m "$evals") == *holdout* ]] && { echo "factorial-effects: $evals is a holdout directory" >&2; exit 2; }
+awk -F'\t' 'NR == 1 { if ($1 != "run" || $2 != "seed" || NF < 3) exit 1; next } { for (i = 3; i <= NF; i++) if ($i != 1 && $i != -1) exit 1 }' "$design" ||
+	{ echo "factorial-effects: $design needs columns run, seed, factors at -1 and 1" >&2; exit 2; }
+printf 'set\tterm\teffect_pct\tme_pct\tpse_pct\tlow_runs\thigh_runs\tclear\n'
+for set in "$@"; do
+	resp=""
+	while IFS=$'\t' read -r run _; do
+		f=$evals/$set/$run.tsv
+		[[ -s $f ]] || { echo "factorial-effects: $set has no scores for $run ($f)" >&2; exit 1; }
+		y=$(awk -F'\t' 'NR > 1 { c += $2; e += $3 } END { if (c > 0 && e > 0) printf "%.12g", log(e / c); else exit 1 }' "$f") ||
+			{ echo "factorial-effects: $set $run has no errors or no characters" >&2; exit 1; }
+		resp+="$run"$'\t'"$y"$'\n'
+	done < <(tail -n +2 "$design")
+	awk -F'\t' -v OFS='\t' -v set="$set" '
+		FNR == NR { y[$1] = $2; next }
+		FNR == 1 { k = NF - 2; for (j = 1; j <= k; j++) name[j] = $(j + 2); next }
+		{ n++; run[n] = $1; for (j = 1; j <= k; j++) x[n, j] = $(j + 2) }
+		function median(v, t,   i, j, x) { for (i = 2; i <= t; i++) { x = v[i]; for (j = i - 1; j >= 1 && v[j] > x; j--) v[j + 1] = v[j]; v[j + 1] = x }
+			return (t % 2) ? v[(t + 1) / 2] : (v[t / 2] + v[t / 2 + 1]) / 2 }
+		function tq(df,   t, lo, hi, w) {   # t(0.975, df), interpolated in 1/df between tabulated whole df
+			split("12.706 4.303 3.182 2.776 2.571 2.447 2.365 2.306 2.262 2.228 2.201 2.179 2.160 2.145 2.131", t, " ")
+			if (df <= 1) return t[1]; if (df >= 15) return 1.96 + (t[15] - 1.96) * 15 / df
+			lo = int(df); hi = lo + 1; w = (1 / lo - 1 / df) / (1 / lo - 1 / hi)
+			return t[lo] + w * (t[hi] - t[lo]) }
+		END {
+			for (i = 1; i <= n; i++) if (!(run[i] in y)) { print "factorial-effects: no response for " run[i] > "/dev/stderr"; exit 1 }
+			m = 0
+			for (j = 1; j <= k; j++) { m++; label[m] = name[j]; for (i = 1; i <= n; i++) col[m, i] = x[i, j] }
+			for (a = 1; a <= k; a++) for (b = a + 1; b <= k; b++) {
+				same = 0
+				for (c = 1; c <= m && !same; c++) {
+					s = 0; for (i = 1; i <= n; i++) s += col[c, i] * x[i, a] * x[i, b]
+					if (s == n || s == -n) same = c
+				}
+				if (same) { if (label[same] ~ /:/ || same > k) label[same] = label[same] "=" (s < 0 ? "-" : "") name[a] ":" name[b]; continue }
+				m++; label[m] = name[a] ":" name[b]; for (i = 1; i <= n; i++) col[m, i] = x[i, a] * x[i, b]
+			}
+			for (c = 1; c <= m; c++) {
+				hs = ls = nh = nl = 0
+				for (i = 1; i <= n; i++) if (col[c, i] > 0) { hs += y[run[i]]; nh++ } else { ls += y[run[i]]; nl++ }
+				eff[c] = (nh && nl) ? 100 * (hs / nh - ls / nl) : 0; hi[c] = nh; lo[c] = nl; a_[c] = eff[c] < 0 ? -eff[c] : eff[c]
+			}
+			for (c = 1; c <= m; c++) srt[c] = a_[c]; med = median(srt, m)
+			s0 = 1.5 * med; t = 0; split("", trim)
+			for (c = 1; c <= m; c++) if (a_[c] < 2.5 * s0) trim[++t] = a_[c]
+			pse = 1.5 * median(trim, t)
+			me = tq(m / 3) * pse
+			for (c = 1; c <= m; c++) printf "%s\t%s\t%.3f\t%.3f\t%.3f\t%d\t%d\t%s\n", set, label[c], eff[c], me, pse, lo[c], hi[c], (a_[c] > me ? "yes" : "no")
+		}' <(printf '%s' "$resp") "$design" || exit 1
+done

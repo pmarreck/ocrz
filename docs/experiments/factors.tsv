@@ -1,0 +1,13 @@
+experiment	start	steps	factor	from	to	note
+aud-ls	fine-tune of full-a13	2000	long_s	0	0.3	control fa13-tw; seeds 31 and 32
+aud-lsp	fine-tune of full-a13	2000	letter_spaced	0	0.03	control fa13-tw; seeds 31 and 32
+aud-up15	fine-tune of full-a13	2000	upper_fraction	0.06	0.15	control fa13-tw; seeds 31 and 32
+aud-strk	fine-tune of full-a13	2000	typewriter_strikes	0	0.5	control fa13-tw; seeds 31 and 32
+ann1	fine-tune of full-a13r	2000	damage_profile	default	heavier anneal	control ft13-ctl-s36/37, same build
+abl-fk	fine-tune of full-a13r	2000	fraktur_fonts	on	off	control ft13-ctl-s36/37, same build
+abl-g4	fine-tune of full-a13r	2000	gt4histocr_lines	on	off	control ft13-ctl-s36/37, same build
+abl-pol2	fine-tune of full-a13r	2000	polarity	0.5	0.2	control ft13-ctl-s36/37, same build
+cur	from scratch, architecture 13	16500	damage_ramp	off	1/3, 2/3, full over the first third	controls full-a13r and full-a13s32, an earlier trainer build
+old-pol	from scratch, architecture 1	16500	polarity	0	0.5	run5 to run6a; seed 31 only
+old-bnl	from scratch, architecture 1	16500	bnl_real_lines	0	0.1	run6a to run6b; seed 31 only
+old-fonts	fine-tune of run6b	2000	font_selection	current	selection-v1	ft-current to ft-expanded; seed 31 only

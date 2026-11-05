@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# tools/factorial-effects: main effects and aliased interaction chains of a two-level design, per set.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+FE="$ROOT/tools/factorial-effects"
+work="$(mktemp -d "${TMPDIR:-/tmp}/factorial-effects-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+# 2^(4-1) design, D = ABC: 8 runs. Each run: two lines of 10^8 characters; factor A raises the CER by e^0.10,
+# factor B lowers it by e^-0.04, C and D do nothing, and the A:B=C:D chain adds e^0.02. Small per-run noise.
+printf 'run\tseed\tA\tB\tC\tD\n' > "$work/design.tsv"
+mkdir -p "$work/evals/hist"
+i=0
+for a in -1 1; do for b in -1 1; do for c in -1 1; do
+	i=$((i + 1)); d=$((a * b * c)); run=r$i
+	printf '%s\t%d\t%d\t%d\t%d\t%d\n' $run $i $a $b $c $d >> "$work/design.tsv"
+	noise=$(awk -v i=$i 'BEGIN { split("0.0004 -0.0003 0.0002 -0.0001 0.0003 -0.0004 0.0001 -0.0002", n, " "); print n[i] }')
+	e=$(awk -v a=$a -v b=$b -v n=$noise 'BEGIN { printf "%d", 10000000 * exp(log(0.05) + 0.05 * a - 0.02 * b + 0.01 * a * b + n) }')
+	printf 'line\tref_chars\tedits\nl1\t100000000\t%d\nl2\t100000000\t%d\n' $e $e > "$work/evals/hist/$run.tsv"
+done; done; done
+out="$("$FE" --design "$work/design.tsv" --evals "$work/evals" hist 2> "$work/err")"
+expect "exit status" "$?" "0"
+expect "quiet stderr" "$(cat "$work/err")" ""
+col() { awk -F'\t' -v t="$1" -v c="$2" 'NR == 1 { for (i = 1; i <= NF; i++) h[$i] = i } $2 == t { print $h[c] }' <<< "$out"; }
+expect "header" "$(head -1 <<< "$out")" "$(printf 'set\tterm\teffect_pct\tme_pct\tpse_pct\tlow_runs\thigh_runs\tclear')"
+expect "A: +10% (high minus low, 100 ln)" "$(col A effect_pct | awk '{ printf "%.1f", $1 }')" "10.0"
+expect "B: -4%" "$(col B effect_pct | awk '{ printf "%.1f", $1 }')" "-4.0"
+expect "C: within the noise (under 0.2%)" "$(col C effect_pct | awk '{ print (($1 < 0 ? -$1 : $1) < 0.2) }')" "1"
+expect "aliased chain named once, both pairs" "$(awk -F'\t' '$2 ~ /:/ { print $2 }' <<< "$out" | grep -c '^A:B=C:D$')" "1"
+expect "chain effect +2%" "$(col 'A:B=C:D' effect_pct | awk '{ printf "%.1f", $1 }')" "2.0"
+expect "seven contrasts in an eight-run design" "$(tail -n +2 <<< "$out" | wc -l | tr -d ' ')" "7"
+expect "runs per level" "$(col A low_runs) $(col A high_runs)" "4 4"
+expect "A clears its margin, C does not" "$(col A clear) $(col C clear)" "yes no"
+expect "margin is positive" "$(col A me_pct | awk '{ print ($1 > 0) }')" "1"
+rm "$work/evals/hist/r3.tsv"
+"$FE" --design "$work/design.tsv" --evals "$work/evals" hist > /dev/null 2> "$work/err"
+expect "a missing run fails" "$?:$(grep -c 'r3' "$work/err")" "1:1"
+printf 'run\tseed\tA\nr1\t1\t2\n' > "$work/bad.tsv"
+"$FE" --design "$work/bad.tsv" --evals "$work/evals" hist > /dev/null 2>&1
+expect "levels other than -1 and 1 fail" "$?" "2"
+"$FE" --design "$work/design.tsv" --evals "$work/holdout" hist > /dev/null 2>&1
+expect "holdout directories are refused" "$?" "2"
+"$FE" --help 2>&1 | grep -q 'usage: factorial-effects'
+expect "help" "$?" "0"
+[[ $failures -eq 0 ]]
