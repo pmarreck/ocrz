@@ -2314,3 +2314,35 @@ These training changes predate this file. Each was tested on one seed (31), and 
 | Born-digital PDF lines | Rejected (BnL +0.173) | Not adopted |
 
 Next, the five surviving models (run5, run6a, run6b, ft-current, ft-expanded) are rescored on the four tuning sets with today's reader (series-aud2.sh, CPU only). Each pair has one seed, so this shows whether today's sets see a loss, not whether a gain replicates. A second seed is worth its GPU time only where the rescoring shows a loss or leaves a gain in doubt. The polarity and real-line pairs are from-scratch runs at architecture 1, which took about 80 minutes each at the time.
+
+### Matched controls for the ensemble anneal (2026-11-04)
+
+Each partner (full-a13s32, sw13-r2, full-a13s33) was continued 2,000 steps on its anneal's seed without the heavier damage, for seeds 37 and 36. The controls are ctl37-* and ctl36-*, and the main model's control is ft13-ctl-s3N. Each control quad was scored against its anneal quad (series-ctl.sh). Relative change, with the 95% interval of the relative change in brackets:
+
+| quad-ann against its control | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| Seed 37 | -2.46% (p 0.0001) | -0.96% (p 0.0001) | -1.05% (p 0.075) | -3.93% (p 0.17) |
+| Seed 36 | -1.89% (p 0.0001) | -0.61% (p 0.0001) | +0.37% (p 0.20) | -0.35% (p 0.74) |
+| Pooled | -2.17% (to -1.90%) | -0.80% (to -0.46%) | -0.34% (to +0.19%) | -2.09% (to +0.34%) |
+
+Both seeds gain on historical and BHL. Every set rules out a loss beyond its margin, so the ensemble anneal passes the amended rule.
+
+The earlier verdict, that BHL does not replicate and a UNLV loss is not ruled out, compared the anneal with the original quad. That comparison credited the anneal with whatever the 2,000 extra steps do by themselves. The controls show those steps cost UNLV against quad-b436: +1.31% on seed 37 (p 0.0001) and +0.71% on seed 36 (p 0.13). The seed-36 control also costs BHL (+0.80%, p 0.0004). The heavier damage recovers those losses rather than causing them.
+
+Whether quad-ann replaces quad-b436 is a model choice, not a recipe question (rule 5). Against quad-b436, UNLV is still not ruled out as a loss over 1% (pooled +0.68%, upper end +1.61%). That choice belongs with the pending default-reader decision, and the holdout judges it.
+
+### NOD noise variants as a fifth set (nodx, 2026-11-04)
+
+nodxeval read full-a13r (one-b436) and the four 2,000-step main-model fine-tunes (seeds 36 and 37, anneal and control) on the eight NOD noise variants. It summed each page's counts over the variants (series-nodx.sh).
+
+| Model | 03 col blur | 04 col weak | 06 col wm | 07 col scrib | 08 col ink | 09 bin blur | 10 bin weak | 11 bin snp | nodx |
+|---|---|---|---|---|---|---|---|---|---|
+| full-a13r | 11.65% | 3.85% | 1.28% | 2.89% | 14.40% | 57.18% | 1.16% | 1.34% | 11.72% |
+| ft13-ctl-s36 | 11.15% | 3.86% | 1.29% | 2.85% | 14.42% | 57.10% | 1.12% | 1.28% | 11.63% |
+| ft13-ann-s36 | 11.21% | 3.96% | 1.32% | 2.78% | 14.36% | 57.17% | 1.13% | 1.21% | 11.64% |
+| ft13-ctl-s37 | 11.24% | 3.80% | 1.22% | 2.90% | 14.34% | 57.37% | 1.14% | 1.43% | 11.68% |
+| ft13-ann-s37 | 11.37% | 3.75% | 1.26% | 2.82% | 14.37% | 56.65% | 1.12% | 1.21% | 11.57% |
+
+- **Resolution:** the median relative half-width of the 95% interval over these five comparisons is about 0.30%, against 2.06% for NOD color alone. The eight variants are the same pages and text, but their errors differ enough to tighten the interval. The 1% margin stands.
+- **Caveat:** bilevel blur (09) reads at about 57% and supplies about 60% of nodx's errors. The set is therefore mostly a measure of reading badly blurred bilevel scans. A change that helps only the other seven variants moves nodx little. Per-variant CERs stay in the record for that reason.
+- **Anneal against control, pooled over seeds 36 and 37:** -0.45% (95% CI -0.67% to -0.24%). This rules out a loss, but the gain is not on both seeds: seed 36 gives 11.641% against 11.634%, while seed 37 gives 11.568% against 11.680%. So nodx does not count as a gain for the anneal under rule 2.
