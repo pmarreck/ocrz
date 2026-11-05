@@ -2389,11 +2389,24 @@ The two screens still on one seed, Freie Fraktur faces and the GT4HistOCR real l
 
 ### Training luck is missing from the pooled loss gate (proposal, 2026-11-04)
 
-ocrz-paired resamples test lines, so its interval covers which lines were read, not how training landed. Two seeds are two draws of training luck, and the pooled interval does not see their disagreement. Five two-seed experiments so far (the four audit screens and the anneal against its controls) give rough per-seed standard deviations of the effect beyond line noise: historical about 0.4% relative, BHL 0.33%, UNLV 0.6%, NOD 2.2%. These are smaller than the spread between two independent retrainings (about 0.3 points, roughly 3% on historical), because matched controls share the start and the seed.
+ocrz-paired resamples test lines, so its interval covers which lines were read, not how training landed. Two seeds are two draws of training luck, and the pooled interval does not see their disagreement. Five two-seed experiments so far (the four audit screens and the anneal against its controls) give per-seed standard deviations of the effect beyond line noise (measured below). These are smaller than the spread between two independent retrainings (about 0.3 points, roughly 3% on historical), because matched controls share the start and the seed.
 
-Pooled over two seeds, training luck alone gives 95% bands of about ±0.55% (historical), ±0.45% (BHL), ±0.8% (UNLV) and ±3% (NOD). On historical that is about four times the line-sampling half-width the gate uses (about 0.13%). The both-seeds rule protects gains; losses go through the pooled interval, where this term is missing.
+Pooled over two seeds, training luck alone gives 95% bands of about ±0.5% (historical and BHL), ±1.1% (UNLV) and ±2.6% (NOD). On historical that is about four times the line-sampling half-width the gate uses (about 0.13%). The both-seeds rule protects gains; losses go through the pooled interval, where this term is missing.
 
 Proposal, pending SCS: widen each pooled interval by a per-set training-noise term, estimated by pooling the between-seed spread over all two-seed experiments (random effects) and refined by each new one. Effects: typewriter_strikes on historical (pooled +0.57%, upper end +0.70%) would move to an upper end near +1.1% and fail; letter_spaced still passes; NOD at 2.5% could not pass at all, which adds to the case for nodx as the NOD gate.
+
+Measured (2026-11-05). For each experiment and set, the two seeds' relative effects differ by d, and each has a line-sampling standard error (its 95% half-width over 1.96). The training variance per seed is estimated as the mean over experiments of d²/2 minus the mean line variance (method of moments). Fine-tunes: the four audit screens and the anneal, five experiments. From scratch: the curriculum, one experiment.
+
+| Set | Training SD per seed, fine-tunes | Line SE per seed | Training-only 95% band, two seeds pooled | Combined pooled half-width (with line sampling) | From scratch, one experiment |
+|---|---|---|---|---|---|
+| Historical | 0.38% | 0.17% | ±0.52% | about ±0.57% | 4.73% |
+| BHL | 0.37% | 0.16% | ±0.51% | about ±0.55% | about 0 |
+| UNLV | 0.77% | 0.57% | ±1.07% | about ±1.3% | about 0 |
+| NOD | 1.90% | 2.16% | ±2.64% | about ±4.0% | about 0 |
+
+Five experiments estimate each fine-tune SD only to within a factor of about two; the from-scratch column is one experiment and says only that historical can swing by several percent. With the combined half-width, a change with no true effect can still pass historical and BHL at 1%. UNLV at 1% cannot pass for any change near zero, and NOD at 2.5% cannot pass at all. If the rule's resolution clause ("1%, or the set's resolution where that is wider") is applied to the combined half-width, UNLV's margin would become about 1.5% and NOD's about 4.5%. That is SCS's call.
+
+Applied to the screens so far (pooled estimate plus the combined half-width): letter_spaced still passes historical, BHL and UNLV, and its NOD upper end moves to about +2.6% against 2.5%. typewriter_strikes fails historical (upper end about +1.1%). The anneal's UNLV upper end moves to about +0.85% and still passes. The curriculum's historical upper end, with the from-scratch estimate, is several percent.
 
 ### Curriculum: damage ramp over the first third, two seeds (2026-11-05)
 
