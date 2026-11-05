@@ -2438,3 +2438,21 @@ nodxeval for the four screens and their fa13-tw controls (series-audx.sh). Relat
 - **With the proposed training-noise term,** nodx upper ends become about: long_s +0.4%, letter_spaced +0.9%, upper_fraction +1.3%, typewriter_strikes +1.1%. long_s and letter_spaced pass. upper_fraction fails, and so does typewriter_strikes, which also fails historical.
 
 All four are already in full-a13r's recipe. If SCS adopts the training-noise term, the follow-up is a drop ablation of upper_fraction and typewriter_strikes, as series-abl.sh does for Fraktur and GT4HistOCR, not a new screen.
+
+### Ablations: Freie Fraktur fonts and GT4HistOCR lines dropped from full-a13r (2026-11-05)
+
+2,000-step fine-tunes of full-a13r (16,500 to 18,500) without the Freie Fraktur font list (abl-fk) or without the GT4HistOCR real lines (abl-g4), seeds 36 and 37, against ft13-ctl-s36/37: same start, seeds, steps and trainer build, with everything kept (series-abl.sh). B drops the ingredient, so a loss for B is a gain for keeping it. Relative change of B against A per seed, with p, then pooled with its 95% interval:
+
+| | Historical | BHL | UNLV | NOD | nodx |
+|---|---|---|---|---|---|
+| No Fraktur, s36 | +0.92% (0.0001) | +0.44% (0.017) | +1.82% (0.0001) | -0.11% (1.0) | -0.47% (0.0002) |
+| No Fraktur, s37 | -0.76% (0.0004) | +1.37% (0.0001) | -2.02% (0.0001) | +2.67% (0.098) | +0.29% (0.093) |
+| No Fraktur, pooled | +0.07% (-0.22 to +0.34) | +0.92% (+0.61 to +1.28) | -0.07% (-0.55 to +0.44) | +1.27% (-1.18 to +3.46) | -0.09% (-0.28 to +0.09) |
+| No GT4HistOCR, s36 | +5.52% (0.0001) | +0.67% (0.0001) | -2.57% (0.0001) | +1.67% (0.076) | -0.51% (0.0001) |
+| No GT4HistOCR, s37 | +4.54% (0.0001) | +0.64% (0.0001) | -1.02% (0.0001) | +3.30% (0.0001) | +0.17% (0.053) |
+| No GT4HistOCR, pooled | +5.03% (+4.68 to +5.38) | +0.65% (+0.41 to +0.87) | -1.77% (-2.63 to -0.96) | +2.53% (+1.17 to +3.98) | -0.17% (-0.33 to -0.02) |
+
+- **Freie Fraktur fonts:** keeping them gains BHL on both seeds (pooled 0.9%). On historical and UNLV the two seeds disagree in sign, both significantly, and the pooled changes are near zero. Keeping the fonts passes the rule as written: a gain on both seeds, and no pooled loss beyond a margin when read from the keeping side (historical -0.07%, UNLV +0.07% with upper end +0.55%, nodx +0.09% with upper end +0.28%). Kept. It is odd that the Fraktur fonts help English BHL and not the mostly-Fraktur historical pages; the historical seed disagreement (+0.92% against -0.76%) says that set cannot see the effect in 2,000 steps.
+- **GT4HistOCR lines:** keeping them gains historical by about 5% and BHL by about 0.65%, both on both seeds, and NOD on seed 37. They cost UNLV about 1.8% on both seeds (upper end 2.6%), which fails the UNLV loss gate if adding them were the change. Dropping them fails too, by a 5% historical loss on both seeds. Neither change passes, so the incumbent stays: GT4HistOCR is kept. Its UNLV cost is real and now measured. The way to recover it is a smaller GT4HistOCR share, which needs per-directory real-line shares in the trainer (the open item under PDF lines).
+
+These two experiments also add to the training-noise estimate. Over seven fine-tune experiments (the four audit screens, the main-model anneal against its control, and these two ablations), the per-seed training SD is: historical 0.68%, BHL 0.39%, UNLV 1.49%, NOD 1.41%, nodx 0.59%. Two pooled seeds then give combined half-widths of about ±0.97% (historical), ±0.59% (BHL), ±2.2% (UNLV), ±3.4% (NOD) and ±0.85% (nodx). That is larger than the five-experiment estimate for historical and UNLV. At these sizes, two seeds cannot hold a 1% loss margin on historical or UNLV even for a change with no effect. Four seeds would bring historical to about ±0.69% and UNLV to about ±1.6%.
