@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# The adoption rule's loss gate (SCS 2026-11-05) on one ocrz-paired summary line read from stdin: inserts the
+# relative change 100 ln(B/A) with its line-sampling interval, the interval widened by training luck, and the gate.
+#   training luck: the set's per-seed training SD from tools/training-noise for the comparison's own start class
+#     (fine-tune or scratch), over the number of pooled runs, added to each line-sampling half-width in quadrature.
+#     A class and set measured on fewer than 3 two-seed experiments has no usable SD (one experiment's estimate
+#     can floor at zero by chance), so the line says NO LOSS GATE instead of borrowing another class's SD.
+#   gate: non-inferiority; passes only when the luck-inclusive upper end is under the set's margin.
+#   margin: the larger of the set's base (1%; inv 3%) and what a two-seed fine-tune comparison resolves on that
+#     set, rounded up to a half percent. NOD's line is informational: nodx is the NOD gate.
+# Usage: tools/adoption-gate [--effects FILE] [--factors FILE] --start fine-tune|scratch --runs N SET < LINE
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+usage() { echo "usage: adoption-gate [--effects FILE] [--factors FILE] --start fine-tune|scratch --runs N SET < ocrz-paired-line" >&2; exit 2; }
+noise=() start= runs=
+while [[ $# -gt 0 ]]; do
+	case $1 in
+		--effects|--factors) [[ $# -ge 2 ]] || usage; noise+=("$1" "$2"); shift 2 ;;
+		--start) start=${2:-}; shift 2 || usage ;;
+		--runs) runs=${2:-}; shift 2 || usage ;;
+		-h|--help) usage ;;
+		-*) usage ;;
+		*) break ;;
+	esac
+done
+[[ $# -eq 1 && $runs =~ ^[1-9][0-9]*$ ]] || usage
+set=$1
+case $start in
+	fine-tune) prefix=fine-tune ;;
+	scratch) prefix='from scratch' ;;
+	*) echo "adoption-gate: --start must be fine-tune or scratch" >&2; usage ;;
+esac
+declare -A BASE=([hist]=1 [bhl]=1 [unlv]=1 [nod]=1 [nodx]=1 [inv]=3)
+[[ -n ${BASE[$set]:-} ]] || { echo "adoption-gate: no margin defined for set $set" >&2; exit 2; }
+MIN_EXPERIMENTS=3
+# noise_row PREFIX: "experiments sd half_width" for this set ("0 0 0" when the set has no experiments in the class);
+# a failure of training-noise stops the gate rather than reading as zero experiments.
+TN=$ROOT/tools/training-noise
+noise_row() {
+	local table
+	table=$("$TN" ${noise[@]+"${noise[@]}"} --start "$1") && [[ $(head -1 <<< "$table") == set$'\t'* ]] ||
+		{ echo "adoption-gate: training-noise failed" >&2; exit 1; }
+	awk -F'\t' -v s="$set" '$1 == s { print $2, $3, $5; found = 1 } END { if (!found) print 0, 0, 0 }' <<< "$table"
+}
+row=$(noise_row fine-tune) || exit 1; read -r fine_n _ fine_hw <<< "$row"
+row=$(noise_row "$prefix") || exit 1; read -r n sd _ <<< "$row"
+margin=$(awk -v b="${BASE[$set]}" -v h="$fine_hw" -v n="$fine_n" -v min=$MIN_EXPERIMENTS \
+	'BEGIN { m = n >= min ? int(h * 2 + 0.999999) / 2 : 0; print (m > b ? m : b) }')
+IFS= read -r line || line=
+awk -v set="$set" -v runs="$runs" -v margin="$margin" -v sd="$sd" -v n="$n" -v min=$MIN_EXPERIMENTS -v start="$start" '
+	{
+		if (!match($0, /^A [0-9.]+%  B [0-9.]+%  B - A -?[0-9.]+ points \(95% CI -?[0-9.]+ to -?[0-9.]+\)/)) { print; exit 1 }
+		head = substr($0, 1, RLENGTH); tail = substr($0, RLENGTH + 1)
+		split(head, w, /[ %()]+/)
+		a = w[2]; b = w[4]; lo = w[12]; hi = w[14]
+		if (a <= 0 || b <= 0 || a + lo <= 0) { print; exit 1 }
+		r = 100 * log(b / a); rlo = 100 * log((a + lo) / a); rhi = 100 * log((a + hi) / a)
+		line = sprintf("relative %+.2f%% (95%% CI %+.2f%% to %+.2f%%", r, rlo, rhi)
+		if (n < min) {
+			who = start == "scratch" ? "from-scratch" : "fine-tune"
+			out = sprintf("%s; line sampling only) (NO LOSS GATE: training luck for %s runs is measured on %d experiment(s), at least %d needed", line, who, n, min)
+		} else {
+			luck = (1.96 * sd) ^ 2 / runs
+			down = r - sqrt((r - rlo) ^ 2 + luck); up = r + sqrt((rhi - r) ^ 2 + luck)
+			gate = up < margin ? sprintf("rules out a loss over %s%%", margin) : sprintf("LOSS OVER %s%% NOT RULED OUT", margin)
+			out = sprintf("%s; with training luck, %s SD %.2f%% per seed over %d experiments: %+.2f%% to %+.2f%%) (%s", line, start, sd, n, down, up, gate)
+		}
+		if (set == "nod") out = out "; informational, nodx is the NOD gate"
+		printf "%s, %s)%s\n", head, out, tail
+	}' <<< "$line" || { echo "adoption-gate: cannot read an ocrz-paired summary line: $line" >&2; exit 1; }

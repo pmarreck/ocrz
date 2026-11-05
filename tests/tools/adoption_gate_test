@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# tools/adoption-gate: the adoption rule's loss gate on one ocrz-paired summary line, with the training luck of the
+# comparison's own start class, and no gate where that luck is not yet measured.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+AG="$ROOT/tools/adoption-gate"
+work="$(mktemp -d "${TMPDIR:-/tmp}/adoption-gate-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+printf 'experiment\tstart\tsteps\tfactor\tfrom\tto\tnote\n' > "$work/factors.tsv"
+printf 'f1\tfine-tune of m\t2000\tx\t0\t1\t\nf2\tfine-tune of m\t2000\ty\t0\t1\t\nf3\tfine-tune of m\t2000\tz\t0\t1\t\ns1\tfrom scratch\t16500\tw\t0\t1\t\n' >> "$work/factors.tsv"
+# hist: three fine-tune experiments whose seeds differ by 2, 2 and 4 with no line noise: mean d^2/2 = (2 + 2 + 8) / 3
+# = 4, SD 2; two-seed half-width 1.96 sqrt(4 / 2) = 2.772, so the margin rounds up to 3%. bhl: two fine-tune
+# experiments only. hist from scratch: one experiment only.
+row() { printf '%s\t%s\t%s\ta\tb\t10\t11\t%s\t%s\t%s\t0.01\t9\n' "$1" "$2" "$3" "$4" "$4" "$4"; }
+{ printf 'experiment\tseed\tset\ta\tb\tcer_a\tcer_b\trel_pct\trel_lo\trel_hi\tp\tlines\n'
+  row f1 1 hist 1; row f1 2 hist -1; row f2 1 hist 1; row f2 2 hist -1; row f3 1 hist 2; row f3 2 hist -2
+  row f1 1 bhl 0.5; row f1 2 bhl -0.5; row f2 1 bhl 0.5; row f2 2 bhl -0.5
+  row s1 1 hist 3; row s1 2 hist -3; } > "$work/effects.tsv"
+gate() { "$AG" --effects "$work/effects.tsv" --factors "$work/factors.tsv" "$@"; }
+# B is 1% above A in relative terms (100 ln(10.1005/10) = 1.000), line interval 0.05 to 0.15 points.
+line='A 10.000%  B 10.1005%  B - A 0.1005 points (95% CI 0.0500 to 0.1500), sign-flip p = 0.0001; 9 lines'
+out=$(gate --start fine-tune --runs 2 hist <<< "$line" 2> "$work/err")
+expect "exit status" "$?" "0"
+expect "quiet stderr" "$(cat "$work/err")" ""
+expect "relative change and line interval" "$(grep -o 'relative +1.00% (95% CI +0.50% to +1.49%' <<< "$out" | wc -l | tr -d ' ')" "1"
+# luck term over two runs: 1.96 * 2 / sqrt(2) = 2.772; line half-widths 0.50 below and 0.49 above.
+expect "both ends with training luck" "$(grep -o 'fine-tune SD 2.00% per seed over 3 experiments: -1.82% to +3.81%' <<< "$out" | wc -l | tr -d ' ')" "1"
+expect "the margin comes from the set's resolution" "$(grep -c 'LOSS OVER 3% NOT RULED OUT' <<< "$out")" "1"
+expect "the paired line's tail is kept" "$(grep -c 'sign-flip p = 0.0001; 9 lines$' <<< "$out")" "1"
+gain='A 10.000%  B 9.0484%  B - A -0.9516 points (95% CI -1.0000 to -0.9000), sign-flip p = 0.0001; 9 lines'
+expect "a 10% gain rules out the loss" "$(gate --start fine-tune --runs 2 hist <<< "$gain" | grep -c 'rules out a loss over 3%')" "1"
+out=$(gate --start scratch --runs 2 hist <<< "$line")
+expect "from scratch: one experiment gives no gate" "$(grep -c 'NO LOSS GATE: training luck for from-scratch runs is measured on 1 experiment(s), at least 3 needed' <<< "$out")" "1"
+expect "and no luck interval is printed" "$(grep -c 'per seed' <<< "$out")" "0"
+expect "too few fine-tune experiments: no gate" "$(gate --start fine-tune --runs 2 bhl <<< "$line" | grep -c 'measured on 2 experiment(s)')" "1"
+expect "a set with no experiments: no gate" "$(gate --start fine-tune --runs 2 unlv <<< "$line" | grep -c 'measured on 0 experiment(s)')" "1"
+expect "NOD is informational" "$(gate --start fine-tune --runs 2 nod <<< "$line" | grep -c 'informational, nodx is the NOD gate')" "1"
+gate --runs 2 hist <<< "$line" > /dev/null 2>&1
+expect "the start class is required" "$?" "2"
+gate --start other --runs 2 hist <<< "$line" > /dev/null 2>&1
+expect "an unknown start class is a usage error" "$?" "2"
+gate --start fine-tune --runs 2 zzz <<< "$line" > /dev/null 2>&1
+expect "a set with no margin is a usage error" "$?" "2"
+gate --start fine-tune --runs 2 hist <<< 'ocrz-paired: x.tsv: FileNotFound' > "$work/out" 2> "$work/err"
+expect "an unparsable line fails" "$?:$(grep -c 'cannot read' "$work/err")" "1:1"
+"$AG" --effects "$work/missing.tsv" --factors "$work/factors.tsv" --start fine-tune --runs 2 hist <<< "$line" > "$work/out" 2> "$work/err"
+expect "a training-noise failure stops the gate" "$?:$(grep -c 'training-noise failed' "$work/err"):$(wc -c < "$work/out" | tr -d ' ')" "1:1:0"
+"$AG" --help 2>&1 | grep -q 'usage: adoption-gate'
+expect "help" "$?" "0"
+[[ $failures -eq 0 ]]

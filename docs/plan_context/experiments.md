@@ -2478,7 +2478,7 @@ SCS decided the four open questions:
 3. **Cross-set tradeoffs:** historical print is the primary target. A historical gain that is significant on both seeds, and at least twice another set's pooled loss, outweighs that loss. Each use is flagged in the notes.
 4. **Readers:** every reader configuration (one model at 32 px, ensembles of two to four, 48 px) stays available with its measured speed and accuracy, so users choose by their own priorities. SCS expects most to choose the most accurate.
 
-cmp4 implements 1 and 2. The from-scratch training SD is not yet estimated (one experiment, the curriculum); cmp4 applies the fine-tune SD to from-scratch pairs too, which understates their luck. fac1's residuals will give the from-scratch figure.
+cmp4 implements 1 and 2 through tools/adoption-gate (tested). As first committed, cmp4 applied the fine-tune SD to every comparison, including from-scratch pairs, whose luck is far larger; see the correction below. cmp4 now requires --start fine-tune|scratch, and a class and set whose luck rests on fewer than three two-seed experiments get no loss gate.
 
 ### Every two-seed verdict under the amended rule
 
@@ -2495,7 +2495,7 @@ Pooled relative change of B against A, with the gate's upper end including train
 | keep Fraktur fonts | -0.07% [+0.85%] | -0.92% [-0.30%] | +0.07% [+2.05%] | +0.09% [+0.88%] |
 | keep GT4HistOCR | -5.03% [-4.08%] | -0.65% [-0.07%] | +1.77% [+3.87%] **fails** | +0.17% [+0.95%] |
 | polarity 0.2 | +0.63% [+1.53%] **fails** | +0.37% [+0.94%] | -0.55% [+1.40%] | -0.22% [+0.55%] |
-| curriculum (from scratch) | -0.65% [+0.34%] | -0.39% [+0.22%] | -2.01% [+0.06%] | +0.58% [+1.40%] **fails** |
+| curriculum (from scratch) | -0.65% [no gate] | -0.39% [no gate] | -2.01% [no gate] | +0.58% [no gate] |
 
 - **long_s 0.3, letter_spaced 0.03:** pass every gate; both gain on historical and BHL on both seeds. Kept.
 - **upper_fraction 0.15:** costs nodx about 0.4% on both seeds (upper end +1.19%), while gaining BHL and UNLV on both seeds. Its historical gain is not on both seeds, so the priority rule does not apply. Going back to 0.06 would give up the BHL and UNLV gains, so neither direction passes. Unresolved: fac1 measures it from scratch.
@@ -2503,7 +2503,16 @@ Pooled relative change of B against A, with the gate's upper end including train
 - **Ensemble anneal:** passes (quads and main model), with historical and BHL gains on both seeds. Whether it replaces quad-b436 is a model choice.
 - **Freie Fraktur fonts:** keeping them passes, with a BHL gain on both seeds. Kept.
 - **GT4HistOCR:** keeping it fails UNLV (+1.77%, upper end +3.87% against 2.5%). The priority rule applies: the historical gain (-5.03%, both seeds) is more than twice the UNLV loss. Kept, **flagged under rule 3**. The numbers come from a 2,000-step ablation; fac1 gives the full-run effect.
-- **Polarity 0.2:** loses on historical on both seeds (+0.72% and +0.55%, p 0.0001 each; upper end +1.53%) while gaining UNLV on both seeds (about -0.55%). Rejected; polarity stays at 0.5. The inverted lines show no change (pooled +0.38%, inside 3%), and NOD shows none. The +8.7% NOD cost measured on the architecture-1 pair (run5 to run6a) does not appear in today's recipe as a fine-tune. fac1 tests polarity 0.2 from scratch.
-- **Curriculum:** fails nodx (upper end +1.40%; seed 32 loses 1.38%), and its historical gain is not on both seeds. Not adopted. The gate understates its uncertainty (fine-tune SD on a from-scratch pair); fac1 measures the damage ramp over eight runs per level.
+- **Polarity 0.2:** loses on historical on both seeds (+0.72% and +0.55%, p 0.0001 each; upper end +1.53%) while gaining UNLV on both seeds (about -0.55%). Rejected; polarity stays at 0.5. The inverted lines show no change (pooled +0.38%, line interval -1.32% to +2.27%; inv has no loss gate yet, its training luck resting on two experiments), and NOD shows none. The +8.7% NOD cost measured on the architecture-1 pair (run5 to run6a) does not appear in today's recipe as a fine-tune. fac1 tests polarity 0.2 from scratch.
+- **Curriculum:** no verdict. The bracketed upper ends first published here (+0.34%, +0.22%, +0.06%, +1.40%) used the fine-tune SD on a from-scratch pair and were withdrawn the same day. From-scratch luck is unmeasured, and the one pair shows how large it is: historical -4.08% on seed 31 and +2.64% on seed 32, each line-significant, while the pooled line test reads a gain at p 0.0058. Not adopted; fac1 measures the damage ramp over eight runs per level.
+
+### Correction: gates for from-scratch pairs, and the estimated SD (2026-11-05)
+
+A review found that cmp4 applied the fine-tune training SD to from-scratch comparisons. A full run's luck is several times larger (the curriculum pair moved 4.7% per seed on historical against 0.64% for fine-tunes), so those gates looked far more certain than they were. The only from-scratch two-seed verdict was the curriculum's (above). The same review applies to gains: a pooled line test on two from-scratch seeds counts training luck as signal.
+
+- **Fixed:** the gate is tools/adoption-gate, tracked and tested (18 checks, including mutations that reintroduce the borrowed SD, a one-experiment estimate, and a silent training-noise failure). It takes the comparison's start class with no default, uses that class's SD, and prints NO LOSS GATE where the class and set rest on fewer than three two-seed experiments (one experiment's estimate can floor at zero by chance: the curriculum alone gives BHL, UNLV and NOD a from-scratch SD of 0). It prints both ends of the luck-inclusive interval, so gains are checked against luck too. Every gain an adoption above rests on clears zero with luck included (its bracketed upper end is negative), and still does under the t correction below (long_s on BHL by 0.01%).
+- **inv:** its luck rests on two experiments, so it has no gate until a third.
+- **Open (SCS to decide):** the luck term multiplies an SD estimated from k experiments by 1.96, as if the SD were known. The standard correction uses t(0.975, k), 2.31 at k = 8. It raises the historical margin from 1% to 1.5% (resolution 1.06%) and leaves the others; recomputing all 64 fine-tune set verdicts, five flip from pass to fail, each by under 0.1%: nodx for letter_spaced (+1.06%), typewriter strikes (+1.07%), keeping Fraktur (+1.01%) and keeping GT4HistOCR (+1.08%), and BHL for polarity 0.2 (+1.02%). All five are fac1 factors, so no recipe changes before fac1 reports.
+- **Power:** the margins sit close to what two seeds resolve (nodx 0.80% against 1%; historical 0.91% against 1%), so a change with no true effect passes only about 57% of the time on historical, 69% on nodx and 67% on UNLV (BHL 93%). Margins near the resolution are not a gate that a harmless change reliably passes; more seeds per screen (four halve the luck variance) would restore room.
 
 The recipe matters only for the next production model, and the next GPU job, fac1, varies all four unresolved factors from scratch. So no tiebreak is needed for upper_fraction or typewriter_strikes before fac1 reports.
