@@ -2468,3 +2468,42 @@ SCS (2026-11-05): track cross-set tradeoffs as data, so that clusters of results
 - **Why from scratch:** the 2,000-step ablations and screens measure what a finished model forgets or picks up late, not what a full run learns. fac1 answers the GT4HistOCR, Fraktur, polarity and curriculum questions as full runs on one build, with training luck averaged over eight runs per level instead of two seeds.
 - **Cost:** about 2.4 hours per run, about 39 GPU hours in all, scored on hist, BHL, UNLV, NOD, nodx and inv as each run finishes (series-fac1.sh, queued after the polarity screen).
 - **Analysis:** tools/factorial-effects reads each run's per-line scores, takes the log of corpus CER per run and set, and reports each main effect and aliased two-factor chain as 100 times the difference in mean log CER between the +1 and -1 runs. Its margin is t(0.975, m/3) times Lenth's pseudo standard error over the m contrasts, so it reflects run-to-run training luck rather than line sampling alone.
+
+## Adoption rule, amended again (SCS 2026-11-05)
+
+SCS decided the four open questions:
+
+1. **NOD gate:** nodx (the eight NOD noise variants, resolution about 0.3%) is the NOD loss gate; NOD color is reported but informational, until NOD is enlarged.
+2. **Training luck:** margins scale with each set's own noise. Each loss gate's upper end adds the set's per-seed training SD (tools/training-noise, from the two-seed fine-tune experiments in the effects ledger) over the number of pooled runs, in quadrature with the line-sampling half-width. Each set's margin is the larger of its base (1%; inv 3%, its line resolution) and what a two-seed comparison can resolve on that set, rounded up to a half percent. A margin of one training SD would be smaller than a two-seed interval (about 1.4 SD), so nothing could pass it; the resolution form is the workable version of SCS's "1 SD given the set". As of eight experiments: historical, BHL and nodx 1%; UNLV 2.5%; inv 3%; NOD 3.5% (informational). The SDs, and so the margins, are re-derived as the ledger grows; every cmp4 line prints the SD it used.
+3. **Cross-set tradeoffs:** historical print is the primary target. A historical gain that is significant on both seeds, and at least twice another set's pooled loss, outweighs that loss. Each use is flagged in the notes.
+4. **Readers:** every reader configuration (one model at 32 px, ensembles of two to four, 48 px) stays available with its measured speed and accuracy, so users choose by their own priorities. SCS expects most to choose the most accurate.
+
+cmp4 implements 1 and 2. The from-scratch training SD is not yet estimated (one experiment, the curriculum); cmp4 applies the fine-tune SD to from-scratch pairs too, which understates their luck. fac1's residuals will give the from-scratch figure.
+
+### Every two-seed verdict under the amended rule
+
+Pooled relative change of B against A, with the gate's upper end including training luck in brackets (eight-experiment SDs). For the ablations, the rows read from the keeping side (control against the ablation).
+
+| Change (B against A, pooled) | Historical | BHL | UNLV | nodx |
+|---|---|---|---|---|
+| aud-ls | -10.07% [-9.08%] | -0.67% [-0.10%] | -1.47% [+0.56%] | -0.53% [+0.26%] |
+| aud-lsp | -2.39% [-1.47%] | -2.39% [-1.78%] | -2.37% [+0.13%] | +0.04% [+0.94%] |
+| aud-up15 | -0.24% [+0.65%] | -0.79% [-0.24%] | -1.18% [+0.83%] | +0.40% [+1.19%] **fails** |
+| aud-strk | +0.57% [+1.46%] **fails** | -0.20% [+0.35%] | -1.44% [+0.56%] | +0.16% [+0.94%] |
+| anneal, main model | -1.45% [-0.52%] | -1.17% [-0.59%] | -0.15% [+1.84%] | -0.45% [+0.34%] |
+| anneal, quads | -2.17% [-1.25%] | -0.80% [-0.17%] | -0.34% [+1.66%] | n/a |
+| keep Fraktur fonts | -0.07% [+0.85%] | -0.92% [-0.30%] | +0.07% [+2.05%] | +0.09% [+0.88%] |
+| keep GT4HistOCR | -5.03% [-4.08%] | -0.65% [-0.07%] | +1.77% [+3.87%] **fails** | +0.17% [+0.95%] |
+| polarity 0.2 | +0.63% [+1.53%] **fails** | +0.37% [+0.94%] | -0.55% [+1.40%] | -0.22% [+0.55%] |
+| curriculum (from scratch) | -0.65% [+0.34%] | -0.39% [+0.22%] | -2.01% [+0.06%] | +0.58% [+1.40%] **fails** |
+
+- **long_s 0.3, letter_spaced 0.03:** pass every gate; both gain on historical and BHL on both seeds. Kept.
+- **upper_fraction 0.15:** costs nodx about 0.4% on both seeds (upper end +1.19%), while gaining BHL and UNLV on both seeds. Its historical gain is not on both seeds, so the priority rule does not apply. Going back to 0.06 would give up the BHL and UNLV gains, so neither direction passes. Unresolved: fac1 measures it from scratch.
+- **typewriter_strikes 0.5:** loses on historical on both seeds (upper end +1.46%) while gaining UNLV on both. Historical is the primary target, so it fails, but removing it would give up the UNLV gain. Unresolved: fac1 measures it from scratch.
+- **Ensemble anneal:** passes (quads and main model), with historical and BHL gains on both seeds. Whether it replaces quad-b436 is a model choice.
+- **Freie Fraktur fonts:** keeping them passes, with a BHL gain on both seeds. Kept.
+- **GT4HistOCR:** keeping it fails UNLV (+1.77%, upper end +3.87% against 2.5%). The priority rule applies: the historical gain (-5.03%, both seeds) is more than twice the UNLV loss. Kept, **flagged under rule 3**. The numbers come from a 2,000-step ablation; fac1 gives the full-run effect.
+- **Polarity 0.2:** loses on historical on both seeds (+0.72% and +0.55%, p 0.0001 each; upper end +1.53%) while gaining UNLV on both seeds (about -0.55%). Rejected; polarity stays at 0.5. The inverted lines show no change (pooled +0.38%, inside 3%), and NOD shows none. The +8.7% NOD cost measured on the architecture-1 pair (run5 to run6a) does not appear in today's recipe as a fine-tune. fac1 tests polarity 0.2 from scratch.
+- **Curriculum:** fails nodx (upper end +1.40%; seed 32 loses 1.38%), and its historical gain is not on both seeds. Not adopted. The gate understates its uncertainty (fine-tune SD on a from-scratch pair); fac1 measures the damage ramp over eight runs per level.
+
+The recipe matters only for the next production model, and the next GPU job, fac1, varies all four unresolved factors from scratch. So no tiebreak is needed for upper_fraction or typewriter_strikes before fac1 reports.

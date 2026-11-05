@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Training luck per evaluation set, from the experiments in the effects ledger that ran on exactly two seeds
+# (tools/effects-add). For each such experiment and set, the two seeds' relative effects differ by d, and each
+# has a line-sampling standard error (its 95% half-width over 1.96). The per-seed training variance is the mean
+# over experiments of d^2/2 minus the mean line variance (method of moments, floored at 0): how far the effect
+# of one change moves from one training run to the next, beyond which test lines were read. Only experiments
+# whose start, in the factors ledger, begins with START are used (default "fine-tune"; fine-tunes and
+# from-scratch runs differ in luck). The last column is the 95% half-width of a two-seed pooled comparison
+# with both sources included, 1.96 sqrt((sd^2 + se^2) / 2): the smallest loss margin such a comparison can hold.
+# Usage: tools/training-noise [--effects FILE] [--factors FILE] [--start PREFIX]
+#   defaults: docs/experiments/effects.tsv and docs/experiments/factors.tsv
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+usage() { echo "usage: training-noise [--effects FILE] [--factors FILE] [--start PREFIX]" >&2; exit 2; }
+effects=$ROOT/docs/experiments/effects.tsv factors=$ROOT/docs/experiments/factors.tsv start=fine-tune
+while [[ $# -gt 0 ]]; do
+	case $1 in
+		--effects) effects=${2:-}; shift 2 ;;
+		--factors) factors=${2:-}; shift 2 ;;
+		--start) start=${2:-}; shift 2 ;;
+		*) usage ;;
+	esac
+done
+[[ -s $effects && -s $factors ]] || usage
+awk -F'\t' -v OFS='\t' -v start="$start" '
+	FNR == NR { if (FNR > 1 && index($2, start) == 1) use[$1] = 1; next }
+	FNR == 1 { next }
+	($1 in use) && $8 != "NA" && $9 != "NA" && $10 != "NA" {
+		k = $1 SUBSEP $3; n[k]++; r[k, n[k]] = $8; se[k, n[k]] = ($10 - $9) / 3.92; sets[$3] = 1 }
+	END {
+		print "set", "experiments", "train_sd_pct", "line_se_pct", "half_width_2_seeds_pct"
+		for (k in n) {
+			if (n[k] != 2) continue
+			split(k, p, SUBSEP); s = p[2]; d = r[k, 1] - r[k, 2]
+			m[s]++; dv[s] += d * d / 2; lv[s] += (se[k, 1] ^ 2 + se[k, 2] ^ 2) / 2
+		}
+		for (s in m) {
+			t = dv[s] / m[s] - lv[s] / m[s]; if (t < 0) t = 0; l = lv[s] / m[s]
+			printf "%s\t%d\t%.3f\t%.3f\t%.3f\n", s, m[s], sqrt(t), sqrt(l), 1.96 * sqrt((t + l) / 2)
+		}
+	}' "$factors" "$effects" | { IFS= read -r header; printf '%s\n' "$header"; sort; }

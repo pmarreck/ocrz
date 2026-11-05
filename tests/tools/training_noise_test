@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# tools/training-noise: per-set training luck from the two-seed experiments in the effects ledger.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TN="$ROOT/tools/training-noise"
+work="$(mktemp -d "${TMPDIR:-/tmp}/training-noise-test.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi; }
+printf 'experiment\tstart\tsteps\tfactor\tfrom\tto\tnote\n' > "$work/factors.tsv"
+printf 'e1\tfine-tune of m\t2000\tx\t0\t1\t\ne2\tfine-tune of m\t2000\ty\t0\t1\t\ne3\tfrom scratch\t16500\tz\t0\t1\t\ne4\tfine-tune of m\t2000\tw\t0\t1\t\n' >> "$work/factors.tsv"
+h='experiment\tseed\tset\ta\tb\tcer_a\tcer_b\trel_pct\trel_lo\trel_hi\tp\tlines\n'
+# e1: seeds differ by 2.0 with line half-widths 0.392 (SE 0.2); e2: by 1.0, SE 0.2; e3 is from scratch (left out
+# of the fine-tune class); e4 has one seed only (left out). hist: mean of d^2/2 = (2 + 0.5) / 2 = 1.25, minus
+# the mean line variance 0.04 = 1.21, SD 1.1. bhl: seeds agree within line noise, so the SD floors at 0.
+{ printf "$h"
+  printf 'e1\t1\thist\ta\tb\t10\t11\t1.000\t0.608\t1.392\t0.01\t9\ne1\t2\thist\ta\tb\t10\t11\t-1.000\t-1.392\t-0.608\t0.01\t9\n'
+  printf 'e2\t1\thist\ta\tb\t10\t11\t0.500\t0.108\t0.892\t0.01\t9\ne2\t2\thist\ta\tb\t10\t11\t-0.500\t-0.892\t-0.108\t0.01\t9\n'
+  printf 'e1\t1\tbhl\ta\tb\t10\t11\t0.000\t-0.392\t0.392\t0.5\t9\ne1\t2\tbhl\ta\tb\t10\t11\t0.010\t-0.382\t0.402\t0.5\t9\n'
+  printf 'e3\t1\thist\ta\tb\t10\t11\t5.000\t4.608\t5.392\t0.01\t9\ne3\t2\thist\ta\tb\t10\t11\t-5.000\t-5.392\t-4.608\t0.01\t9\n'
+  printf 'e4\t1\thist\ta\tb\t10\t11\t9.000\t8.608\t9.392\t0.01\t9\n'; } > "$work/effects.tsv"
+out="$("$TN" --effects "$work/effects.tsv" --factors "$work/factors.tsv" 2> "$work/err")"
+expect "exit status" "$?" "0"
+expect "quiet stderr" "$(cat "$work/err")" ""
+col() { awk -F'\t' -v s="$1" -v c="$2" 'NR == 1 { for (i = 1; i <= NF; i++) h[$i] = i } $1 == s { print $h[c] }' <<< "$out"; }
+expect "header" "$(head -1 <<< "$out")" "$(printf 'set\texperiments\ttrain_sd_pct\tline_se_pct\thalf_width_2_seeds_pct')"
+expect "hist: two fine-tune experiments" "$(col hist experiments)" "2"
+expect "hist: training SD" "$(col hist train_sd_pct)" "1.100"
+expect "hist: line SE" "$(col hist line_se_pct)" "0.200"
+expect "hist: two-seed half-width 1.96 sqrt((sd^2 + se^2) / 2)" "$(col hist half_width_2_seeds_pct)" "1.550"
+expect "bhl: floors at zero" "$(col bhl train_sd_pct)" "0.000"
+out2="$("$TN" --effects "$work/effects.tsv" --factors "$work/factors.tsv" --start 'from scratch')"
+expect "another start class" "$(col2() { awk -F'\t' '$1 == "hist" { print $2, $3 }' <<< "$out2"; }; col2)" "1 7.068"
+"$TN" --effects "$work/missing.tsv" --factors "$work/factors.tsv" > /dev/null 2>&1
+expect "a missing ledger is a usage error" "$?" "2"
+"$TN" --help 2>&1 | grep -q 'usage: training-noise'
+expect "help" "$?" "0"
+[[ $failures -eq 0 ]]
