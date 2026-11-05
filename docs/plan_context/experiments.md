@@ -2394,3 +2394,17 @@ ocrz-paired resamples test lines, so its interval covers which lines were read, 
 Pooled over two seeds, training luck alone gives 95% bands of about ±0.55% (historical), ±0.45% (BHL), ±0.8% (UNLV) and ±3% (NOD). On historical that is about four times the line-sampling half-width the gate uses (about 0.13%). The both-seeds rule protects gains; losses go through the pooled interval, where this term is missing.
 
 Proposal, pending SCS: widen each pooled interval by a per-set training-noise term, estimated by pooling the between-seed spread over all two-seed experiments (random effects) and refined by each new one. Effects: typewriter_strikes on historical (pooled +0.57%, upper end +0.70%) would move to an upper end near +1.1% and fail; letter_spaced still passes; NOD at 2.5% could not pass at all, which adds to the case for nodx as the NOD gate.
+
+### Curriculum: damage ramp over the first third, two seeds (2026-11-05)
+
+Full 16,500-step runs on full-a13r's recipe, with every damage probability at 1/3 of its default from step 0, 2/3 from step 2,750 and the default from 5,500 (series-cur.sh, trainer b5a84b0). Controls: full-a13r (seed 31) and full-a13s32 (seed 32), same recipe and seeds with damage shuffled from the start, trained with an earlier trainer build. Lone models (no partners), reader b436406. Relative change, with p, then pooled with its 95% interval:
+
+| | Historical | BHL | UNLV | NOD |
+|---|---|---|---|---|
+| Seed 31 (cur-s31 against full-a13r) | -4.07% (0.0001) | -0.45% (0.027) | -2.37% (0.0001) | -1.18% (0.58) |
+| Seed 32 (cur-s32 against full-a13s32) | **+2.64%** (0.0001) | -0.29% (0.16) | -1.66% (0.011) | +0.21% (0.87) |
+| Pooled | -0.65% (-1.08% to -0.20%) | -0.39% (-0.66% to -0.08%) | -2.01% (-2.79% to -1.24%) | -0.42% (-2.87% to +1.97%) |
+
+Under the rule as written, the curriculum passes: UNLV gains significantly on both seeds, and every pooled interval rules out a loss beyond its set's margin. The historical result shows why that is not enough. The two seeds disagree by 6.7% relative, both significantly. Seed 32 loses 2.6% on historical, beyond the 1% margin, yet the pooled interval reads as a significant gain. This is the training-luck gap in the pooled gate (previous section), and it is larger for from-scratch runs than the fine-tune estimate there (about 0.4%). One pair cannot say whether the seed-32 loss belongs to the curriculum or to seed 32, but it cannot be ruled out either.
+
+Verdict: held, not adopted, until SCS decides the training-luck question. Under the proposed training-noise term, the historical interval from these two seeds alone would span several percent and could not rule out a 1% loss. The controls also used an earlier trainer build, which the reader's input record does not capture. nodx for the pair is queued (series-curx.sh).
