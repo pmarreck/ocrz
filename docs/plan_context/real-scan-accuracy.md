@@ -279,7 +279,7 @@ upper bounds.
 | ocrz run4-final + multilingual 7-gram + word scores | 3.70% | |
 
 About 35 ms per line on the Mac's own hardware; ocrz's 28 ms per line was
-one Thelio core under load, so speeds are not yet comparable. The 21
+one core of the Linux workstation under load, so speeds are not yet comparable. The 21
 validation lines with truncated references (pending SCS's audit) penalize
 every engine alike.
 
