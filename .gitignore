@@ -19,3 +19,6 @@ corpus/cache/
 
 # Private notes kept out of the repository
 docs/private/
+
+# session handoff docs (skill: handoff)
+HANDOFF*
