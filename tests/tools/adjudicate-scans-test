@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# HOST must be explicit before a private scan tool creates output or runs OCR.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TOOL="${1:-$ROOT/tools/adjudicate-scans}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/adjudicate-scans-test.XXXXXX")" || exit 1
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() {
+	if [[ "$2" == "$3" ]]; then echo "ok   $1";
+	else echo "FAIL $1: expected [$3] got [$2]"; failures=$((failures + 1)); fi
+}
+
+# Stub OCR commands leave a marker and cannot read scans. Missing configuration
+# must be rejected before output is created or an OCR command is invoked.
+mkdir -p "$work/bin"
+for tool in pdftoppm pdftotext tesseract; do
+	printf '#!/usr/bin/env bash\nprintf "invoked\\n" >> "$PROBE_LOG"\nexit 1\n' > "$work/bin/$tool"
+	chmod +x "$work/bin/$tool"
+done
+export PROBE_LOG="$work/probes"
+export PATH="$work/bin:$PATH"
+cat > "$work/inventory.json" <<'JSON'
+[
+  {"host":"other-host","classification":"scan_with_text","pages":1,"path":"/unselected.pdf"},
+  {"host":"fixture-host","classification":"born_digital","pages":1,"path":"/unselected-layer.pdf"}
+]
+JSON
+
+for state in unset empty; do
+	if [[ "$state" == unset ]]; then unset HOST; else export HOST=''; fi
+	bash "$TOOL" "$work/inventory.json" model "$work/$state" > "$work/stdout" 2> "$work/stderr"
+	expect "$state HOST is a usage error" "$?" "2"
+	expect "$state HOST diagnostic" "$(grep -c 'HOST must be set' "$work/stderr")" "1"
+	expect "$state HOST creates no output directory" "$([[ ! -e "$work/$state" ]] && echo yes)" "yes"
+done
+
+# An explicitly selected host with no matching scans is a valid empty run.
+mkdir -p "$work/explicit"
+printf 'example\n' > "$work/explicit/lexicon.txt"
+HOST=fixture-host bash "$TOOL" "$work/inventory.json" model "$work/explicit" > "$work/stdout" 2> "$work/stderr"
+expect "explicit HOST succeeds without matching scans" "$?" "0"
+expect "host and classification filters select no pages" "$(wc -c < "$work/explicit/selection.tsv" | tr -d ' ')" "0"
+expect "no OCR commands invoked" "$([[ ! -e "$PROBE_LOG" ]] && echo yes)" "yes"
+[[ $failures -eq 0 ]]

@@ -6,7 +6,7 @@
 # page read more of it correctly. The measure is crude: names, numbers and
 # other languages lower every engine alike.
 #
-# Usage: [OCRZ_BIN=path] [LIMIT=20] [HOST=thelio] [TESSERACT_LANGS=eng]
+# Usage: HOST=inventory-host [OCRZ_BIN=path] [LIMIT=20] [TESSERACT_LANGS=eng]
 #        tools/adjudicate-scans INVENTORY.json MODEL OUT_DIR
 # INVENTORY.json is a scan inventory (records with path, pages, host,
 # classification); OUT_DIR receives page images and outputs and should be
@@ -16,6 +16,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INVENTORY="${1:?usage: adjudicate-scans INVENTORY.json MODEL OUT_DIR}"
 MODEL="${2:?usage: adjudicate-scans INVENTORY.json MODEL OUT_DIR}"
 OUT="${3:?usage: adjudicate-scans INVENTORY.json MODEL OUT_DIR}"
+if [[ -z "${HOST:-}" ]]; then
+	echo "adjudicate-scans: HOST must be set to the inventory host to select" >&2
+	exit 2
+fi
 OCRZ="${OCRZ_BIN:-$ROOT/zig-out/bin/ocrz}"
 LANGS="${TESSERACT_LANGS:-eng}"
 for tool in pdftoppm pdftotext tesseract jq gawk; do
@@ -40,7 +44,7 @@ valid_words() {
 declare -A valid total
 for e in ocrz tesseract layer; do valid[$e]=0; total[$e]=0; done
 printf '%-40s %14s %14s %14s\n' page ocrz tesseract layer
-jq -r --arg host "${HOST:-thelio}" '[.[] | select(.host == $host and .classification == "scan_with_text")] | unique_by(.path | split("/") | last) | .[] | "\(.pages)\t\(.path)"' "$INVENTORY" |
+jq -r --arg host "$HOST" '[.[] | select(.host == $host and .classification == "scan_with_text")] | unique_by(.path | split("/") | last) | .[] | "\(.pages)\t\(.path)"' "$INVENTORY" |
 	head -n "${LIMIT:-20}" > "$OUT/selection.tsv"
 # fd 3, so that the tools inside the loop cannot read the selection from stdin.
 while IFS=$'\t' read -r -u 3 pages pdf; do
