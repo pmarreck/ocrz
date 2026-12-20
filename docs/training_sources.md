@@ -2,8 +2,8 @@
 
 Every input that shapes a trained model (recognizer weights, language models,
 label priors) is listed here before it is used, with its license and the
-duties it brings. The repository is private and all rights reserved
-(2026-10-21), and the models may be sold, so share-alike, non-commercial and
+duties it brings. The owner reserves commercial use of the models under
+the [project license](../LICENSE), so share-alike, non-commercial and
 no-training terms matter; a source with any of them needs SCS's approval and a
 note here. Evaluation-only data (never trained on) is listed at the end.
 

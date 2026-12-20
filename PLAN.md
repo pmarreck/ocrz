@@ -124,6 +124,6 @@ Model development is paused by owner direction (2026-11-30), pending time and fu
 - [ ] Rename project to "orcz" (Optical Recognition of Characters in Zig): repo, binaries, C prefix, WASM, notify docscan and orchestrator (SCS idea, deferred)
 - [x] tools/adjudicate-scans defaults HOST to a machine name (repo rule: no machine names in tracked content): HOST is now required and documented, with the inventory filter unchanged; regression rejects unset and empty HOST before output is created, and the full ./test passes (done 2026-11-30 16:31 EST; commit d65682e).
 
-## Deferred publication
+## Publication
 
-- If the project has a public repository and approved model weights, publish the interactive README on Pages, verify the live example, and link it from Markdown. Keep the local edition private until then. (blocker: private repository and unpublished weights, tags: #documentation #wasm, impact: 5, exposure: 1, upfront: 3, carrying: 2, id: 01a293d7204b7c0da187d42eef65e937)
+- [ ] Publish the noncommercial repository and Elm README on Pages with the public-track run6b model, image-only samples and local PDF and image input. Verify the deployed page and link it from Markdown and GitHub About. (tags: #documentation #wasm, impact: 9, exposure: 8, upfront: 5, carrying: 3, id: 01a293d7204b7c0da187d42eef65e937)

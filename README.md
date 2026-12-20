@@ -78,4 +78,10 @@ x86-64 package, unit tests, and WebAssembly build on pushes to `yolo`.
 and [experiment records](docs/plan_context/experiments.md) are separate from
 the browser demo. The CLI and browser both use the Zig recognition core.
 
-All rights reserved. See [LICENSE](LICENSE).
+## License and contributions
+
+Noncommercial use, forks and pull requests are welcome. Commercial use
+requires prior written permission. Read the [license](LICENSE) before
+contributing. You keep your copyright and grant the maintainer the right
+to relicense your contributions, including commercially. Earlier MIT
+releases retain their original terms.
