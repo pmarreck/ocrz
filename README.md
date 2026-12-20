@@ -4,6 +4,8 @@
 
 Turn scanned print into searchable text on your own device. ocrz reads individual lines or finds columns and lines on a page, then returns the text in reading order. Try a PDF or image in the browser, or use the command line or C API.
 
+**[Open the interactive reader](https://pmarreck.github.io/ocrz/README.html)** · [Try a court opinion](https://pmarreck.github.io/ocrz/README.html#brown) · [Read a ticket](https://pmarreck.github.io/ocrz/README.html#ticket)
+
 Here is what the native reader makes of a fictional railway ticket with the 4.04 MB run6b model, without a language model.
 
 ```console
@@ -13,7 +15,7 @@ The last train leaves at nine.
 
 ## Try a document
 
-The [interactive reader](docs/readme/) runs the Zig engine in WebAssembly.
+The [interactive reader](https://pmarreck.github.io/ocrz/README.html) runs the Zig engine in WebAssembly.
 Read image-only excerpts of *Miranda v. Arizona* and *Brown v. Board of
 Education*, change the print quality of the ticket, or drop a PDF, JPEG or
 PNG into the reader. Compare each scan with the transcription, then copy or
