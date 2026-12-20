@@ -2,125 +2,80 @@
 
 [![Mechatron Prime CI](https://img.shields.io/endpoint?url=https%3A%2F%2Fthelio-nixos.tail66c90.ts.net%2Fbadges%2Focrz.json&style=for-the-badge)](https://thelio-nixos.tail66c90.ts.net/mechatron-prime/)
 
-An optical character recognition engine written in Zig, aiming to be the best
-small OCR engine for CPUs and WebAssembly: the highest accuracy for a given
-model size and CPU time. It trains its own recognition model, with training and
-inference both in Zig.
+Turn scanned print into searchable text on your own device. ocrz reads individual lines or finds columns and lines on a page, then returns the text in reading order. Use the command line, the C API, or WebAssembly in a browser.
 
-**Status: early development.** ocrz reads text lines and whole pages, but it
-is not yet as accurate as Tesseract on real scans. Trained models are not yet
-published.
+Here is what the native reader makes of a fictional railway ticket with the 4.04 MB run6b model, without a language model.
 
-What works today:
-
-- A line recognizer (about 1M parameters, 4 MB) trained in Zig on synthetic
-  lines rendered from public-domain books and open fonts, then degraded to look
-  like real scans: aged paper, coffee stains, water damage, show-through,
-  book-spine curl, skew, ink spread and wear, blur, noise, low resolution and
-  1-bit thresholding.
-- Page reading: skew correction, Sauvola local binarization (stains stay
-  paper) and recursive XY-cut layout analysis find columns and lines in
-  reading order; halftones, photos and solid blocks are not read as text.
-- The same recognition code runs natively and in the WebAssembly module, and
-  a test requires both to produce identical text.
-
-## Design
-
-- A pure Zig core that performs no I/O.
-- A C ABI (`include/ocrz.h`) as the public interface. Buffers are passed as
-  pointer plus byte length, so embedded NUL bytes are ordinary data.
-- A C command-line tool that uses only that C ABI.
-- A WebAssembly module with no imports (`zig build wasm`).
-
-## Measuring accuracy
-
-`src/metrics.zig` computes character and word edit counts against ground truth
-(Levenshtein distance over Unicode scalar values or whitespace-separated
-words). Corpus error rates sum the edits and the reference lengths across
-pages instead of averaging per-page ratios. Claims about beating other engines
-will come from a differential harness run on fixed evaluation sets whose ground
-truth is independent of ocrz.
-
-## Using it
-
-```bash
-ocrz read-line --model MODEL.ocrz line.pgm   # one text line
-ocrz read-page --model MODEL.ocrz page.pgm   # every line on a page
-ocrz read-page --model MODEL.ocrz --lm LANG.lm page.pgm   # with the word layer
-ocrz score truth.txt output.txt              # character and word error rates
-ocrz read-settings --lm LANG.lm --lm-weight 0.2   # the settings a read would use, as JSON
+```console
+$ ocrz read-line --model run6b.ocrz ticket.pgm
+The last train leaves at nine.
 ```
 
-Images are binary PGM or PPM; `-` reads from stdin. `--lm FILE` decodes
-through the word layer: the recognizer's output becomes a pruned character
-lattice, and a beam search picks the reading using a character n-gram
-language model and a lexicon from the LM file (`--no-lm` turns it off).
-`ocrz-lm-build --out LANG.lm TEXT...` (built by `zig build tools`) makes an
-LM file from plain text. The C API in `include/ocrz.h` offers the same
-operations (`ocrz_model_load`, `ocrz_lm_load`, `ocrz_read_line`,
-`ocrz_read_page`, and `ocrz_read_line_with` / `ocrz_read_page_with` with an
-`ocrz_read_options` struct).
+## Try the ticket
 
-`ocrz read-settings` takes the same options as `read-page` and prints every
-reading setting they give, defaults filled in, without reading anything.
-`tools/eval-inputs` records that, together with hashes of the reader, the
-models, the LM and the scored pages, beside each evaluation;
-`tools/eval-compare --vary KEY A B` then fails when two evaluations differ in
-any input besides KEY, so a score difference is not credited to the wrong
-change.
+The [interactive README source](docs/readme/page.html) builds into a single
+offline file. Change the print quality, run the same recognizer in WebAssembly,
+and compare the result with the original line. The page needs no server or
+account. It only reads the supplied samples.
 
-## Training
+**Trained weights are unpublished.** The commands below need a local copy of
+the original `corpus/cache/models/run6b.ocrz`. The generated HTML contains the
+weights and stays private. From the repository root with [Nix](https://nixos.org)
+and flakes enabled, run these commands.
 
 ```bash
-tools/fetch-text-corpus                              # public-domain books
-nix build .#training-fonts                           # pinned open fonts
-zig build tools
-zig-out/bin/ocrz-train --fonts $(nix build .#training-fonts --print-out-paths) \
-  --corpus corpus/cache/gutenberg --out model.ocrz --threads 64
+nix build --out-link result-ocrz
+nix build ".#checks.$(nix eval --impure --raw --expr builtins.currentSystem).wasm" --out-link result-readme-wasm
+nix develop -c node docs/readme/generate.mjs
+result-ocrz/bin/ocrz read-line --model corpus/cache/models/run6b.ocrz docs/private/ticket.pgm
 ```
 
-With an NVIDIA GPU, build with `zig build tools -Dgpu=true` and add
-`--device gpu`: CPU threads render the lines and the GPU trains on them, about
-four times faster than 64 CPU threads on an RTX 3080 Ti (see `docs/gpu.md`).
-`--set OPTION=VALUE` overrides any training-data option for experiments, for
-example `--set profile.bilevel=0`. `--set-at STEP:OPTION=VALUE` does the same
-from training step STEP on, for a staged curriculum or a final phase with
-heavier damage inside one run; held-out evaluation keeps the `--set` options.
+Open `docs/private/README.html` in a browser with WebAssembly SIMD and Web
+Workers. The clean ticket and native example remain readable without scripts.
+This demonstration covers a single cropped line. The WebAssembly API returns
+text without bounding boxes.
 
-To train on every font installed on a machine: `ocrz-font-inventory scan`
-records each font's hash, name-table license fields and coverage,
-`tools/select-fonts` and `tools/instance-fonts` choose the faces and pin
-variable-font weights, and `ocrz-train --font-list FILE --font-weight
-CATEGORY=N` samples them, writing `MODEL.fonts.tsv` (the sha256 of every face
-it sampled from). See `docs/training_sources.md`.
+## Read a page
 
-Synthetic text gives rare characters far more weight than real text does.
-`ocrz-prior-correct --corpus DIR --model IN --out OUT --alpha 1.5` folds a
-label-prior correction into a trained model's output bias; on real newspaper
-lines it lowered the first model's character error rate from 15.6% to 12.3%.
-
-Fonts and books are split into training and held-out sets by a hash of the
-file name, so evaluation uses fonts and texts the model never saw.
-`tools/compare-tesseract` runs ocrz and Tesseract 5.5.3 (default and
-`tessdata_best` models) on the same images and reports error rates and time;
-`tools/eval-ocrz` scores one model quickly. `tools/prepare-bnl-eval` builds
-real-scan line sets from the CC0 BnL newspaper ground truth: a test set, and
-(`SPLIT=val`) a disjoint validation set for choosing recipes and settings.
-Measurements so far are in `docs/plan_context/real-scan-accuracy.md`.
-
-## Building and testing
-
-Requires [Nix](https://nixos.org) with flakes.
+Build the CLI with `nix build --out-link result-ocrz`. Images are binary PGM
+or PPM. Use `-` to read from standard input. Supply your own compatible
+recognizer and, optionally, a language model to guide word choice.
 
 ```bash
-./build          # ReleaseFast native build into zig-out/
-./build --debug  # Debug build
-./test           # every test suite
+result-ocrz/bin/ocrz read-page --model MODEL.ocrz page.pgm
+result-ocrz/bin/ocrz read-page --model MODEL.ocrz --lm LANG.lm page.pgm
+result-ocrz/bin/ocrz read-settings --lm LANG.lm --lm-weight 0.2
+result-ocrz/bin/ocrz score --json truth.txt output.txt
 ```
 
-Continuous integration runs on Mechatron Prime CI, the project's self-hosted
-Nix build service, for every push to `yolo`.
+`read-settings` prints the effective options as JSON without reading an image.
+`score` compares UTF-8 text by Unicode character and whitespace-separated word.
+Corpus rates divide total edits by total reference length. See the
+[C interface](include/ocrz.h) and [WASM example](tests/wasm/read_line_test.mjs)
+for loading a model and working with byte buffers.
 
-## License
+The optional word layer uses a character language model and lexicon to
+choose among likely readings. Build one from plain text with
+`ocrz-lm-build --out LANG.lm TEXT...`. To reproduce an evaluation,
+`tools/eval-inputs` records the settings and hashes of the reader, models,
+and pages. `tools/eval-compare --vary KEY A B` flags other changed inputs.
 
-All rights reserved; the repository is private for now. See [LICENSE](LICENSE).
+## Evidence and limits
+
+On five historical tuning pages, the native full-a13r reader with its language model used 5.9 to 6.1 CPU seconds on one thread after the kernel change in 27c7bda, down from 7.5 to 7.7 across three alternating rounds. This measurement does not predict browser speed or run6b accuracy.
+
+See the [native measurements and hardware](docs/plan_context/speed.md#recognizer-kernel-2026-11-03)
+and [holdout results](docs/plan_context/holdout.md). Accuracy depends on the
+print and model. Narrow tables, damaged lines, and text inside pictures can
+cause omissions or reading-order errors. The automated parity check covers
+one synthetic line with a seeded model. Full-corpus WASM parity is unverified.
+
+## Development
+
+Run `./test` for the complete local suite. Mechatron Prime checks the Linux
+x86-64 package, unit tests, and WebAssembly build on pushes to `yolo`.
+[Training](docs/training.md), [source licenses](docs/training_sources.md),
+and [experiment records](docs/plan_context/experiments.md) are separate from
+the browser demo. The CLI and browser both use the Zig recognition core.
+
+All rights reserved. See [LICENSE](LICENSE).

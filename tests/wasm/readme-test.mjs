@@ -1,0 +1,21 @@
+// Compare the actual demo worker with independent native CLI output. The
+// existing WASM test supplies a seeded model, never a developer's weights.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+
+const [wasm, model, pgm, native] = process.argv.slice(2)
+const md = readFileSync('README.md', 'utf8')
+assert.match(md, /\x60\x60\x60console\n\$ .*read-line .*ticket\.pgm\nThe last train leaves at nine\.\n/, 'show the ticket and native output in the opening')
+const worker = readFileSync('docs/readme/worker.js', 'utf8')
+const data = { wasm: readFileSync(wasm), model: readFileSync(model), image: readFileSync(pgm) }
+const replies = []
+const self = { postMessage: message => replies.push(message) }
+runInNewContext(worker, { self, TextDecoder, WebAssembly })
+await self.onmessage({ data })
+assert.deepEqual(replies.map(r => r.text), [readFileSync(native, 'utf8').replace(/\n$/, '')])
+await self.onmessage({ data: { ...data, image: Uint8Array.of(1, 2) } })
+assert.match(replies[1].error, /image/i)
+await self.onmessage({ data: { ...data, model: Uint8Array.of(1, 2) } })
+assert.match(replies[2].error, /model/i)
+console.log('README worker matches native OCR and rejects invalid input')

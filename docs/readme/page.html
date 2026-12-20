@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>ocrz · Read a railway ticket offline</title>
+<meta name="description" content="Run optical character recognition on a printed railway ticket and compare the result with the original, entirely in your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c4036'/%3E%3Cpath d='M6 12V6H12M20 6H26V12M26 20V26H20M12 26H6V20M5 16H27' stroke='%23ffdc86' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+<script id="frontmatter" type="application/json">@@META@@</script>
+<style>@@STYLE@@</style>
+</head>
+<body>
+<header><div class="wrap bar">
+  <a class="brand" href="#top" aria-label="ocrz home"><svg width="35" height="35" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M4 13V5h8m12 0h8v8m0 10v8h-8m-12 0H4v-8"/><path d="M1 18h34" stroke="#d7502c"/></svg>ocrz</a>
+  <nav aria-label="Guide"><a href="#demo">Try OCR</a><a href="#command">CLI example</a><a href="#limits">Details</a></nav>
+</div></header>
+<main class="wrap" id="top">
+<div class="hero">
+  <div class="eyebrow"><span class="dot"></span> Optical character recognition</div>
+  <h1>Read the <em>fine print.</em></h1>
+  <p>@@LEAD@@</p>
+</div>
+<article id="demo" aria-label="Interactive sample">
+  <section class="stage" aria-labelledby="scan-title">
+    <div class="row"><h2 id="scan-title">Printed ticket</h2><span class="code">01 / INPUT</span></div>
+    <div class="paper">
+      <div class="ticket-head">
+        <svg viewBox="0 0 110 64" class="train" aria-hidden="true" fill="currentColor">
+          <path d="M3 49h96l9 9H2zM13 44V17h22v27zm5-22v12h12V22z" fill-rule="evenodd"/>
+          <path d="M9 13h30v5H9zM36 26h38a12 12 0 0 1 12 12v6H36zM63 13h15l-3 15H66zM61 10h19v4H61zM45 18h10v9H45zM88 38h8v7h-8zM3 40h9v5H3z"/>
+          <path d="M70 7C58 2 52 8 40 4S22 0 11 5C32 1 49 17 70 7Z"/>
+          <g stroke="#fff3d2" stroke-width="2.8"><circle cx="23" cy="49" r="11"/><circle cx="48" cy="49" r="11"/><circle cx="73" cy="49" r="11"/></g>
+          <path stroke="#fff3d2" stroke-width="3" d="M23 49h50"/>
+        </svg>
+        <div><b>Night Rail</b> <span>PASSENGER SERVICE</span></div>
+        <span class="number">Nº 0426</span>
+      </div>
+      <div class="route"><span>Ashford</span> <span class="rail" aria-hidden="true"></span> <span>Bellhaven</span></div>
+      <div class="crop"><img id="sample" alt="Original print of the ticket line" src="@@IMAGE@@"></div>
+      <div class="stub"><span>ONE WAY</span> <span>COACH &nbsp; 03</span><span class="barcode" aria-hidden="true"></span></div>
+    </div>
+    <fieldset hidden id="controls"><legend>Print quality</legend>
+      <label><input type="radio" name="paper" value="Original" checked><span>Original</span></label>
+      <label><input type="radio" name="paper" value="Faded"><span>Faded</span></label>
+      <label><input type="radio" name="paper" value="Low resolution"><span>Low resolution</span></label>
+    </fieldset>
+  </section>
+  <section class="result" aria-labelledby="result-title">
+    <div class="row"><h2 id="result-title">Transcription</h2><span class="code">02 / OUTPUT</span></div>
+    <div id="actions" hidden>
+      <p class="hint">Run OCR on the marked line. Try a lower print quality to see which letters change.</p>
+      <div class="row"><button id="run" type="button">Run OCR</button><button id="reset" type="button">Reset</button></div>
+    </div>
+    <div class="answer" aria-live="polite" aria-atomic="true">
+      <output id="reading">@@SOURCE@@</output>
+      <div id="status">Native example · live OCR requires JavaScript</div>
+    </div>
+    <div class="original"><span class="code">ORIGINAL TEXT</span><p id="source">@@SOURCE@@</p></div>
+  </section>
+</article>
+<div class="notes"><span><svg width="16" height="16" aria-hidden="true" viewBox="0 0 18 18" stroke="currentColor" stroke-width="1.6" fill="none"><rect x="3" y="8" width="12" height="9" rx="2"/><path d="M5 8V5a4 4 0 0 1 8 0v3"/></svg> Offline · No uploads</span> <span>run6b · @@MODEL_SIZE@@ MB &nbsp; / &nbsp; WASM · @@WASM_SIZE@@ kB</span></div>
+<section id="command">
+  <h2>Read the same line from a terminal</h2>
+  <p>With the CLI on your path, run this in a directory containing the model and the clean ticket crop.</p>
+  <pre><code>@@COMMAND@@</code>
+<span>@@SOURCE@@</span></pre>
+</section>
+<section id="limits">
+  <h2>What this example covers</h2>
+  <p>Only the marked line goes to the recognizer. The corners show the supplied crop. The WebAssembly API returns text without bounding boxes. This example uses a single model without a language model. Small letters and broken strokes can change the reading.</p>
+  <p>Live recognition requires WebAssembly SIMD and Web Workers. The clean example above was recorded with the native CLI. The page includes unpublished model weights and is for local use only.</p>
+  <details><summary>Native performance</summary><p>@@EVIDENCE@@</p></details>
+  <details><summary>Sample and license</summary><p>The route and ticket are fictional. The sample uses Liberation Serif, distributed under the SIL Open Font License. Only rendered pixels are included. No font file is embedded.</p><pre>@@LICENSE@@</pre></details>
+</section>
+</main>
+<footer class="wrap"><b>ocrz</b> <span>Local edition · Zig / WebAssembly</span></footer>
+<script type="application/json" id="assets">@@ASSETS@@</script>
+<script type="text/plain" id="worker">@@WORKER@@</script>
+<script>@@CLIENT@@</script>
+</body>
+</html>

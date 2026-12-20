@@ -14,6 +14,7 @@ run() { # label command...
 in_nix() { if [[ -n "${IN_NIX_SHELL:-}" ]]; then "$@"; else nix develop -c "$@"; fi; }
 
 run "private data gate" "$ROOT/tests/repo/private_data_gate"
+run "README adapter operation counts" in_nix "$ROOT/big_o"
 run "scan adjudication requires an explicit host" in_nix "$ROOT/tests/tools/adjudicate-scans-test"
 run "zig unit tests (ReleaseSafe)" in_nix zig build test -Doptimize=ReleaseSafe
 run "build CLI (ReleaseSafe)" in_nix zig build -Doptimize=ReleaseSafe

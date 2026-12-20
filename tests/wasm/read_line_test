@@ -12,4 +12,5 @@ MUTE_DEBUG_STATUS=1 "$ROOT/zig-out/bin/ocrz" read-line --model "$work/model.ocrz
 printf 'the quick brown fox jumps over the lazy dog\nthe other dog barks at the fox\n' > "$work/corpus.txt"
 "$ROOT/zig-out/bin/ocrz-lm-build" --order 4 --out "$work/tiny.lm" "$work/corpus.txt" 2> "$work/lm-build.log" || { cat "$work/lm-build.log" >&2; exit 1; }
 MUTE_DEBUG_STATUS=1 "$ROOT/zig-out/bin/ocrz" read-line --model "$work/model.ocrz" --lm "$work/tiny.lm" "$work/line.pgm" > "$work/native-lm.txt" || exit 1
-node "$ROOT/tests/wasm/read_line_test.mjs" "$ROOT/zig-out/wasm/ocrz.wasm" "$work/model.ocrz" "$work/line.pgm" "$work/native.txt" "$work/tiny.lm" "$work/native-lm.txt"
+node "$ROOT/tests/wasm/read_line_test.mjs" "$ROOT/zig-out/wasm/ocrz.wasm" "$work/model.ocrz" "$work/line.pgm" "$work/native.txt" "$work/tiny.lm" "$work/native-lm.txt" || exit 1
+node "$ROOT/tests/wasm/readme-test.mjs" "$ROOT/zig-out/wasm/ocrz.wasm" "$work/model.ocrz" "$work/line.pgm" "$work/native.txt"

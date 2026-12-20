@@ -1,0 +1,52 @@
+#!/usr/bin/env node
+// Fixed operation ceilings for the README adapters. Count actual transfers
+// and string passes, independently of browser load or the OCR implementation.
+const assert = require('node:assert/strict')
+const {readFileSync} = require('node:fs')
+const {runInNewContext} = require('node:vm')
+const scripts = ['worker.js','client.js','package.mjs'].map(file => readFileSync('docs/readme/' + file,'utf8'))
+const declarations = scripts.flatMap(source => [...source.matchAll(/^\/\/ @big_o (.*)$/gm)].map(m => JSON.parse(m[1])))
+const names = ['worker.copyIn','client.unpack','package.escape','package.render']
+assert.deepEqual(declarations.map(d => d.function), names)
+assert.deepEqual(declarations.map(d => d.id), ['readme_copy','readme_unpack','readme_escape','readme_render'])
+const fixed = ['stop','restore','fallback','start']
+assert.deepEqual(scripts.flatMap(source => [...source.matchAll(/^(?:export )?function (\w+)/gm)].map(m => m[1])).sort(),
+  [...fixed, ...names.map(name => name.split('.')[1])].sort())
+let work = 0
+const sandbox = {
+  self:{}, atob,
+  Uint8Array: class extends Uint8Array {
+    set(bytes) { work += bytes.length; super.set(bytes) }
+    static from(input, map) { return Uint8Array.from(input, item => {work++; return map(item)}) }
+  },
+  count: n => {work += n}
+}
+const unpack = scripts[1].match(/function unpack\(encoded\) \{[^]*?\n\}/)[0]
+runInNewContext(`
+  const replaceAll = String.prototype.replaceAll, replace = String.prototype.replace
+  String.prototype.replaceAll = function(...args) {count(this.length); return replaceAll.apply(this,args)}
+  String.prototype.replace = function(...args) {count(this.length); return replace.apply(this,args)}
+` + scripts[0] + '\n' + unpack + '\n' + scripts[2].replaceAll('export ',''),sandbox)
+let previous
+for (const n of [64,128,256,512]) {
+  const input = Buffer.alloc(n, 38)
+  const x = {memory:{buffer:new ArrayBuffer(n+4)}, ocrz_alloc: size => size === n ? 4 : 0}
+  const costs = []
+  work = 0
+  assert.equal(sandbox.copyIn(x,input),4)
+  assert.deepEqual(Buffer.from(x.memory.buffer,4), input)
+  costs.push(work)
+  work = 0
+  assert.deepEqual(Buffer.from(sandbox.unpack(input.toString('base64'))),input)
+  costs.push(work)
+  work = 0
+  assert.equal(sandbox.escape('&'.repeat(n)), '&amp;'.repeat(n))
+  costs.push(work)
+  work = 0
+  assert.equal(sandbox.render('@@X@@'.repeat(n),{X:'$&'}),'$&'.repeat(n))
+  costs.push(work)
+  assert.deepEqual(costs, [n,n,16*n,5*n])
+  if (previous) assert.deepEqual(costs,previous.map(value => 2*value))
+  previous = costs
+}
+console.log('README byte transfers and template passes meet fixed and doubling bounds')
