@@ -1,0 +1,53 @@
+ocrz Noncommercial License 1.0
+Copyright (c) 2026 Peter Marreck
+
+Scope
+
+This license covers the ocrz source code, binaries, documentation, demo and
+model weights that the copyright holder makes available under these terms
+(the Work). It also applies to the Work as incorporated in modifications.
+
+Permission
+
+Subject to these conditions, each recipient may use, study, copy, build,
+modify, display and share the Work worldwide, free of charge, solely for
+noncommercial purposes. This includes public forks, experiments, bug reports
+and pull requests. Keep this license and the copyright notices with every
+copy you share. Identify your changes and offer the Work, including your
+modifications to it, under these same terms.
+
+No commercial use
+
+You need Peter Marreck's separate prior written permission for any use
+intended to earn money, obtain compensation or secure a commercial advantage
+for yourself or anyone else. This includes selling or licensing copies for
+a fee, paid OCR or consulting, advertising-supported services, commercial
+products, internal business operations and producing output for paid work.
+Making the Work available at no charge as part of a commercial offering does
+not avoid this restriction. This license claims no ownership of your input
+documents or transcriptions.
+
+Contributions
+
+You retain ownership of your contributions. By intentionally submitting a
+contribution for inclusion in ocrz, you confirm that you have the right to
+do so and license it to recipients under these terms. You also grant Peter
+Marreck a perpetual, irrevocable, worldwide, nonexclusive, royalty-free right
+to use, modify, reproduce, distribute, sublicense and relicense that
+contribution, including commercially. This grant concerns contributions to
+the project, not documents you process with it.
+
+Other rights
+
+Earlier releases under the MIT License remain available under their original
+terms. Third-party components retain their own licenses. These conditions do
+not limit public-domain material, rights you have by law or rights granted
+independently under GitHub's terms. All other rights are reserved.
+
+Termination and disclaimer
+
+Permission under this license ends automatically if you violate its terms.
+To the extent permitted by law, the Work is provided as is, without any
+warranty, including merchantability, fitness for a particular purpose or
+noninfringement. The authors and copyright holders are not liable for any
+claims, damages or other liability arising from the Work or its use.

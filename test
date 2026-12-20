@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+set -eu
+nix build --no-link ".#checks.$(nix eval --impure --raw --expr builtins.currentSystem).site"
