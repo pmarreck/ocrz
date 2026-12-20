@@ -1,54 +1,94 @@
-// Run from the checkout root. Keep model data outside Git and Nix inputs.
-import { readFileSync, mkdirSync, writeFileSync, renameSync, mkdtempSync, rmdirSync } from 'node:fs'
+// Release packaging only. Run from a checkout with Nix outputs result-ocrz
+// and result-demo. The only file read from the corpus is pinned below.
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { escape, render } from './package.mjs'
 
-const dir = 'docs/private'
-const path = 'corpus/cache/models/run6b.ocrz'
 const digest = '1774129df3893608621c441ca1aab1939276bc706c80c4e1865a9815e0b88398'
+const path = 'corpus/cache/models/run6b.ocrz'
 const model = readFileSync(path)
 if (createHash('sha256').update(model).digest('hex') !== digest)
-  throw Error('Expected the original run6b model. Refusing to embed other weights.')
-const wasm = readFileSync('result-readme-wasm/ocrz.wasm')
+  throw Error('Expected the original public-track run6b model. Refusing to embed other weights.')
+const demo = name => readFileSync('result-demo/' + name)
+const sourceFile = name => readFileSync('docs/readme/' + name,'utf8')
+const wasm = demo('ocrz.wasm')
 const module = new WebAssembly.Module(wasm)
 if (WebAssembly.Module.imports(module).length) throw Error('Expected a standalone module')
+const git = (...args) => execFileSync('git',args,{encoding:'utf8'}).trim()
+const commit = git('rev-parse','HEAD')
+const dirty = git('status','--porcelain')
+const revision = dirty ? 'local preview' : 'r' + git('rev-list','--count',commit) + '-' + commit.slice(0,6)
+if (process.argv.includes('--publish') && (dirty || git('branch','--show-current') !== 'yolo'))
+  throw Error('Publish only a clean yolo checkout')
+
 const md = readFileSync('README.md', 'utf8')
 const lead = md.split('\n\n').find(block => /^[A-Z]/.test(block))
 const evidence = md.split('## Evidence and limits\n\n')[1].split('\n\n')[0]
-const example = md.split('```console\n')[1].split('\n```')[0]
+const example = md.split('\x60\x60\x60console\n')[1].split('\n\x60\x60\x60')[0]
 const [command, source] = example.split('\n')
 if (!lead || !evidence || !source || !/^[-A-Za-z .]+$/.test(source) || !process.env.OCRZ_TEST_FONT_DIR)
   throw Error('Check README and enter nix develop')
 const font = process.env.OCRZ_TEST_FONT_DIR + '/LiberationSerif-Regular.ttf'
-const ticket = execFileSync('magick', ['-size', '840x94', 'xc:white', '-font', font,
+const magick = (args,input) => execFileSync('magick',args,{input})
+const ticket = magick(['-size', '840x94', 'xc:white', '-font', font,
   '-pointsize', '64', '-fill', '#151515', '-gravity', 'center', '-annotate', '+0+0', source,
   '-trim', '+repage', '-bordercolor', 'white', '-border', '6x5', '-depth', '8', '-colorspace', 'gray', 'pgm:-'])
-const samples = []
-for (const options of [[], ['-resize','30%', '-resize','725x55!', '-level','-35%,100%'],
-  ['-resize','13%', '-resize','725x55!', '-threshold','76%']]) {
-  const image = execFileSync('magick', ['pgm:-', ...options, '-depth','8','pgm:-'], {input:ticket})
-  const png = execFileSync('magick', ['pgm:-','-strip','png:-'], {input:image})
+const samples = {}
+for (const [key, name] of [['brown','Brown v. Board · 1954'],['miranda','Miranda v. Arizona · 1966']]) {
+  samples[key] = {name, type:'application/pdf', data:demo(key+'.pdf').toString('base64')}
+}
+for (const [key, ...options] of [['ticket'], ['faded','-resize','30%', '-resize','725x55!', '-level','-35%,100%'],
+  ['small','-resize','13%', '-resize','725x55!', '-threshold','76%']]) {
+  const image = magick(['pgm:-', ...options, '-depth','8','pgm:-'], ticket)
+  const png = magick(['pgm:-','-strip','png:-'], image)
   const text = execFileSync('result-ocrz/bin/ocrz', ['read-line','--model',path,'-'], {input:image,encoding:'utf8'}).trimEnd()
-  console.log('Native sample', samples.length + 1, JSON.stringify(text))
-  if (!samples.length && text !== source) throw Error('Clean ticket disagrees with the README example')
-  samples.push({preview:'data:image/png;base64,' + png.toString('base64'), pgm:image.toString('base64')})
+  console.log('Native sample',key,JSON.stringify(text))
+  if (key === 'ticket' && text !== source) throw Error('Clean ticket disagrees with the README example')
+  samples[key] = {name:'Night Rail ticket',type:'image/png',data:png.toString('base64')}
 }
-const metadata = {schema:1, kind:'guide', title:'ocrz', language:'en', model:'run6b',
-  modelBytes:model.length, wasmBytes:wasm.length, modelSHA256:digest}
-const html = render(readFileSync('docs/readme/page.html','utf8'), {
-  META:JSON.stringify(metadata).replaceAll('<','\\u003c'), LEAD:escape(lead), SOURCE:escape(source),
-  COMMAND:escape(command.slice(2)), EVIDENCE:escape(evidence), IMAGE:samples[0].preview,
+const icon = magick(['-size','180x180','xc:#103d34','-fill','none','-stroke','#fff3ce','-strokewidth','13',
+  '-draw','path \'M31,69 V31 H69 M111,31 H149 V69 M149,111 V149 H111 M69,149 H31 V111\'',
+  '-stroke','#fd916c','-draw','line 18,90 162,90','-strip','png:-'])
+const preview = magick(['-size','1200x630','xc:#103d34','-font',font,'-pointsize','74','-fill','#ffc69e',
+  '-annotate','+85+125','ocrz','-pointsize','144','-fill','#fbf5dd','-annotate','+78+301','Scan to text.',
+  '-pointsize','48','-annotate','+85+404','Read scanned documents in your browser.',
+  '-fill','#ffc69e','-draw','rectangle 85,490 1100,495','-strip','png:-'])
+const metadata = {schema:1, kind:'guide', title:'ocrz', language:'en', model:'run6b',track:'public',
+  modelBytes:model.length, wasmBytes:wasm.length, modelSHA256:digest, revision, commit:dirty ? null : commit}
+const json = value => JSON.stringify(value).replaceAll('<','\\u003c')
+const html = render(sourceFile('page.html'), {
+  BASE:'https://pmarreck.github.io/ocrz/', ICON:'data:image/png;base64,'+icon.toString('base64'),
+  SUMMARY:'Read a scanned PDF or image with ocrz, entirely on your device. Try two Supreme Court decisions or a railway ticket.',
+  ALT:'ocrz · Scan to text. Read scanned documents in your browser.',
+  META:json(metadata), REVISION:revision, LEAD:escape(lead), SOURCE:escape(source),
+  COMMAND:escape(command.slice(2)), EVIDENCE:escape(evidence), IMAGE:'data:image/png;base64,'+samples.ticket.data,
+  PGM:'data:image/x-portable-graymap;base64,'+ticket.toString('base64'),
+  BROWN:'data:application/pdf;base64,'+samples.brown.data, MIRANDA:'data:application/pdf;base64,'+samples.miranda.data,
   MODEL_SIZE:(model.length / 1e6).toFixed(2), WASM_SIZE:Math.ceil(wasm.length / 1000),
-  LICENSE:escape(readFileSync('LICENSE','utf8')), STYLE:readFileSync('docs/readme/style.css','utf8'),
-  WORKER:readFileSync('docs/readme/worker.js','utf8'), CLIENT:readFileSync('docs/readme/client.js','utf8'),
-  ASSETS:JSON.stringify({samples, model:model.toString('base64'), wasm:wasm.toString('base64')}).replaceAll('<','\\u003c')
+  LICENSE:escape([readFileSync('LICENSE','utf8'),'Elm packages',demo('elm-notices'),
+    'PDF.js 6.5.438 · Mozilla Foundation',demo('pdfjs-license')].join('\n\n')),
+  STYLE:sourceFile('style.css'), WORKER:sourceFile('worker.js'), CLIENT:sourceFile('client.js'),
+  ELM:demo('elm.min.js').toString().replace(/<\/script/gi,'<\\/script'), RASTER:sourceFile('raster.js'),
+  ASSETS:json({samples,model:model.toString('base64'),wasm:wasm.toString('base64'),
+    pdf:demo('pdf.min.mjs').toString('base64'),pdfWorker:demo('pdf.worker.min.mjs').toString('base64')})
 })
-mkdirSync(dir, {recursive:true})
-const staging = mkdtempSync(dir + '/.ticket-')
-for (const [name, data] of [['ticket.pgm',ticket], ['README.html',html]]) {
-  writeFileSync(staging + '/' + name, data, {mode:0o600})
-  renameSync(staging + '/' + name, dir + '/' + name)
+const publishing = process.argv.includes('--publish')
+const dir = publishing ? 'docs/private/gh-pages' : 'docs/private/site'
+if (publishing && (git('-C',dir,'branch','--show-current') !== 'gh-pages' ||
+    git('-C',dir,'status','--porcelain') || git('rev-parse','--is-shallow-repository') !== 'false'))
+  throw Error('Use a clean gh-pages worktree and a full source history.')
+mkdirSync(dir,{recursive:true})
+for (const [name, data] of Object.entries({'README.html':html,'preview.png':preview,'icon.png':icon,
+  'index.html':'<!doctype html><html lang="en"><meta charset="utf-8"><title>ocrz</title><meta http-equiv="refresh" content="0;url=README.html"><a href="README.html">Read a scanned document</a></html>'}))
+  writeFileSync(dir+'/'+name,data,{mode:0o600})
+if (publishing) {
+  writeFileSync(dir+'/.nojekyll','')
+  writeFileSync(dir+'/.push-checks','checks.x86_64-linux.site\n')
+  writeFileSync(dir+'/flake.nix',sourceFile('publication.nix'))
+  writeFileSync(dir+'/flake.lock',readFileSync('flake.lock'))
+  writeFileSync(dir+'/LICENSE',readFileSync('LICENSE'))
+  writeFileSync(dir+'/verify-site.mjs',sourceFile('verify-site.mjs'))
+  writeFileSync(dir+'/test','#!/usr/bin/env bash\nset -eu\nnix build --no-link ".#checks.$(nix eval --impure --raw --expr builtins.currentSystem).site"\n',{mode:0o755})
 }
-rmdirSync(staging)
-console.log('Open docs/private/README.html locally. It contains unpublished model weights.')
+console.log(revision,dir+'/README.html')

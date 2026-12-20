@@ -8,9 +8,8 @@ function copyIn(x, bytes) {
   return p
 }
 
-// Fixed workload: a pinned WASM module and model, one of three bounded crops.
-// The worker never receives the expected text.
-self.onmessage = async ({data: {wasm, model, image}}) => {
+// The browser passes only a bounded grayscale image, never PDF text or a key.
+self.onmessage = async ({data: {wasm, model, image, line}}) => {
   try {
     const {instance} = await WebAssembly.instantiate(wasm, {})
     const x = instance.exports
@@ -19,10 +18,13 @@ self.onmessage = async ({data: {wasm, model, image}}) => {
     // Rebuild views after allocations and exported calls can grow memory.
     const read = offset => new DataView(x.memory.buffer).getUint32(slot + offset, true)
     if (x.ocrz_model_load(copyIn(x, model), model.length, slot)) throw Error('Cannot load the model.')
-    if (x.ocrz_image_decode_pnm(copyIn(x, image), image.length, slot + 4)) throw Error('Invalid sample image.')
+    if (x.ocrz_image_decode_pnm(copyIn(x, image), image.length, slot + 4)) throw Error('Invalid image.')
     const width = read(4), height = read(8)
-    if (x.ocrz_read_line(read(0), read(12), width, height, width, slot + 16, slot + 20))
-      throw Error('The reader could not process this line.')
+    if (typeof line !== 'boolean' || !width || !height || width > 2200 || height > 2200)
+      throw Error('Invalid image or reading mode.')
+    const readText = line ? x.ocrz_read_line : x.ocrz_read_page
+    if (readText(read(0), read(12), width, height, width, slot + 16, slot + 20))
+      throw Error('The reader could not process this image.')
     const text = new TextDecoder('utf-8', {fatal: true}).decode(new Uint8Array(x.memory.buffer, read(16), read(20)))
     self.postMessage({text})
   } catch (error) {

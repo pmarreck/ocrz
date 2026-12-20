@@ -1,84 +1,121 @@
-// One job at a time. Closing a job invalidates even a queued late reply.
-const button = document.getElementById('run')
-const reset = document.getElementById('reset')
-const controls = document.getElementById('controls')
-const statusLine = document.getElementById('status')
-const photo = document.getElementById('sample')
-const reading = document.getElementById('reading')
-const truth = document.getElementById('source').textContent
-const choices = document.querySelectorAll('[name=paper]')
-let active, assets, selected = 0
-
-function stop() {
-  if (active) {
-    active.terminate()
-    active = null
+// One file handle and one cancellable job. Elm owns selection, progress,
+// page traversal, validation of incoming messages and the entire view.
+const assets = JSON.parse(document.getElementById('assets').textContent)
+const app = Elm.Main.init({node:document.getElementById('app'),
+  flags:{truth:document.getElementById('source').textContent, hash:location.hash}})
+const send = app.ports.response.send
+let active, pending, held
+const listeners = new AbortController()
+const capture = {capture:true,signal:listeners.signal}
+document.addEventListener('change', event => {
+  if (event.target.id === 'file') {
+    pending = event.target.files[0]
+    event.target.value = ''
   }
-  button.textContent = 'Run OCR'
-  button.setAttribute('aria-busy', 'false')
-}
-function restore() {
-  stop()
-  reading.textContent = selected ? 'Ready to read' : truth
-  statusLine.textContent = selected ? 'Run OCR to compare this print with the original.' : 'Native example · run OCR to try WebAssembly'
-  statusLine.dataset.state = 'idle'
-  photo.src = assets.samples[selected].preview
-  photo.alt = choices[selected].value + ' print of the ticket line'
-}
-function fallback() {
-  stop()
-  controls.hidden = true
-  document.getElementById('actions').hidden = true
-  photo.src = assets.samples[0].preview
-  photo.alt = 'Original print of the ticket line'
-  reading.textContent = truth
-  statusLine.dataset.state = 'error'
-  statusLine.textContent = 'Native example only. Live OCR needs WebAssembly SIMD and worker support.'
-}
+},capture)
+document.addEventListener('drop', event => {
+  if (event.target.closest('#workspace')) {
+    const files = event.dataTransfer.files
+    pending = files.length === 1 ? files[0] : null
+  }
+},capture)
+window.addEventListener('hashchange', () => send({route:location.hash}),capture)
 
 // @big_o {"function":"client.unpack","id":"readme_unpack","n":"base64 characters","work":"decoded bytes","model":"O(n)"}
 function unpack(encoded) {
+  if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(encoded)
   return Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
 }
-function start() {
-  if (active) {
-    stop()
-    reading.textContent = 'Canceled'
-    statusLine.textContent = 'Run OCR to try again.'
-    return
-  }
-  try {
-    const url = URL.createObjectURL(new Blob([document.getElementById('worker').textContent], {type:'text/javascript'}))
-    try { active = new Worker(url) } finally { URL.revokeObjectURL(url) }
-    const job = active
-    button.textContent = 'Cancel'
-    button.setAttribute('aria-busy','true')
-    reading.textContent = 'Reading…'
-    statusLine.dataset.state = 'idle'
-    statusLine.textContent = 'Processing the selected crop locally.'
-    job.onerror = () => { if (active === job) fallback() }
-    job.onmessage = ({data}) => {
-      if (active !== job) return
-      if (data.error) return fallback()
-      stop()
-      reading.textContent = data.text || '(No text detected)'
-      const match = data.text === truth
-      statusLine.dataset.state = match ? 'match' : 'different'
-      statusLine.textContent = match ? 'Exact match · WebAssembly' : 'Different from the original · WebAssembly'
-    }
-    const wasm = unpack(assets.wasm), model = unpack(assets.model), image = unpack(assets.samples[selected].pgm)
-    job.postMessage({wasm, model, image}, [wasm.buffer, model.buffer, image.buffer])
-  } catch { fallback() }
+
+function stop() {
+  if (!active) return
+  const job = active
+  active = null
+  clearTimeout(job.timer)
+  job.controller.abort()
+  job.worker?.terminate()
 }
 
-assets = JSON.parse(document.getElementById('assets').textContent)
-if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') {
-  fallback()
-} else {
-  choices.forEach((choice, i) => choice.onchange = () => { selected = i; restore() })
-  button.onclick = start
-  reset.onclick = () => { selected = 0; choices[0].checked = true; restore() }
-  controls.hidden = false
-  document.getElementById('actions').hidden = false
-  restore()
+function exportText({kind,id,text}) {
+  if (kind === 'copy') {
+    const answer = ok => send({kind:'clipboard',id,ok})
+    if (!navigator.clipboard) return answer(false)
+    navigator.clipboard.writeText(text).then(() => answer(true), () => answer(false))
+  } else {
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}))
+    link.download = 'ocrz.txt'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href),1000)
+  }
 }
+
+function inputFor({source, fresh}) {
+  if (fresh) {
+    held = null
+    if (source === 'upload') held = pending
+    else {
+      const sample = Object.hasOwn(assets.samples,source) && assets.samples[source]
+      if (!sample) throw Error('Unknown sample.')
+      held = new File([unpack(sample.data)],sample.name,{type:sample.type})
+    }
+    pending = null
+    if (location.hash && location.hash !== '#' + source && document.getElementById('workspace') && !['#command','#limits','#top'].includes(location.hash))
+      history.replaceState(null,'','#demo')
+  }
+  return held
+}
+
+async function start(message) {
+  stop()
+  const {id,page,line} = message
+  const controller = new AbortController()
+  const job = {controller, signal:controller.signal, fail:message => {
+    if (active !== job) return
+    stop()
+    send({id,kind:'error',message})
+  }}
+  active = job
+  job.timer = setTimeout(() => job.fail('Processing exceeded the two-minute limit for one page.'),120000)
+  try {
+    if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined')
+      throw Error('Live OCR needs WebAssembly SIMD and Web Workers. See the native example below.')
+    if (!Number.isInteger(id) || !Number.isInteger(page) || page < 1 || page > 10000 || typeof line !== 'boolean' || typeof message.fresh !== 'boolean')
+      throw Error('Invalid page request.')
+    const file = inputFor(message)
+    const {image,pages,url} = await raster(file,page,job)
+    if (active !== job) return
+    send({kind:'preview',id,name:file.name,image:url,pages})
+    const workerUrl = scriptUrl(document.getElementById('worker').textContent)
+    try { job.worker = new Worker(workerUrl) } finally { URL.revokeObjectURL(workerUrl) }
+    job.worker.onerror = () => job.fail('Could not run the OCR worker.')
+    job.worker.onmessageerror = () => job.fail('Invalid OCR worker response.')
+    job.worker.onmessage = ({data}) => {
+      if (active !== job) return
+      if (typeof data?.text !== 'string') return job.fail(data?.error || 'Invalid OCR output.')
+      stop()
+      send({kind:'text',id,text:data.text.trimEnd()})
+    }
+    const wasm = unpack(assets.wasm), model = unpack(assets.model)
+    job.worker.postMessage({wasm, model, image, line},[wasm.buffer,model.buffer,image.buffer])
+  } catch (error) {
+    job.fail(error.name === 'InvalidPDFException' ? 'Invalid PDF.' : error.message || 'Cannot render this file.')
+  }
+}
+
+const handle = message => {
+  switch (message.kind) {
+    case 'cancel': return stop()
+    case 'open': return start(message)
+    case 'download': case 'copy': return exportText(message)
+    default: send({kind:'error',id:message.id,message:'Unknown request.'})
+  }
+}
+app.ports.request.subscribe(handle)
+window.addEventListener('pagehide', event => {
+  if (event.persisted) return
+  stop()
+  listeners.abort()
+  app.ports.request.unsubscribe(handle)
+  held = pending = null
+},capture)

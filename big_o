@@ -4,18 +4,22 @@
 const assert = require('node:assert/strict')
 const {readFileSync} = require('node:fs')
 const {runInNewContext} = require('node:vm')
-const scripts = ['worker.js','client.js','package.mjs'].map(file => readFileSync('docs/readme/' + file,'utf8'))
+const scripts = ['worker.js','client.js','package.mjs','raster.js'].map(file => readFileSync('docs/readme/' + file,'utf8'))
 const declarations = scripts.flatMap(source => [...source.matchAll(/^\/\/ @big_o (.*)$/gm)].map(m => JSON.parse(m[1])))
-const names = ['worker.copyIn','client.unpack','package.escape','package.render']
+const names = ['worker.copyIn','client.unpack','package.escape','package.render','raster.dimensions','raster.pgm']
 assert.deepEqual(declarations.map(d => d.function), names)
-assert.deepEqual(declarations.map(d => d.id), ['readme_copy','readme_unpack','readme_escape','readme_render'])
-const fixed = ['stop','restore','fallback','start']
-assert.deepEqual(scripts.flatMap(source => [...source.matchAll(/^(?:export )?function (\w+)/gm)].map(m => m[1])).sort(),
+assert.deepEqual(declarations.map(d => d.id), ['readme_copy','readme_unpack','readme_escape','readme_render','readme_header','readme_pixels'])
+const fixed = ['stop','exportText','inputFor','start']
+assert.deepEqual(scripts.flatMap(source => [...source.matchAll(/^(?:export |async )?function (\w+)/gm)].map(m => m[1])).sort(),
   [...fixed, ...names.map(name => name.split('.')[1])].sort())
 let work = 0
 const sandbox = {
-  self:{}, atob,
+  self:{}, atob, TextEncoder,
+  DataView: class extends DataView {
+    getUint16(...args) { work++; return super.getUint16(...args) }
+  },
   Uint8Array: class extends Uint8Array {
+    static fromBase64 = undefined
     set(bytes) { work += bytes.length; super.set(bytes) }
     static from(input, map) { return Uint8Array.from(input, item => {work++; return map(item)}) }
   },
@@ -26,7 +30,7 @@ runInNewContext(`
   const replaceAll = String.prototype.replaceAll, replace = String.prototype.replace
   String.prototype.replaceAll = function(...args) {count(this.length); return replaceAll.apply(this,args)}
   String.prototype.replace = function(...args) {count(this.length); return replace.apply(this,args)}
-` + scripts[0] + '\n' + unpack + '\n' + scripts[2].replaceAll('export ',''),sandbox)
+` + scripts[0] + '\n' + unpack + '\n' + scripts[2].replaceAll('export ','') + '\n' + scripts[3],sandbox)
 let previous
 for (const n of [64,128,256,512]) {
   const input = Buffer.alloc(n, 38)
@@ -45,7 +49,19 @@ for (const n of [64,128,256,512]) {
   work = 0
   assert.equal(sandbox.render('@@X@@'.repeat(n),{X:'$&'}),'$&'.repeat(n))
   costs.push(work)
-  assert.deepEqual(costs, [n,n,16*n,5*n])
+  const markers = Buffer.from([255,216,...Array(n).fill([255,224,0,2]).flat(),255,192,0,8,8,0,5,0,8,1])
+  work = 0
+  assert.deepEqual([...sandbox.dimensions(markers)], [8,5])
+  costs.push(work - 3) // fixed SOF marker and both dimensions
+  const pixels = new Proxy(Array(4*n).fill(100), {get(data,key) {
+    if (key !== 'length') work++
+    return data[key]
+  }})
+  work = 0
+  const image = sandbox.pgm(8,n/8,pixels)
+  assert.deepEqual(Buffer.from(image.slice(-n)),Buffer.alloc(n,100))
+  costs.push(work - (image.length - n)) // exclude fixed PGM header copy
+  assert.deepEqual(costs, [n,n,16*n,5*n,n,3*n])
   if (previous) assert.deepEqual(costs,previous.map(value => 2*value))
   previous = costs
 }

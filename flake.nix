@@ -47,6 +47,12 @@
           export OCRZ_TEST_FONT_DIR=${fontDir}
         '';
       in {
+        packages.interface = import ./docs/readme/default.nix { inherit pkgs; };
+        packages.demo = import ./docs/readme/assets.nix {
+          inherit pkgs;
+          inherit (self.packages.${system}) interface;
+          inherit (self.checks.${system}) wasm;
+        };
         packages.default = pkgs.stdenv.mkDerivation {
           inherit pname version;
           src = ./.;
@@ -63,6 +69,8 @@
         };
 
         checks = {
+          interface = self.packages.${system}.demo;
+          elm = import ./docs/readme/checks.nix { inherit pkgs; };
           build = self.packages.${system}.default;
           # Tests run ReleaseSafe so runtime safety checks (overflow, bounds,
           # illegal casts) stay compiled in; the shipped artifact is ReleaseFast.

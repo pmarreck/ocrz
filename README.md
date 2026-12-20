@@ -2,7 +2,7 @@
 
 [![Mechatron Prime CI](https://img.shields.io/endpoint?url=https%3A%2F%2Fthelio-nixos.tail66c90.ts.net%2Fbadges%2Focrz.json&style=for-the-badge)](https://thelio-nixos.tail66c90.ts.net/mechatron-prime/)
 
-Turn scanned print into searchable text on your own device. ocrz reads individual lines or finds columns and lines on a page, then returns the text in reading order. Use the command line, the C API, or WebAssembly in a browser.
+Turn scanned print into searchable text on your own device. ocrz reads individual lines or finds columns and lines on a page, then returns the text in reading order. Try a PDF or image in the browser, or use the command line or C API.
 
 Here is what the native reader makes of a fictional railway ticket with the 4.04 MB run6b model, without a language model.
 
@@ -11,33 +11,23 @@ $ ocrz read-line --model run6b.ocrz ticket.pgm
 The last train leaves at nine.
 ```
 
-## Try the ticket
+## Try a document
 
-The [interactive README source](docs/readme/page.html) builds into a single
-offline file. Change the print quality, run the same recognizer in WebAssembly,
-and compare the result with the original line. The page needs no server or
-account. It only reads the supplied samples.
+The [interactive reader](docs/readme/) runs the Zig engine in WebAssembly.
+Read image-only excerpts of *Miranda v. Arizona* and *Brown v. Board of
+Education*, change the print quality of the ticket, or drop a PDF, JPEG or
+PNG into the reader. Compare each scan with the transcription, then copy or
+save the text. Your files stay in your browser.
 
-**Trained weights are unpublished.** The commands below need a local copy of
-the original `corpus/cache/models/run6b.ocrz`. The generated HTML contains the
-weights and stays private. From the repository root with [Nix](https://nixos.org)
-and flakes enabled, run these commands.
-
-```bash
-nix build --out-link result-ocrz
-nix build ".#checks.$(nix eval --impure --raw --expr builtins.currentSystem).wasm" --out-link result-readme-wasm
-nix develop -c node docs/readme/generate.mjs
-result-ocrz/bin/ocrz read-line --model corpus/cache/models/run6b.ocrz docs/private/ticket.pgm
-```
-
-Open `docs/private/README.html` in a browser with WebAssembly SIMD and Web
-Workers. The clean ticket and native example remain readable without scripts.
-This demonstration covers a single cropped line. The WebAssembly API returns
-text without bounding boxes.
+Use a browser with WebAssembly SIMD and Web Workers. The reader rasterizes
+PDF pages and ignores existing text layers. It accepts files up to 20 MB,
+with batch recognition for up to 12 pages. Output is plain text without
+bounding boxes. Proofread the results before relying on them.
 
 ## Read a page
 
-Build the CLI with `nix build --out-link result-ocrz`. Images are binary PGM
+Build the CLI with [Nix](https://nixos.org) and flakes enabled using
+`nix build --out-link result-ocrz`. CLI images are binary PGM
 or PPM. Use `-` to read from standard input. Supply your own compatible
 recognizer and, optionally, a language model to guide word choice.
 
@@ -68,12 +58,13 @@ See the [native measurements and hardware](docs/plan_context/speed.md#recognizer
 and [holdout results](docs/plan_context/holdout.md). Accuracy depends on the
 print and model. Narrow tables, damaged lines, and text inside pictures can
 cause omissions or reading-order errors. The automated parity check covers
-one synthetic line with a seeded model. Full-corpus WASM parity is unverified.
+the line and page interfaces with a seeded model. Full-corpus WASM parity is unverified.
 
 ## Development
 
 Run `./test` for the complete local suite. Mechatron Prime checks the Linux
-x86-64 package, unit tests, and WebAssembly build on pushes to `yolo`.
+x86-64 package, unit tests, WebAssembly build, optimized Elm interface and
+Elm tests on pushes to `yolo`. See the [browser build and release checks](docs/readme/).
 [Training](docs/training.md), [source licenses](docs/training_sources.md),
 and [experiment records](docs/plan_context/experiments.md) are separate from
 the browser demo. The CLI and browser both use the Zig recognition core.

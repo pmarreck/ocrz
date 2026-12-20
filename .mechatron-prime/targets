@@ -2,3 +2,5 @@
 packages.x86_64-linux.default
 checks.x86_64-linux.test
 checks.x86_64-linux.wasm
+checks.x86_64-linux.interface
+checks.x86_64-linux.elm
