@@ -31,6 +31,7 @@ runInNewContext(`
   String.prototype.replaceAll = function(...args) {count(this.length); return replaceAll.apply(this,args)}
   String.prototype.replace = function(...args) {count(this.length); return replace.apply(this,args)}
 ` + scripts[0] + '\n' + unpack + '\n' + scripts[2].replaceAll('export ','') + '\n' + scripts[3],sandbox)
+assert.throws(() => sandbox.unpack('missing header'), /invalid embedded file/)
 let previous
 for (const n of [64,128,256,512]) {
   const input = Buffer.alloc(n, 38)
@@ -41,7 +42,7 @@ for (const n of [64,128,256,512]) {
   assert.deepEqual(Buffer.from(x.memory.buffer,4), input)
   costs.push(work)
   work = 0
-  assert.deepEqual(Buffer.from(sandbox.unpack(input.toString('base64'))),input)
+  assert.deepEqual(Buffer.from(sandbox.unpack('data:application/octet-stream;base64,'+input.toString('base64'))),input)
   costs.push(work)
   work = 0
   assert.equal(sandbox.escape('&'.repeat(n)), '&amp;'.repeat(n))

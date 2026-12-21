@@ -6,10 +6,10 @@ Turn scanned print into searchable text on your own device. ocrz reads individua
 
 **[Open the interactive reader](https://pmarreck.github.io/ocrz/README.html)** · [Try a court opinion](https://pmarreck.github.io/ocrz/README.html#brown) · [Read a ticket](https://pmarreck.github.io/ocrz/README.html#ticket)
 
-Here is what the native reader makes of a fictional railway ticket with the 4.04 MB run6b model, without a language model.
+The browser and this native example pair the 8.83 MB full-a13r recognizer with a 10.85 MB language model. Here is the result on a fictional railway ticket.
 
 ```console
-$ ocrz read-line --model run6b.ocrz ticket.pgm
+$ ocrz read-line --model full-a13r.ocrz --lm o7m10q4l16.lm ticket.pgm
 The last train leaves at nine.
 ```
 
@@ -54,7 +54,7 @@ and pages. `tools/eval-compare --vary KEY A B` flags other changed inputs.
 
 ## Evidence and limits
 
-On five historical tuning pages, the native full-a13r reader with its language model used 5.9 to 6.1 CPU seconds on one thread after the kernel change in 27c7bda, down from 7.5 to 7.7 across three alternating rounds. This measurement does not predict browser speed or run6b accuracy.
+On five historical tuning pages, the native full-a13r reader with its language model used 5.9 to 6.1 CPU seconds on one thread after the kernel change in 27c7bda, down from 7.5 to 7.7 across three alternating rounds. This measurement does not predict browser speed or accuracy.
 
 See the [native measurements and hardware](docs/plan_context/speed.md#recognizer-kernel-2026-11-03)
 and [holdout results](docs/plan_context/holdout.md). Accuracy depends on the
@@ -70,6 +70,18 @@ Elm tests on pushes to `yolo`. See the [browser build and release checks](docs/r
 [Training](docs/training.md), [source licenses](docs/training_sources.md),
 and [experiment records](docs/plan_context/experiments.md) are separate from
 the browser demo. The CLI and browser both use the Zig recognition core.
+
+## Training credits
+
+The recognizer learned from sampled lines of [GT4HistOCR](https://doi.org/10.5281/zenodo.1344132)
+by Uwe Springmann, Christian Reul, Stefanie Dipper and Johannes Baiter
+([2018 paper](https://arxiv.org/abs/1809.05501)).
+We normalized selected transcription characters for training. The paper and Zenodo
+record list [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The [dataset README](https://zenodo.org/records/1344132/files/README)
+lists [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+The language model and word list use Project Gutenberg books.
+See [training sources](docs/training_sources.md) for the full record.
 
 ## License and contributions
 

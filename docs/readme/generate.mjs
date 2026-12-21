@@ -1,15 +1,22 @@
 // Release packaging only. Run from a checkout with Nix outputs result-ocrz
-// and result-demo. The only file read from the corpus is pinned below.
+// and result-demo. Both files read from the corpus are pinned below.
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { escape, render } from './package.mjs'
 
-const digest = '1774129df3893608621c441ca1aab1939276bc706c80c4e1865a9815e0b88398'
-const path = 'corpus/cache/models/run6b.ocrz'
-const model = readFileSync(path)
-if (createHash('sha256').update(model).digest('hex') !== digest)
-  throw Error('Expected the original public-track run6b model. Refusing to embed other weights.')
+const digest = 'd80df54a972b3e3b1db641587f19636914942749b7a127bcfdbd2d12235f2ef1'
+const lmDigest = '4257c6cdcd9cd2e11cf006c964a35e8afe46e586330440352f9f18b2a92bc323'
+const path = 'corpus/cache/models/exp/full-a13r.ocrz'
+const lmPath = 'corpus/cache/lm/o7m10q4l16.lm'
+const pinned = (file, hash) => {
+  const bytes = readFileSync(file)
+  if (createHash('sha256').update(bytes).digest('hex') !== hash)
+    throw Error('Refusing to embed unexpected weights from ' + file)
+  return bytes
+}
+const model = pinned(path, digest)
+const lm = pinned(lmPath, lmDigest)
 const demo = name => readFileSync('result-demo/' + name)
 const sourceFile = name => readFileSync('docs/readme/' + name,'utf8')
 const wasm = demo('ocrz.wasm')
@@ -35,17 +42,19 @@ const ticket = magick(['-size', '840x94', 'xc:white', '-font', font,
   '-pointsize', '64', '-fill', '#151515', '-gravity', 'center', '-annotate', '+0+0', source,
   '-trim', '+repage', '-bordercolor', 'white', '-border', '6x5', '-depth', '8', '-colorspace', 'gray', 'pgm:-'])
 const samples = {}
+// Self-describing data URLs keep binary payloads distinct from page text.
+const embed = (type, bytes) => 'data:' + type + ';base64,' + bytes.toString('base64')
 for (const [key, name] of [['brown','Brown v. Board · 1954'],['miranda','Miranda v. Arizona · 1966']]) {
-  samples[key] = {name, type:'application/pdf', data:demo(key+'.pdf').toString('base64')}
+  samples[key] = {name, type:'application/pdf', data:embed('application/pdf',demo(key+'.pdf'))}
 }
 for (const [key, ...options] of [['ticket'], ['faded','-resize','30%', '-resize','725x55!', '-level','-35%,100%'],
   ['small','-resize','13%', '-resize','725x55!', '-threshold','76%']]) {
   const image = magick(['pgm:-', ...options, '-depth','8','pgm:-'], ticket)
   const png = magick(['pgm:-','-strip','png:-'], image)
-  const text = execFileSync('result-ocrz/bin/ocrz', ['read-line','--model',path,'-'], {input:image,encoding:'utf8'}).trimEnd()
+  const text = execFileSync('result-ocrz/bin/ocrz', ['read-line','--model',path,'--lm',lmPath,'-'], {input:image,encoding:'utf8'}).trimEnd()
   console.log('Native sample',key,JSON.stringify(text))
   if (key === 'ticket' && text !== source) throw Error('Clean ticket disagrees with the README example')
-  samples[key] = {name:'Night Rail ticket',type:'image/png',data:png.toString('base64')}
+  samples[key] = {name:'Night Rail ticket',type:'image/png',data:embed('image/png',png)}
 }
 const icon = magick(['-size','180x180','xc:#103d34','-fill','none','-stroke','#fff3ce','-strokewidth','13',
   '-draw','path \'M31,69 V31 H69 M111,31 H149 V69 M149,111 V149 H111 M69,149 H31 V111\'',
@@ -54,24 +63,26 @@ const preview = magick(['-size','1200x630','xc:#103d34','-font',font,'-pointsize
   '-annotate','+85+125','ocrz','-pointsize','144','-fill','#fbf5dd','-annotate','+78+301','Scan to text.',
   '-pointsize','48','-annotate','+85+404','Read scanned documents in your browser.',
   '-fill','#ffc69e','-draw','rectangle 85,490 1100,495','-strip','png:-'])
-const metadata = {schema:1, kind:'guide', title:'ocrz', language:'en', model:'run6b',track:'public',
+const metadata = {schema:1, kind:'guide', title:'ocrz', language:'en', model:'full-a13r',track:'public',
+  lm:'o7m10q4l16', lmBytes:lm.length, lmSHA256:lmDigest,
   modelBytes:model.length, wasmBytes:wasm.length, modelSHA256:digest, revision, commit:dirty ? null : commit}
 const json = value => JSON.stringify(value).replaceAll('<','\\u003c')
 const html = render(sourceFile('page.html'), {
-  BASE:'https://pmarreck.github.io/ocrz/', ICON:'data:image/png;base64,'+icon.toString('base64'),
+  BASE:'https://pmarreck.github.io/ocrz/', ICON:embed('image/png',icon),
   SUMMARY:'Read a scanned PDF or image with ocrz, entirely on your device. Try two Supreme Court decisions or a railway ticket.',
   ALT:'ocrz · Scan to text. Read scanned documents in your browser.',
   META:json(metadata), REVISION:revision, LEAD:escape(lead), SOURCE:escape(source),
-  COMMAND:escape(command.slice(2)), EVIDENCE:escape(evidence), IMAGE:'data:image/png;base64,'+samples.ticket.data,
-  PGM:'data:image/x-portable-graymap;base64,'+ticket.toString('base64'),
-  BROWN:'data:application/pdf;base64,'+samples.brown.data, MIRANDA:'data:application/pdf;base64,'+samples.miranda.data,
-  MODEL_SIZE:(model.length / 1e6).toFixed(2), WASM_SIZE:Math.ceil(wasm.length / 1000),
+  COMMAND:escape(command.slice(2)), EVIDENCE:escape(evidence), IMAGE:samples.ticket.data,
+  PGM:embed('image/x-portable-graymap',ticket),
+  BROWN:samples.brown.data, MIRANDA:samples.miranda.data,
+  MODEL_SIZE:(model.length / 1e6).toFixed(2), LM_SIZE:(lm.length / 1e6).toFixed(2), WASM_SIZE:Math.ceil(wasm.length / 1000),
   LICENSE:escape([readFileSync('LICENSE','utf8'),'Elm packages',demo('elm-notices'),
     'PDF.js 6.5.438 · Mozilla Foundation',demo('pdfjs-license')].join('\n\n')),
   STYLE:sourceFile('style.css'), WORKER:sourceFile('worker.js'), CLIENT:sourceFile('client.js'),
   ELM:demo('elm.min.js').toString().replace(/<\/script/gi,'<\\/script'), RASTER:sourceFile('raster.js'),
-  ASSETS:json({samples,model:model.toString('base64'),wasm:wasm.toString('base64'),
-    pdf:demo('pdf.min.mjs').toString('base64'),pdfWorker:demo('pdf.worker.min.mjs').toString('base64')})
+  ASSETS:json({samples,model:embed('application/octet-stream',model),lm:embed('application/octet-stream',lm),
+    wasm:embed('application/wasm',wasm),pdf:embed('text/javascript',demo('pdf.min.mjs')),
+    pdfWorker:embed('text/javascript',demo('pdf.worker.min.mjs'))})
 })
 const publishing = process.argv.includes('--publish')
 const dir = publishing ? 'docs/private/gh-pages' : 'docs/private/site'

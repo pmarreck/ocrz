@@ -15,17 +15,34 @@ const block = id => {
 }
 const meta = JSON.parse(block('frontmatter'))
 const assets = JSON.parse(block('assets'))
+const unpack = (data,type) => {
+  const prefix = 'data:' + type + ';base64,'
+  assert(data.startsWith(prefix), 'Expected ' + type)
+  return Buffer.from(data.slice(prefix.length),'base64')
+}
 assert.match(meta.commit || '',/^[0-9a-f]{40}$/)
 assert.match(meta.revision,new RegExp('^r[0-9]+-'+meta.commit.slice(0,6)+'$'))
 assert.equal(meta.track,'public')
-assert.equal(meta.modelSHA256,'1774129df3893608621c441ca1aab1939276bc706c80c4e1865a9815e0b88398')
-assert.equal(createHash('sha256').update(Buffer.from(assets.model,'base64')).digest('hex'),meta.modelSHA256)
-const wasm = new WebAssembly.Module(Buffer.from(assets.wasm,'base64'))
+for (const [key, name, hash] of [
+  ['model','full-a13r','d80df54a972b3e3b1db641587f19636914942749b7a127bcfdbd2d12235f2ef1'],
+  ['lm','o7m10q4l16','4257c6cdcd9cd2e11cf006c964a35e8afe46e586330440352f9f18b2a92bc323']
+]) {
+  const bytes = unpack(assets[key],'application/octet-stream')
+  assert.equal(meta[key],name)
+  assert.equal(meta[key+'Bytes'],bytes.length)
+  assert.equal(meta[key+'SHA256'],hash)
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),hash)
+}
+for (const credit of ['GT4HistOCR','Springmann','Reul','Dipper','Baiter','10.5281/zenodo.1344132',
+  'creativecommons.org/licenses/by-sa/4.0/','creativecommons.org/licenses/by/4.0/','Project Gutenberg'])
+  assert(html.includes(credit), 'Missing credit ' + credit)
+const wasm = new WebAssembly.Module(unpack(assets.wasm,'application/wasm'))
 assert.deepEqual(WebAssembly.Module.imports(wasm),[])
-for(const name of ['ocrz_read_page','ocrz_read_line'])
+for(const name of ['ocrz_read_page','ocrz_read_line','ocrz_lm_load','ocrz_read_options_default',
+  'ocrz_read_options_size','ocrz_read_page_with','ocrz_read_line_with'])
   assert(WebAssembly.Module.exports(wasm).some(e=>e.name===name))
 for (const key of ['brown','miranda']) {
-  const input = Buffer.from(assets.samples[key].data,'base64')
+  const input = unpack(assets.samples[key].data,'application/pdf')
   assert.match(execFileSync('pdfinfo',['-'],{input,encoding:'utf8'}),/^Pages:\s+2$/m)
   assert.equal(execFileSync('pdftotext',['-','-'],{input,encoding:'utf8'}).trim(),'')
 }

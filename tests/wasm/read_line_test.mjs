@@ -1,9 +1,9 @@
 // Differential WASM test: ocrz_read_line in the zero-import module must return
 // exactly what the native CLI prints for the same model and image.
-// Usage: node read_line_test.mjs WASM MODEL IMAGE_PGM EXPECTED_TEXT_FILE [LM EXPECTED_LM_TEXT_FILE]
+// Usage: node read_line_test.mjs WASM MODEL IMAGE_PGM EXPECTED_TEXT_FILE [LM EXPECTED_LM_TEXT_FILE [PLAIN_PAGE]]
 import { readFileSync } from "node:fs";
 
-const [wasmPath, modelPath, imagePath, expectedPath, lmPath, lmExpectedPath] = process.argv.slice(2);
+const [wasmPath, modelPath, imagePath, expectedPath, lmPath, lmExpectedPath, plainPage] = process.argv.slice(2);
 const { instance, module } = await WebAssembly.instantiate(readFileSync(wasmPath), {});
 const x = instance.exports;
 let failures = 0;
@@ -45,6 +45,20 @@ const text = new TextDecoder().decode(new Uint8Array(x.memory.buffer, textPtr, t
 const expected = readFileSync(expectedPath, "utf8").replace(/\n$/, "");
 check("WASM text equals native text", text === expected, JSON.stringify({ text, expected }));
 x.ocrz_text_free(textPtr, textLen);
+
+// Preserve plain-page coverage now that the browser always supplies an LM.
+if (plainPage) {
+	status = x.ocrz_read_page(handle, pixels, width, height, width, textSlot, lenSlot);
+	check("read plain page", status === 0, `status ${status}`);
+	if (status === 0) {
+		view = new DataView(x.memory.buffer);
+		const ptr = view.getUint32(textSlot, true);
+		const len = view.getUint32(lenSlot, true);
+		const page = new TextDecoder().decode(new Uint8Array(x.memory.buffer, ptr, len));
+		check("WASM page equals native page", page.trimEnd() === readFileSync(plainPage, "utf8").trimEnd());
+		x.ocrz_text_free(ptr, len);
+	}
+}
 
 // Word layer: the same read with a language model must equal native --lm.
 if (lmPath) {

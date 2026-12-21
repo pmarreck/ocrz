@@ -32,6 +32,7 @@ unsettled; the ledger exists so that what any model saw can be answered later.
 | run1 to run5, ablations, architecture comparisons, polarity fine-tunes | Fonts (Fraktur fonts from run 4 on), the 45 Gutenberg books |
 | run6a | Fonts with Fraktur, the 45 Gutenberg books (corpus loaded before the multilingual books arrived) |
 | run6b | As run6a, plus BnL antiqua training lines |
+| full-a13r (browser recognizer, 32 px, 2026-10-31) | The 45 Gutenberg books, expanded font selection and Freie Fraktur, BnL antiqua and sampled GT4HistOCR lines with normalized labels. See [recipe](plan_context/experiments.md#height-alone-at-16500-steps-full-a17-against-full-a13r). |
 | ft-current (2,000-step fine-tune of run6b, 2026-10-21) | As run6b (the 45 books, `training-fonts`, BnL antiqua lines); fonts in `ft-current.ocrz.fonts.tsv` |
 | ft-expanded (same fine-tune, expanded fonts) | As ft-current plus the font inventory selection (`--font-list`, 7,029 faces); fonts in `ft-expanded.ocrz.fonts.tsv` |
 | run7 (from scratch, 2026-10-21) | Expanded font selection (as ft-expanded), the 117 Gutenberg books, BnL antiqua training lines; fonts in `run7.ocrz.fonts.tsv` |
@@ -39,7 +40,7 @@ unsettled; the ledger exists so that what any model saw can be answered later.
 | ftx-bnl35 (same continuation, BnL lines at real_fraction 0.35, 2026-10-22) | As ftx-ctl |
 | ftx-pdf (private track; same continuation, 2026-10-22) | As ftx-ctl plus 50,472 born-digital PDF lines from SCS's private collection (overlap-gated); never shipped |
 | 7-gram character language model (experimental) | The 45 Gutenberg books |
-| Multilingual character language model and lexicon, and its compact files (src/lm_file.zig; read by `ocrz --lm`) | The 117 Gutenberg books (45 plus the 72 multilingual ones); training books only, per tools/corpus_split.zig |
+| Multilingual character language model and lexicon, including the browser's `o7m10q4l16.lm` (src/lm_file.zig, read by `ocrz --lm`) | Training split of the 117 Gutenberg books (45 plus the 72 multilingual ones), per tools/corpus_split.zig |
 
 Font provenance per model: from 2026-10-21 the trainer writes `MODEL.fonts.tsv`
 next to each model it saves (it covers MODEL and MODEL.best): one row per

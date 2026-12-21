@@ -45,7 +45,7 @@
     <h2>Read a railway ticket</h2>
     <p>@@LEAD@@</p>
     <figure><img src="@@IMAGE@@" alt="The original printed ticket line"><figcaption>Fictional ticket · Liberation Serif</figcaption></figure>
-    <p>With the CLI on your path, run this in a directory containing the model and the clean ticket crop.</p>
+    <p>With the CLI on your path, run this in a directory containing both models and the clean ticket crop.</p>
     <pre><code>@@COMMAND@@</code>
 <span id="source">@@SOURCE@@</span></pre>
     <p><a href="@@PGM@@" download="ticket.pgm">Save ticket.pgm</a> · <a href="https://github.com/pmarreck/ocrz#read-a-page">Build the CLI</a></p>
@@ -54,14 +54,15 @@
     <div class="small eyebrow">Inside the reader</div>
     <h2>Pixels in, words out</h2>
     <p>Try the first two pages of <a href="@@MIRANDA@@" download="miranda.pdf">Miranda</a> or <a href="@@BROWN@@" download="brown.pdf">Brown</a>. We removed every text layer by rebuilding these PDFs from page images. The reader also ignores embedded text in your own PDFs.</p>
-    <p>ocrz uses a @@MODEL_SIZE@@ MB run6b model and @@WASM_SIZE@@ kB of WebAssembly. It returns plain text without boxes or a language model. Check names, numbers and punctuation against the scan.</p>
+    <p>The @@MODEL_SIZE@@ MB full-a13r recognizer reads the print. A @@LM_SIZE@@ MB language model uses character patterns and a word list to choose between likely readings. Both run locally with @@WASM_SIZE@@ kB of WebAssembly. Check names, numbers and punctuation against the scan.</p>
     <details><summary>File limits and privacy</summary>
       <p>Use an unencrypted PDF or a PNG or JPEG up to 20 MB. Images are limited to 32 megapixels. Pages are rendered up to 1,900 pixels on the long edge. Read up to 12 pages together or move through longer PDFs one page at a time. Each page has a two-minute safety limit.</p>
       <p>Some PDFs need unsupported fonts or codecs. Try exporting the page as PNG. Handwriting, tables and damaged print can cause errors. Reset returns to the first example and releases your file. Files never go to a server.</p>
     </details>
     <details><summary>Native performance</summary><p>@@EVIDENCE@@</p></details>
     <details><summary>Licenses and sources</summary>
-      <p>Noncommercial use only. The model comes from the <a href="https://github.com/pmarreck/ocrz/blob/yolo/docs/training_sources.md">public training track</a>. The ticket contains rendered pixels, with no font files. Scans from the Library of Congress are excerpts of <a href="https://tile.loc.gov/storage-services/service/ll/usrep/usrep384/usrep384436/usrep384436.pdf">384 U.S. 436</a> and <a href="https://tile.loc.gov/storage-services/service/ll/usrep/usrep347/usrep347483/usrep347483.pdf">347 U.S. 483</a>.</p>
+      <p>Training included sampled lines from <a href="https://doi.org/10.5281/zenodo.1344132">GT4HistOCR</a> by Uwe Springmann, Christian Reul, Stefanie Dipper and Johannes Baiter (<a href="https://arxiv.org/abs/1809.05501">2018 paper</a>). We normalized selected transcription characters. The paper and Zenodo list <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. The <a href="https://zenodo.org/records/1344132/files/README">dataset README</a> lists <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. The language model and word list use Project Gutenberg books.</p>
+      <p>ocrz is for noncommercial use. The model comes from the <a href="https://github.com/pmarreck/ocrz/blob/yolo/docs/training_sources.md">public training track</a>. The ticket contains rendered pixels, with no font files. Scans from the Library of Congress are excerpts of <a href="https://tile.loc.gov/storage-services/service/ll/usrep/usrep384/usrep384436/usrep384436.pdf">384 U.S. 436</a> and <a href="https://tile.loc.gov/storage-services/service/ll/usrep/usrep347/usrep347483/usrep347483.pdf">347 U.S. 483</a>.</p>
       <pre>@@LICENSE@@</pre>
     </details>
   </section>

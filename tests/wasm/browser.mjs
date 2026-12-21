@@ -34,8 +34,9 @@ const send = (method,params={},sessionId) => new Promise((resolve,reject)=>{
   p.stdio[3].write(JSON.stringify({id:current,method,params,sessionId})+'\0')
 })
 const magick = (args,input) => execFileSync('magick',args,{input,maxBuffer:12e6})
-const native = (mode,png) => execFileSync('result-ocrz/bin/ocrz',
-  [mode,'--model','corpus/cache/models/run6b.ocrz','-'],
+const native = (mode,png,withLM=true) => execFileSync('result-ocrz/bin/ocrz',
+  [mode,'--model','corpus/cache/models/exp/full-a13r.ocrz',
+    ...(withLM ? ['--lm','corpus/cache/lm/o7m10q4l16.lm'] : []),'-'],
   {input:magick(['png:-','-depth','8','pgm:-'],png),encoding:'utf8'}).trimEnd()
 console.log('Evidence',dir)
 try {
@@ -93,10 +94,15 @@ try {
   await navigate(url)
   const first = await read()
   assert.match(first,/MIRANDA/i)
-  assert.equal(first,native('read-page',await pixels()))
+  const scan = await pixels()
+  assert.equal(first,native('read-page',scan))
+  assert.notEqual(first,native('read-page',scan,false),'Miranda must exercise language decoding')
   console.log('Miranda',first.slice(0,110))
   const metadata = await js('JSON.parse(document.getElementById("frontmatter").textContent)')
-  assert.equal(metadata.modelBytes,4042856)
+  assert.equal(metadata.model,'full-a13r')
+  assert.equal(metadata.modelBytes,8831464)
+  assert.equal(metadata.lm,'o7m10q4l16')
+  assert.equal(metadata.lmBytes,10848896)
   assert.equal(metadata.track,'public')
   if(process.argv[3]) assert.equal(metadata.commit,process.argv[3])
   assert.equal(await js('document.querySelectorAll("#frontmatter").length'),1)

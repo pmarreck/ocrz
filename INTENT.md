@@ -87,8 +87,9 @@ capable of."
   their normal speed.
 - Publication decision (2026-12-20). Make the repository public, permit
   noncommercial use, forks and pull requests, and reserve commercial use
-  under LICENSE. Earlier MIT grants stand. Use the public-track run6b model
-  for the browser demo. The model development hold remains in effect.
+  under LICENSE. Earlier MIT grants stand. Use full-a13r with the public
+  language model in the browser and credit GT4HistOCR. The model development
+  hold remains in effect.
 - Every training source is logged in docs/training_sources.md (license,
   duties, which models used it) before it is used. Public-domain, CC0, CC-BY
   and OFL/Apache fonts are acceptable; share-alike (CC BY-SA), non-commercial

@@ -23,6 +23,9 @@ window.addEventListener('hashchange', () => send({route:location.hash}),capture)
 
 // @big_o {"function":"client.unpack","id":"readme_unpack","n":"base64 characters","work":"decoded bytes","model":"O(n)"}
 function unpack(encoded) {
+  const prefix = /^data:[a-z0-9+./-]+;base64,/.exec(encoded)
+  if (!prefix) throw Error('Missing or invalid embedded file.')
+  encoded = encoded.slice(prefix[0].length)
   if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(encoded)
   return Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
 }
@@ -96,8 +99,8 @@ async function start(message) {
       stop()
       send({kind:'text',id,text:data.text.trimEnd()})
     }
-    const wasm = unpack(assets.wasm), model = unpack(assets.model)
-    job.worker.postMessage({wasm, model, image, line},[wasm.buffer,model.buffer,image.buffer])
+    const wasm = unpack(assets.wasm), model = unpack(assets.model), lm = unpack(assets.lm)
+    job.worker.postMessage({wasm, model, lm, image, line},[wasm.buffer,model.buffer,lm.buffer,image.buffer])
   } catch (error) {
     job.fail(error.name === 'InvalidPDFException' ? 'Invalid PDF.' : error.message || 'Cannot render this file.')
   }

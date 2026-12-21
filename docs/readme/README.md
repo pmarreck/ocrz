@@ -23,9 +23,10 @@ The originals come from the Library of Congress
 [Brown](https://tile.loc.gov/storage-services/service/ll/usrep/usrep347/usrep347483/usrep347483.pdf)).
 The Elm check runs the formatter, unit tests and elm-review offline.
 
-To package the site, place the original public-track model at
-`corpus/cache/models/run6b.ocrz`. The generator checks its SHA-256 before
-embedding it. The source checkout contains no weights. Never substitute a
+To package the site, use the original public-track recognizer
+`corpus/cache/models/exp/full-a13r.ocrz` and the multilingual language model
+`corpus/cache/lm/o7m10q4l16.lm`. The generator checks both SHA-256 digests before
+embedding the files. The source checkout contains no weights. Never substitute a
 private model. See [training sources](../training_sources.md) and the
 [noncommercial terms](../../LICENSE).
 

@@ -1,5 +1,5 @@
 # Only public US Reports sources and browser dependencies enter the store.
-# The publisher separately verifies run6b against its exact digest.
+# The publisher separately verifies the recognizer and language model.
 { pkgs, interface, wasm }:
 let
   opinion = volume: page: hash: pkgs.fetchurl {
